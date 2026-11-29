@@ -331,18 +331,22 @@ TEST_F(JpegDctExactVerifierTest, ImageMajorV3HandlesIndependentPaddedVectorRowgr
 	options.shard_images                  = 2U;
 	options.shard_images_specified        = true;
 	options.rowgroups_per_shard           = 16U;
-	options.rowgroups_per_shard_specified = true;
-	options.physical_layout               = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajorVectorRowgroups;
-	options.physical_layout_specified     = true;
-	options.threads                       = 1U;
-	options.shard_workers                 = 1U;
-	const auto output_root = temporary_.path() / "image-major-v3";
-	const auto manifest = fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(
-	    source_paths_, output_root, {}, options, {});
+	options.rowgroups_per_shard_specified        = true;
+	options.physical_layout                      = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajorVectorRowgroups;
+	options.physical_layout_specified            = true;
+	options.threads                              = 1U;
+	options.shard_workers                        = 2U;
+	options.encoding_workers_per_shard           = 2U;
+	options.encoding_workers_per_shard_specified = true;
+	const auto output_root                       = temporary_.path() / "image-major-v3";
+	const auto manifest =
+	    fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(source_paths_, output_root, {}, options, {});
 
 	ASSERT_EQ(manifest.version, 3U);
-	const auto serial = fastlens::jpeg::verify_jpeg_dct_manifest_exact(
-	    output_root / "manifest.bin", source_paths_, 1U);
+	ASSERT_EQ(manifest.shards.size(), 2U);
+	for (const auto& shard : manifest.shards)
+		EXPECT_GE(shard.rowgroup_count, 2U);
+	const auto serial = fastlens::jpeg::verify_jpeg_dct_manifest_exact(output_root / "manifest.bin", source_paths_, 1U);
 	const auto parallel = fastlens::jpeg::verify_jpeg_dct_manifest_exact(
 	    output_root / "manifest.bin", source_paths_, 4U);
 	EXPECT_TRUE(serial.exact());
@@ -388,6 +392,26 @@ TEST_F(JpegDctExactVerifierTest, IndependentPipelineControlsPreserveShardBytes) 
 		          read_binary_file(parallel_root / parallel_entry.metadata_file_name));
 	}
 	EXPECT_TRUE(fastlens::jpeg::verify_jpeg_dct_manifest_exact(parallel_root / "manifest.bin", source_paths_, 4U).exact());
+}
+
+TEST_F(JpegDctExactVerifierTest, BalancedAndThroughputDefaultsPreserveEveryCoefficient) {
+	for (auto preset :
+	     {fastlens::jpeg::JpegDctShardPreset::kBalanced, fastlens::jpeg::JpegDctShardPreset::kThroughput}) {
+		fastlens::jpeg::JpegDctShardOptions options;
+		options.preset                               = preset;
+		options.shard_images                         = 2;
+		options.shard_images_specified               = true;
+		options.shard_workers                        = 2;
+		options.encoding_workers_per_shard           = 2;
+		options.encoding_workers_per_shard_specified = true;
+		const bool balanced                          = preset == fastlens::jpeg::JpegDctShardPreset::kBalanced;
+		const auto root                              = temporary_.path() / (balanced ? "balanced" : "throughput");
+		const auto manifest =
+		    fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(source_paths_, root, {}, options, {});
+		EXPECT_EQ(manifest.rowgroup_vectors, balanced ? 128U : 256U);
+		ASSERT_GE(manifest.shards.size(), 2U);
+		EXPECT_TRUE(fastlens::jpeg::verify_jpeg_dct_manifest_exact(root / "manifest.bin", source_paths_, 2U).exact());
+	}
 }
 
 TEST_F(JpegDctExactVerifierTest, ConflictingLegacyAndIndependentThreadControlsFail) {

@@ -442,7 +442,9 @@ std::filesystem::path make_compact_mixed_payload_fixture() {
 TEST(Reader, CompactV3StaticMetadataRebindPreservesDescriptorAndBoundsPayloadHandles) {
 	const auto compact_path = make_compact_coefficient_read_fixture();
 	const auto mapping_before = fastlens::format::compact_descriptor_v3_mapping_stats();
+#if defined(FASTLENS_HAVE_FD_STATS)
 	const auto handles_before = fastlanes::File::read_handle_stats();
+#endif
 	{
 		fastlens::format::FlsReaderOptions options;
 		auto original = std::make_unique<fastlens::format::FlsReader>(compact_path, options);
@@ -463,11 +465,15 @@ TEST(Reader, CompactV3StaticMetadataRebindPreservesDescriptorAndBoundsPayloadHan
 			fastlens::format::ZeroCopyReadTiming timing {};
 			auto rowgroup = rebound.read_rowgroup_zero_copy(0U, &timing);
 			EXPECT_FALSE(rowgroup.backing_span.empty());
+#if defined(FASTLENS_HAVE_FD_STATS)
 			const auto handles_live = fastlanes::File::read_handle_stats();
 			EXPECT_EQ(handles_live.current_open_handles, handles_before.current_open_handles + 1U);
+#endif
 		}
+#if defined(FASTLENS_HAVE_FD_STATS)
 		const auto handles_released = fastlanes::File::read_handle_stats();
 		EXPECT_EQ(handles_released.current_open_handles, handles_before.current_open_handles);
+#endif
 
 		const auto different_path = compact_path.parent_path() / "different-name.fls";
 		std::filesystem::copy_file(compact_path, different_path,
@@ -1269,6 +1275,7 @@ TEST(Reader, DirectCompactSparseReadClipsCrossRleRuns) {
 		EXPECT_EQ(decoded[row], values[size_t(selected[row / 1024U]) * 1024U + row % 1024U]);
 }
 
+#if defined(FASTLENS_ENABLE_IO_URING)
 TEST(Reader, IoUringScatterPreservesDestinationsAndShortReadBoundary) {
 	const auto             fls_path = make_sparse_vector_bundle_fixture();
 	fastlanes::File        file(fls_path);
@@ -1307,6 +1314,7 @@ TEST(Reader, IoUringScatterPreservesDestinationsAndShortReadBoundary) {
 	for (size_t i = 5; i < tail_b.size(); ++i)
 		EXPECT_EQ(tail_b[i], std::byte {0x7f});
 }
+#endif
 
 TEST(Reader, ConcurrentSparseIndexPreparationPreservesSelectedReads) {
 	const auto              fls_path = make_sparse_vector_bundle_fixture(4U);
@@ -1397,6 +1405,7 @@ TEST(Reader, BoundedSparseReadClearsMergedHolesAndRestoresStaticPrefix) {
 	EXPECT_EQ(bounded_timing.pread_count, bounded_plan.estimated_pread_count());
 }
 
+#if defined(FASTLENS_ENABLE_IO_URING)
 TEST(Reader, BoundedSparseReadIoUringPreservesBackingAndBatchesSubmissions) {
 #if !defined(__linux__)
 	GTEST_SKIP() << "io_uring is Linux-only";
@@ -1474,6 +1483,7 @@ TEST(Reader, BoundedSparseReadIoUringPreservesBackingAndBatchesSubmissions) {
 	EXPECT_TRUE(reader.read_rowgroups_zero_copy_compiled({}, batch_timings).empty());
 #endif
 }
+#endif
 
 TEST(Reader, SparseReadRecipeRoundTripsAndPreservesReaderBinding) {
 	const auto fls_path    = make_sparse_vector_read_fixture();

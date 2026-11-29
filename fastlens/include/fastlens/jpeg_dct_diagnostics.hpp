@@ -108,6 +108,7 @@ struct JpegDctDeviceExecutionStats {
 	double      static_metadata_prewarm_ms                    = 0.0;
 	size_t      static_metadata_prewarm_shards                = 0;
 	size_t      static_metadata_prewarm_workers               = 0;
+	bool        payload_fd_stats_available = false;
 	size_t      payload_fd_current_count                      = 0;
 	size_t      payload_fd_peak_count                         = 0;
 	size_t      payload_fd_open_count                         = 0;

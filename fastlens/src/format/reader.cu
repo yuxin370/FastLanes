@@ -1977,6 +1977,11 @@ SparseVectorReadPlan SparseVectorReadPlan::with_bounded_coalescing(
 	    result.exact_storage_bytes != impl_->selected_storage_bytes) {
 		throw std::invalid_argument("bounded coalescing result does not match its sparse vector read plan");
 	}
+#if !defined(FASTLENS_ENABLE_IO_URING)
+	if (submission_backend == SubmissionBackend::kIoUring) {
+		throw std::invalid_argument("FastLens was built without io_uring");
+	}
+#endif
 	if ((submission_backend == SubmissionBackend::kIoUring) != (io_uring_queue_depth != 0U)) {
 		throw std::invalid_argument("io_uring bounded reads require a positive queue depth only for io_uring mode");
 	}
@@ -4276,6 +4281,13 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_selected_vectors_packed(
 std::vector<ZeroCopyRowgroup>
 FlsReader::read_rowgroups_zero_copy_compact(const std::vector<const SparseVectorReadPlan*>& plans,
                                             std::vector<ZeroCopyReadTiming>&                timings) {
+#if !defined(FASTLENS_ENABLE_IO_URING)
+	if (plans.empty()) {
+		timings.clear();
+		return {};
+	}
+	throw std::invalid_argument("FastLens was built without io_uring");
+#else
 	bool     compact_supported = true;
 	uint32_t queue_depth       = 0;
 	for (const auto* compiled : plans) {
@@ -4607,11 +4619,19 @@ FlsReader::read_rowgroups_zero_copy_compact(const std::vector<const SparseVector
 		timing.pread_end   = end;
 	}
 	return result;
+#endif
 }
 
 std::vector<ZeroCopyRowgroup>
 FlsReader::read_rowgroups_zero_copy_compiled(const std::vector<const SparseVectorReadPlan*>& plans,
                                              std::vector<ZeroCopyReadTiming>&                timings) {
+#if !defined(FASTLENS_ENABLE_IO_URING)
+	if (plans.empty()) {
+		timings.clear();
+		return {};
+	}
+	throw std::invalid_argument("FastLens was built without io_uring");
+#else
 	// The caller bounds this batch by its existing decode-workset memory budget.
 	// Keep independent backing allocations so views retain their usual ownership.
 	std::vector<std::shared_ptr<fastlanes::Buf>> backing;
@@ -4679,6 +4699,7 @@ FlsReader::read_rowgroups_zero_copy_compiled(const std::vector<const SparseVecto
 		    read_rowgroup_zero_copy_compiled_impl(*plans[index], &timings[index], std::move(backing[index])));
 	}
 	return result;
+#endif
 }
 
 ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_compiled(const SparseVectorReadPlan& compiled,
@@ -4775,6 +4796,9 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_compiled_impl(const SparseVe
 		}
 		if (!already_read && bounded_source_ranges &&
 		    plan.submission_backend == SparseVectorReadPlan::SubmissionBackend::kIoUring) {
+#if !defined(FASTLENS_ENABLE_IO_URING)
+			throw std::invalid_argument("FastLens was built without io_uring");
+#else
 			std::vector<fastlanes::FileRangeReadTarget> targets;
 			targets.reserve(plan.source_ranges.size());
 			for (const auto& range : plan.source_ranges) {
@@ -4809,6 +4833,7 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_compiled_impl(const SparseVe
 				timing->pread_end = end;
 				timing->used_io_uring = true;
 			}
+#endif
 		} else if (!already_read) {
 			for (const auto& range : plan.source_ranges) {
 				const auto start = std::chrono::steady_clock::now();

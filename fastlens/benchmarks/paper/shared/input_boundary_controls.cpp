@@ -111,6 +111,7 @@ void File::ReadRangesUnchecked(std::span<const FileRangeReadTarget> targets) {
 	finish(deadline);
 }
 
+#if defined(FASTLENS_ENABLE_IO_URING)
 FileRangeBatchReadResult File::ReadRangesIoUringUnchecked(std::span<const FileRangeReadTarget> targets,
                                                           uint32_t                             queue_depth) {
 	using Function       = FileRangeBatchReadResult (*)(File*, std::span<const FileRangeReadTarget>, uint32_t);
@@ -121,6 +122,7 @@ FileRangeBatchReadResult File::ReadRangesIoUringUnchecked(std::span<const FileRa
 	finish(deadline);
 	return result;
 }
+#endif
 } // namespace fastlanes
 
 namespace fastlens::format {

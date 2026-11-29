@@ -1028,10 +1028,13 @@ py::dict execution_stats_to_dict(const fastlens::jpeg::JpegDctDeviceExecutionSta
 	out["static_metadata_prewarm_ms"]                    = stats.static_metadata_prewarm_ms;
 	out["static_metadata_prewarm_shards"]                = stats.static_metadata_prewarm_shards;
 	out["static_metadata_prewarm_workers"]               = stats.static_metadata_prewarm_workers;
-	out["payload_fd_current_count"]                      = stats.payload_fd_current_count;
-	out["payload_fd_peak_count"]                         = stats.payload_fd_peak_count;
-	out["payload_fd_open_count"]                         = stats.payload_fd_open_count;
-	out["payload_fd_close_count"]                        = stats.payload_fd_close_count;
+	out["payload_fd_stats_available"] = stats.payload_fd_stats_available;
+	if (stats.payload_fd_stats_available) {
+		out["payload_fd_current_count"]                      = stats.payload_fd_current_count;
+		out["payload_fd_peak_count"]                         = stats.payload_fd_peak_count;
+		out["payload_fd_open_count"]                         = stats.payload_fd_open_count;
+		out["payload_fd_close_count"]                        = stats.payload_fd_close_count;
+	}
 	out["descriptor_unmap_count"]                        = stats.descriptor_unmap_count;
 	out["descriptor_mapping_current_count"]              = stats.descriptor_mapping_current_count;
 	out["descriptor_mapping_peak_count"]                 = stats.descriptor_mapping_peak_count;

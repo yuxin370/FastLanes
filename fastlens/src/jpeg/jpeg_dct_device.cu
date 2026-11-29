@@ -7192,12 +7192,15 @@ JpegDctDeviceBatch execute_jpeg_dct_device_batch_plan(JpegDctDeviceBatchPlan    
 		              static_cast<double>(impl->execution_stats.full_physical_page_bytes);
 	const auto native_device = fastlens::memory::device_pool_stats();
 	const auto native_pinned = fastlens::memory::pinned_host_pool_stats();
-	const auto payload_fds   = fastlanes::File::read_handle_stats();
 	const auto descriptor_mappings = fastlens::format::compact_descriptor_v3_mapping_stats();
+#if defined(FASTLENS_HAVE_FD_STATS)
+	impl->execution_stats.payload_fd_stats_available = true;
+	const auto payload_fds = fastlanes::File::read_handle_stats();
 	impl->execution_stats.payload_fd_current_count = payload_fds.current_open_handles;
 	impl->execution_stats.payload_fd_peak_count    = payload_fds.peak_open_handles;
 	impl->execution_stats.payload_fd_open_count    = payload_fds.open_count;
 	impl->execution_stats.payload_fd_close_count   = payload_fds.close_count;
+#endif
 	impl->execution_stats.descriptor_mapping_current_count = descriptor_mappings.current_mapping_count;
 	impl->execution_stats.descriptor_mapping_peak_count    = descriptor_mappings.peak_mapping_count;
 	impl->execution_stats.descriptor_map_process_count     = descriptor_mappings.map_count;
