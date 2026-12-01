@@ -224,9 +224,6 @@ void Segment::flush_entrypoint(n_t size) {
 
 template <typename PT>
 PT* Segment::GetFixedSizeArray(const n_t length) {
-	if (length > std::numeric_limits<n_t>::max() / sizeof(PT)) {
-		throw std::overflow_error("segment array size overflow");
-	}
 	const auto size = length * sizeof(PT);
 	flush_entrypoint(size);
 

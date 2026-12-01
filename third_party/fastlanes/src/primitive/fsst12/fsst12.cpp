@@ -16,17 +16,8 @@
 
 namespace fastlanes {
 
-fsst12_encoder_t* fsst12_helper::make_fsst12(const FlsStrColumnView& col) {
-	const auto n_vals = col.n_tuples;
-
-	return make_fsst12(n_vals, col.fsst_length_ptr, col.fsst_string_p);
-}
-
-fsst12_encoder_t* fsst12_helper::make_fsst12(n_t n_vals, Buf& length_buf, Buf& string_p_buf) {
-	return make_fsst12(n_vals, length_buf.mutable_data<len_t>(), string_p_buf.mutable_data<uint8_t*>());
-}
-
-fsst12_encoder_t* fsst12_helper::make_fsst12(n_t n_vals, len_t* lengths, uint8_t** strings) {
+namespace {
+fsst12_encoder_t* train_fsst12(n_t n_vals, len_t* lengths, uint8_t** strings) {
 	// An all-empty column has no training bytes. Train a valid header on one
 	// private byte; compression still receives the original zero lengths.
 	if (std::none_of(lengths, lengths + n_vals, [](len_t length) { return length != 0; })) {
@@ -36,6 +27,17 @@ fsst12_encoder_t* fsst12_helper::make_fsst12(n_t n_vals, len_t* lengths, uint8_t
 		return fsst12_create(1, &length, &sample, CFG::FSST::NULL_TERMINATED);
 	}
 	return fsst12_create(n_vals, lengths, strings, CFG::FSST::NULL_TERMINATED);
+}
+} // namespace
+
+fsst12_encoder_t* fsst12_helper::make_fsst12(const FlsStrColumnView& col) {
+	const auto n_vals = col.n_tuples;
+
+	return train_fsst12(n_vals, col.fsst_length_ptr, col.fsst_string_p);
+}
+
+fsst12_encoder_t* fsst12_helper::make_fsst12(n_t n_vals, Buf& length_buf, Buf& string_p_buf) {
+	return train_fsst12(n_vals, length_buf.mutable_data<len_t>(), string_p_buf.mutable_data<uint8_t*>());
 }
 
 // optimized adaptive *scalar* compression method

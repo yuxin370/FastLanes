@@ -16,17 +16,8 @@
 
 namespace fastlanes {
 
-fsst_encoder_t* fsst_helper::make_fsst(const FlsStrColumnView& col) {
-	const auto n_vals = col.n_tuples;
-
-	return make_fsst(n_vals, col.fsst_length_ptr, col.fsst_string_p);
-}
-
-fsst_encoder_t* fsst_helper::make_fsst(n_t n_vals, Buf& length_buf, Buf& string_p_buf) {
-	return make_fsst(n_vals, length_buf.mutable_data<len_t>(), string_p_buf.mutable_data<uint8_t*>());
-}
-
-fsst_encoder_t* fsst_helper::make_fsst(n_t n_vals, len_t* lengths, uint8_t** strings) {
+namespace {
+fsst_encoder_t* train_fsst(n_t n_vals, len_t* lengths, uint8_t** strings) {
 	// An all-empty column has no training bytes. Train a valid header on one
 	// private byte; compression still receives the original zero lengths.
 	if (std::none_of(lengths, lengths + n_vals, [](len_t length) { return length != 0; })) {
@@ -36,6 +27,17 @@ fsst_encoder_t* fsst_helper::make_fsst(n_t n_vals, len_t* lengths, uint8_t** str
 		return fsst_create(1, &length, &sample, CFG::FSST::NULL_TERMINATED);
 	}
 	return fsst_create(n_vals, lengths, strings, CFG::FSST::NULL_TERMINATED);
+}
+} // namespace
+
+fsst_encoder_t* fsst_helper::make_fsst(const FlsStrColumnView& col) {
+	const auto n_vals = col.n_tuples;
+
+	return train_fsst(n_vals, col.fsst_length_ptr, col.fsst_string_p);
+}
+
+fsst_encoder_t* fsst_helper::make_fsst(n_t n_vals, Buf& length_buf, Buf& string_p_buf) {
+	return train_fsst(n_vals, length_buf.mutable_data<len_t>(), string_p_buf.mutable_data<uint8_t*>());
 }
 
 inline uint64_t fsst_unaligned_load(u8 const* v) {
