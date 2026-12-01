@@ -9,7 +9,8 @@
 #include "fls/common/assert.hpp"
 #include "fls/common/common.hpp" // for FLS_UNREACHABLE
 #include "fls/common/string.hpp"
-#include "fls/connection.hpp"           // for Connector
+#include "fls/connection.hpp" // for Connector
+#include "fls/encoder/parallel_rowgroups.hpp"
 #include "fls/expression/data_type.hpp" // for DataType, get_physical_type
 #include "fls/expression/expression_executor.hpp"
 #include "fls/expression/interpreter.hpp"
@@ -56,9 +57,7 @@ struct gather_statistics_visitor {
 	void operator()(const up<FLSStrColumn>& str_col) const {
 		const auto size = str_col->m_stats.maximum_n_bytes_p_value;
 		column_descriptor.max->binary_data.resize(size);
-		if (size != 0) {
-			std::memcpy(column_descriptor.max->binary_data.data(), str_col->byte_arr.data(), size);
-		}
+		std::memcpy(column_descriptor.max->binary_data.data(), str_col->byte_arr.data(), size);
 	}
 
 	void operator()(const up<Struct>& fls_struct) const {
@@ -1369,17 +1368,18 @@ void rowgroup_check(const rowgroup_pt& rowgroup, RowgroupDescriptorT& footer, co
 	expression_check(rowgroup, footer, fls); // all left over columns are expression encoded.
 }
 
-up<TableDescriptorT> Wizard::Spell(const Connection& fls) {
+up<TableDescriptorT> Wizard::Spell(const Connection& fls, const n_t worker_count) {
 	// init
 	const auto& table = fls.get_table();
 
 	auto table_descriptor = make_table_descriptor(table);
 
-	for (n_t rowgroup_idx {0}; rowgroup_idx < table.get_n_rowgroups(); ++rowgroup_idx) {
+	const auto check_rowgroup = [&](const n_t rowgroup_idx) {
 		rowgroup_check(table.m_rowgroups[rowgroup_idx]->internal_rowgroup,
 		               *table_descriptor->m_rowgroup_descriptors[rowgroup_idx],
 		               fls);
-	}
+	};
+	detail::parallel_rowgroups(table.get_n_rowgroups(), worker_count, "Wizard::Spell", check_rowgroup);
 
 	return table_descriptor;
 }

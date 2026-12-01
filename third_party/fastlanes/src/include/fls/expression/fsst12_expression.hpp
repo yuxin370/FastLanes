@@ -69,7 +69,6 @@ public:
 	fsst12_decoder_t fsst12_decoder;
 	vector<uint8_t>  tmp_string;
 	ofs_t*           offset_arr;
-	bool             transposed_offsets = false;
 	ofs_t            untrasposed_offset[CFG::VEC_SZ];
 };
 

@@ -11,7 +11,6 @@
 #include "fls/info.hpp"
 #include "fls/io/file.hpp"
 #include "fls/io/io.hpp"
-#include "fls/io/read_source.hpp"
 #include "fls/std/filesystem.hpp"
 
 namespace fastlanes {
@@ -32,11 +31,11 @@ Status FileHeader::Load(FileHeader& file_header, const path& file_path) {
 	return Load(file_header, file);
 }
 
-Status FileHeader::Load(FileHeader& file_header, const ReadSource& source) {
-	if (const auto file_size = source.Size(); file_size < sizeof(FileHeader) + sizeof(FileFooter)) {
+Status FileHeader::Load(FileHeader& file_header, File& file) {
+	if (const auto file_size = file.Size(); file_size < sizeof(FileHeader) + sizeof(FileFooter)) {
 		return Status::Error(Status::ErrorCode::ERR_1_SMALL_FILE_SIZE);
 	}
-	source.ReadRange(&file_header, 0, sizeof(FileHeader));
+	file.ReadRange(&file_header, 0, sizeof(FileHeader));
 
 	return Status::Ok();
 }

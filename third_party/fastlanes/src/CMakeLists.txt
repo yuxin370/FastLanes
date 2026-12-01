@@ -1,8 +1,3 @@
-# ────────────────────────────────────────────────────────
-# |                      FastLanes                       |
-# ────────────────────────────────────────────────────────
-# src/CMakeLists.txt
-# ────────────────────────────────────────────────────────
 ###########################################################################
 # Usage in sub-directories (example)
 ###########################################################################
@@ -17,6 +12,7 @@
 # 1. Public-header interface target
 ###########################################################################
 add_library(fls_headers INTERFACE)
+# Keep ALP header configuration consistent with the compiled library.
 target_compile_definitions(fls_headers INTERFACE ALP_N_VECTORS_PER_ROWGROUP=64)
 
 target_include_directories(fls_headers
@@ -80,6 +76,8 @@ add_subdirectory(wizard)
 ###########################################################################
 # 3. Core FastLanes library
 ###########################################################################
+find_package(Threads REQUIRED)
+
 if (FLS_BUILD_SHARED_LIBS)
     add_library(FastLanes SHARED
             connection.cpp
@@ -92,17 +90,12 @@ else ()
     )
 endif ()
 
-find_package(Threads REQUIRED)
-if (CMAKE_THREAD_LIBS_INIT STREQUAL "-pthread")
-    target_compile_options(fls_headers INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:-pthread>")
-endif ()
-
 target_compile_features(FastLanes PUBLIC cxx_std_20)
 
 target_link_libraries(FastLanes
         PUBLIC
         FastLanes::headers
-        ${CMAKE_THREAD_LIBS_INIT}
+        Threads::Threads
 )
 
 # Let consumers know whether they are linking against a static or shared build.
@@ -140,7 +133,7 @@ if (FLS_ENABLE_INSTALL)
             DESTINATION ${CMAKE_INSTALL_LIBDIR}/FLS
     )
 
-    # Export file to the build tree for downstream projects
+    # Build-tree export for find_package(FLS)
     export(
             EXPORT FLSTargets
             FILE "${CMAKE_BINARY_DIR}/FLSTargets.cmake"

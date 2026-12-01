@@ -10,19 +10,36 @@
 #include "fls/footer/rowgroup_descriptor.hpp"
 #include "fls/footer/table_descriptor_generated.h"
 #include "fls/io/file.hpp"
-#include "fls/io/read_source.hpp"
 #include "fls/std/filesystem.hpp"
 #include "fls/std/vector.hpp"
 #include "fls/table/table.hpp"
+#include <algorithm>
 #include <cstddef> // std::size_t
 #include <cstdint> // uint8_t
 #include <cstring> // std::memcpy
-#include <memory>  // std::shared_ptr, std::make_shared
+#include <limits>
+#include <memory> // std::shared_ptr, std::make_shared
 #include <stdexcept>
 #include <utility> // std::move
 #include <vector>
 
 namespace fastlanes {
+
+namespace {
+
+flatbuffers::Verifier::Options table_descriptor_verifier_options(const std::size_t byte_size) {
+	flatbuffers::Verifier::Options options;
+	// Large shards contain many small expression tables per (rowgroup, column). The fixed one-million-table default
+	// rejects a valid descriptor before finding any malformed byte. No valid table can consume fewer than one byte, so
+	// using the buffer size as the ceiling keeps verification finite and input-size-proportional while allowing the
+	// rowgroup index to scale.
+	const auto table_budget = std::max<std::size_t>(options.max_tables, byte_size);
+	options.max_tables = static_cast<flatbuffers::uoffset_t>(
+	    std::min<std::size_t>(table_budget, std::numeric_limits<flatbuffers::uoffset_t>::max()));
+	return options;
+}
+
+} // namespace
 
 const TableDescriptor& get_table_descriptor(const uint8_t* data, std::size_t size) {
 	if (!data || size == 0) {
@@ -30,7 +47,7 @@ const TableDescriptor& get_table_descriptor(const uint8_t* data, std::size_t siz
 	}
 #if defined(DEBUG)
 	{
-		flatbuffers::Verifier v(data, size);
+		flatbuffers::Verifier v(data, size, table_descriptor_verifier_options(size));
 		if (!VerifyTableDescriptorBuffer(v)) {
 			throw std::runtime_error("get_table_descriptor: invalid TableDescriptor FlatBuffer");
 		}
@@ -41,26 +58,26 @@ const TableDescriptor& get_table_descriptor(const uint8_t* data, std::size_t siz
 
 namespace {
 
-vector<uint8_t> read_file_bytes(const ReadSource& source) {
-	const auto size = static_cast<std::size_t>(source.Size());
+vector<uint8_t> read_file_bytes(File& file) {
+	const auto size = static_cast<std::size_t>(file.Size());
 	if (size == 0) {
 		throw std::runtime_error("TableDescriptorHandle::FromFile: empty file");
 	}
 
 	vector<uint8_t> storage(size);
-	source.ReadRange(storage.data(), 0, size);
+	file.ReadRange(storage.data(), 0, size);
 	return storage;
 }
 
-vector<uint8_t> read_file_slice(const ReadSource& source, n_t offset, n_t size) {
-	const auto file_size = source.Size();
+vector<uint8_t> read_file_slice(File& file, n_t offset, n_t size) {
+	const auto file_size = file.Size();
 	if (offset > file_size || size > file_size - offset) {
 		throw std::runtime_error("TableDescriptorHandle::FromFileSlice: read range exceeds file size");
 	}
 
 	vector<uint8_t> storage(static_cast<std::size_t>(size));
 	if (size > 0) {
-		source.ReadRange(storage.data(), offset, size);
+		file.ReadRange(storage.data(), offset, size);
 	}
 	return storage;
 }
@@ -90,13 +107,13 @@ const TableDescriptor* TableDescriptorHandle::MakePtr(const std::shared_ptr<vect
 
 #if defined(DEBUG)
 	(void)verify; // always verify in DEBUG
-	flatbuffers::Verifier v(data, sz);
+	flatbuffers::Verifier v(data, sz, table_descriptor_verifier_options(sz));
 	if (!VerifyTableDescriptorBuffer(v)) {
 		throw std::runtime_error("TableDescriptorHandle: verification failed (DEBUG)");
 	}
 #else
 	if (verify) {
-		flatbuffers::Verifier v(data, sz);
+		flatbuffers::Verifier v(data, sz, table_descriptor_verifier_options(sz));
 		if (!VerifyTableDescriptorBuffer(v)) {
 			throw std::runtime_error("TableDescriptorHandle: verification failed");
 		}
@@ -114,21 +131,20 @@ TableDescriptorHandle TableDescriptorHandle::FromBytes(vector<uint8_t> bytes, bo
 
 TableDescriptorHandle TableDescriptorHandle::FromFile(const path& file_path, bool verify) {
 	File file(file_path);
-	return FromSource(file, verify);
+	return FromFile(file, verify);
 }
 
-TableDescriptorHandle TableDescriptorHandle::FromSource(const ReadSource& source, bool verify) {
-	return FromBytes(read_file_bytes(source), verify);
+TableDescriptorHandle TableDescriptorHandle::FromFile(File& file, bool verify) {
+	return FromBytes(read_file_bytes(file), verify);
 }
 
 TableDescriptorHandle TableDescriptorHandle::FromFileSlice(const path& file_path, n_t offset, n_t size, bool verify) {
 	File file(file_path);
-	return FromSourceSlice(file, offset, size, verify);
+	return FromFileSlice(file, offset, size, verify);
 }
 
-TableDescriptorHandle
-TableDescriptorHandle::FromSourceSlice(const ReadSource& source, n_t offset, n_t size, bool verify) {
-	return FromBytes(read_file_slice(source, offset, size), verify);
+TableDescriptorHandle TableDescriptorHandle::FromFileSlice(File& file, n_t offset, n_t size, bool verify) {
+	return FromBytes(read_file_slice(file, offset, size), verify);
 }
 
 TableDescriptorHandle TableDescriptorHandle::FromNative(const TableDescriptorT& native) {

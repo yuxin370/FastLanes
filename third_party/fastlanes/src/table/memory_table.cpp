@@ -4,30 +4,20 @@
 // src/table/memory_table.cpp
 // ────────────────────────────────────────────────────────
 #include "fls/table/memory_table.hpp"
-#include "fls/cfg/cfg.hpp"
 #include "fls/common/alias.hpp"
 #include "fls/connection.hpp"
+#include "fls/expression/data_type.hpp"
 #include "fls/footer/column_descriptor_generated.h"
-#include "fls/footer/datatype_generated.h"
-#include "fls/footer/footer_generated.h"
-#include "fls/footer/operator_token_generated.h"
 #include "fls/footer/rowgroup_descriptor_generated.h"
-#include "fls/footer/rpn_generated.h"
 #include "fls/footer/table_descriptor.hpp"
-#include "fls/std/string.hpp"
 #include "fls/table/rowgroup.hpp"
 #include "fls/table/table.hpp"
 #include <algorithm>
-#include <cstddef>
-#include <cstdint>
 #include <limits>
 #include <memory>
-#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <type_traits>
-#include <utility>
-#include <variant>
 
 namespace fastlanes {
 
@@ -107,7 +97,7 @@ DataType column_data_type(const MemoryColumn& column) {
 
 void validate_columns(std::span<const MemoryColumn> columns) {
 	if (columns.empty()) {
-		throw std::runtime_error("read_memory requires at least one column");
+		throw std::runtime_error("load_memory_table requires at least one column");
 	}
 
 	const auto n_rows = column_size(columns.front());
@@ -127,7 +117,10 @@ void validate_columns(std::span<const MemoryColumn> columns) {
 	}
 }
 
-void validate_uint64_range(std::span<const MemoryColumn> columns) {
+void validate_default_cast_safety(std::span<const MemoryColumn> columns, const MemoryTableOptions& options) {
+	if (options.force_schema) {
+		return;
+	}
 	constexpr auto kMaxSafeUint64ForDefaultCast = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
 	for (const auto& column : columns) {
 		const auto* values = std::get_if<std::span<const uint64_t>>(&column.data);
@@ -139,7 +132,8 @@ void validate_uint64_range(std::span<const MemoryColumn> columns) {
 		if (unsafe != values->end()) {
 			std::ostringstream msg;
 			msg << "MemoryColumn '" << column.name
-			    << "' contains UINT64 values above INT64_MAX, which cannot be encoded losslessly.";
+			    << "' contains UINT64 values above INT64_MAX; default memory-table casting cannot preserve them. "
+			       "Use MemoryTableOptions::force_schema with a UINT64 schema, or keep UINT64 values <= INT64_MAX.";
 			throw std::runtime_error(msg.str());
 		}
 	}
@@ -249,71 +243,83 @@ void assign_column_slice(Rowgroup&           rowgroup,
 
 } // namespace
 
-Connection& Connection::read_memory(std::span<const MemoryColumn> columns, std::span<const n_t> rowgroup_sizes) {
-	validate_columns(columns);
-	if (m_config->n_vector_per_rowgroup > std::numeric_limits<n_t>::max() / CFG::VEC_SZ) {
-		throw std::overflow_error("memory table rowgroup capacity exceeds the supported range");
-	}
-	if (m_config->n_vector_per_rowgroup == 0) {
-		throw std::runtime_error("n_vectors_per_rowgroup must be greater than zero");
-	}
+class MemoryTableLoader {
+public:
+	static void load(Connection& connection, const MemoryTable& table, const MemoryTableOptions& options) {
+		const auto columns = table.columns;
+		validate_columns(columns);
+		if (options.n_vectors_per_rowgroup == 0) {
+			throw std::runtime_error("MemoryTableOptions::n_vectors_per_rowgroup must be greater than zero");
+		}
 
-	const auto rowgroup_capacity = m_config->n_vector_per_rowgroup * CFG::VEC_SZ;
-	const auto n_rows            = column_size(columns.front());
-	if (!rowgroup_sizes.empty()) {
-		n_t row_count_sum = 0;
-		for (size_t rowgroup_idx = 0; rowgroup_idx < rowgroup_sizes.size(); ++rowgroup_idx) {
-			const auto n_tuples = rowgroup_sizes[rowgroup_idx];
-			if (n_tuples == 0) {
+		const auto rowgroup_capacity = options.n_vectors_per_rowgroup * CFG::VEC_SZ;
+		const auto n_rows            = column_size(columns.front());
+		if (!options.rowgroup_n_tuples.empty()) {
+			n_t row_count_sum = 0;
+			for (size_t rowgroup_idx = 0; rowgroup_idx < options.rowgroup_n_tuples.size(); ++rowgroup_idx) {
+				const auto n_tuples = options.rowgroup_n_tuples[rowgroup_idx];
+				if (n_tuples == 0) {
+					std::ostringstream msg;
+					msg << "MemoryTableOptions::rowgroup_n_tuples[" << rowgroup_idx << "] must be greater than zero";
+					throw std::runtime_error(msg.str());
+				}
+				row_count_sum += n_tuples;
+			}
+			if (row_count_sum != n_rows) {
 				std::ostringstream msg;
-				msg << "rowgroup_sizes[" << rowgroup_idx << "] must be greater than zero";
+				msg << "MemoryTableOptions::rowgroup_n_tuples sum is " << row_count_sum << "; expected " << n_rows;
 				throw std::runtime_error(msg.str());
 			}
-			if (n_tuples > std::numeric_limits<n_t>::max() - (CFG::VEC_SZ - 1)) {
-				throw std::overflow_error("explicit rowgroup is too large to pad");
+		}
+
+		connection.reset();
+		connection.m_config->n_vector_per_rowgroup = options.n_vectors_per_rowgroup;
+		connection.clear_forced_schema_state();
+		if (options.force_schema) {
+			if (options.forced_schema.size() != columns.size()) {
+				std::ostringstream msg;
+				msg << "MemoryTableOptions::forced_schema has " << options.forced_schema.size()
+				    << " entries; expected one token per column (" << columns.size() << ")";
+				throw std::runtime_error(msg.str());
 			}
-			if (n_tuples > n_rows - row_count_sum) {
-				throw std::runtime_error("explicit rowgroup sizes exceed the number of input rows");
+			connection.m_config->is_forced_schema = true;
+			connection.m_config->forced_schema    = options.forced_schema;
+		}
+		validate_default_cast_safety(columns, options);
+
+		connection.m_table      = std::make_unique<Table>(connection);
+		size_t     offset       = 0;
+		const auto add_rowgroup = [&](const n_t n_this) {
+			auto       desc        = make_rowgroup_descriptor(columns, n_this);
+			auto       rg          = std::make_unique<Rowgroup>(*desc, connection);
+			const auto padded_size = rg->m_descriptor.m_n_vec * CFG::VEC_SZ;
+
+			for (size_t col_idx = 0; col_idx < columns.size(); ++col_idx) {
+				assign_column_slice(*rg, col_idx, columns[col_idx], offset, n_this, padded_size);
 			}
-			row_count_sum += n_tuples;
-		}
-		if (row_count_sum != n_rows) {
-			std::ostringstream msg;
-			msg << "rowgroup_sizes sum is " << row_count_sum << "; expected " << n_rows;
-			throw std::runtime_error(msg.str());
-		}
-	}
-
-	validate_uint64_range(columns);
-	if (m_config->is_forced_schema && m_config->forced_schema.size() != columns.size()) {
-		throw std::runtime_error("forced schema requires one token per memory column");
-	}
-
-	auto       loaded       = std::make_unique<Table>(*this);
-	size_t     offset       = 0;
-	const auto add_rowgroup = [&](const n_t n_this) {
-		auto       desc        = make_rowgroup_descriptor(columns, n_this);
-		const auto padded_size = desc->m_n_vec * CFG::VEC_SZ;
-		auto       rg          = std::make_unique<Rowgroup>(*desc, *this, std::max(rowgroup_capacity, padded_size));
-
-		for (size_t col_idx = 0; col_idx < columns.size(); ++col_idx) {
-			assign_column_slice(*rg, col_idx, columns[col_idx], offset, n_this, padded_size);
-		}
-		loaded->m_rowgroups.push_back(std::move(rg));
-		offset += n_this;
-	};
-	if (!rowgroup_sizes.empty()) {
-		for (const auto n_this : rowgroup_sizes) {
-			add_rowgroup(n_this);
-		}
-	} else {
-		while (offset < n_rows) {
-			add_rowgroup(std::min(rowgroup_capacity, static_cast<n_t>(n_rows - offset)));
+			connection.m_table->m_rowgroups.push_back(std::move(rg));
+			offset += n_this;
+		};
+		if (!options.rowgroup_n_tuples.empty()) {
+			for (const auto n_this : options.rowgroup_n_tuples) {
+				add_rowgroup(n_this);
+			}
+		} else {
+			while (offset < n_rows) {
+				add_rowgroup(std::min(rowgroup_capacity, static_cast<n_t>(n_rows - offset)));
+			}
 		}
 	}
-	m_table_descriptor.reset();
-	m_table = std::move(loaded);
-	return *this;
+};
+
+void load_memory_table(Connection& connection, const MemoryTable& table, const MemoryTableOptions& options) {
+	MemoryTableLoader::load(connection, table, options);
+}
+
+void write_memory_table_to_fls(const MemoryTable& table, const path& output_path, const MemoryTableOptions& options) {
+	Connection connection;
+	load_memory_table(connection, table, options);
+	connection.to_fls(output_path);
 }
 
 } // namespace fastlanes

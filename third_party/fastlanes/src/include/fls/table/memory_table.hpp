@@ -6,12 +6,20 @@
 #ifndef FLS_TABLE_MEMORY_TABLE_HPP
 #define FLS_TABLE_MEMORY_TABLE_HPP
 
+#include "fls/api/api.hpp"
+#include "fls/cfg/cfg.hpp"
+#include "fls/common/alias.hpp"
+#include "fls/footer/operator_token_generated.h"
+#include "fls/std/filesystem.hpp"
 #include "fls/std/string.hpp"
+#include "fls/std/vector.hpp"
 #include <cstdint>
 #include <span>
 #include <variant>
 
 namespace fastlanes {
+
+class Connection;
 
 using MemoryColumnData = std::variant<std::span<const int8_t>,
                                       std::span<const int16_t>,
@@ -29,6 +37,23 @@ struct MemoryColumn {
 	string           name;
 	MemoryColumnData data;
 };
+
+struct MemoryTable {
+	std::span<const MemoryColumn> columns;
+};
+
+struct MemoryTableOptions {
+	n_t                   n_vectors_per_rowgroup = CFG::N_VEC_PER_RG;
+	bool                  force_schema           = false;
+	vector<OperatorToken> forced_schema {};
+	std::span<const n_t>  rowgroup_n_tuples {};
+};
+
+FLS_API void
+load_memory_table(Connection& connection, const MemoryTable& table, const MemoryTableOptions& options = {});
+
+FLS_API void
+write_memory_table_to_fls(const MemoryTable& table, const path& output_path, const MemoryTableOptions& options = {});
 
 } // namespace fastlanes
 

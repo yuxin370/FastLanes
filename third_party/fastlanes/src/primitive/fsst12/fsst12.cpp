@@ -6,38 +6,22 @@
 #include "fls/primitive/fsst12/fsst12.hpp"
 #include "fls/cfg/cfg.hpp"
 #include "fls/common/alias.hpp"
-#include "fls/cor/lyt/buf.hpp"
 #include "fls/cor/prm/fsst12/fsst12.h"
 #include "fls/cor/prm/fsst12/libfsst12.hpp"
 #include "fls/table/rowgroup.hpp"
-#include <algorithm>
 #include <cstdint>
 #include <cstring> // for memcpy
 
 namespace fastlanes {
 
-namespace {
-fsst12_encoder_t* train_fsst12(n_t n_vals, len_t* lengths, uint8_t** strings) {
-	// An all-empty column has no training bytes. Train a valid header on one
-	// private byte; compression still receives the original zero lengths.
-	if (std::none_of(lengths, lengths + n_vals, [](len_t length) { return length != 0; })) {
-		uint8_t byte {};
-		auto*   sample = &byte;
-		len_t   length = 1;
-		return fsst12_create(1, &length, &sample, CFG::FSST::NULL_TERMINATED);
-	}
-	return fsst12_create(n_vals, lengths, strings, CFG::FSST::NULL_TERMINATED);
-}
-} // namespace
-
 fsst12_encoder_t* fsst12_helper::make_fsst12(const FlsStrColumnView& col) {
 	const auto n_vals = col.n_tuples;
 
-	return train_fsst12(n_vals, col.fsst_length_ptr, col.fsst_string_p);
+	return fsst12_create(n_vals, col.fsst_length_ptr, col.fsst_string_p, CFG::FSST::NULL_TERMINATED);
 }
 
-fsst12_encoder_t* fsst12_helper::make_fsst12(n_t n_vals, Buf& length_buf, Buf& string_p_buf) {
-	return train_fsst12(n_vals, length_buf.mutable_data<len_t>(), string_p_buf.mutable_data<uint8_t*>());
+fsst12_encoder_t* fsst12_helper::make_fsst12(n_t n_vals, len_t* lengths, uint8_t** strings) {
+	return fsst12_create(n_vals, lengths, strings, CFG::FSST::NULL_TERMINATED);
 }
 
 // optimized adaptive *scalar* compression method
@@ -51,7 +35,7 @@ compressBulk(Symbol12Map& symbolMap, ulong nlines, u32 lenIn[], u8* strIn[], ulo
 		u8* cur                 = strIn[string_idx];
 		u8* end                 = cur + lenIn[string_idx];
 		out_offsets[string_idx] = out - start_pointer;
-		while (end - cur >= 16 && (lim - out) >= 8) {
+		while (cur + 16 <= end && (lim - out) >= 8) {
 			u64      word = fsst12_unaligned_load(cur);
 			ulong    code = symbolMap.shortCodes[word & 0xFFFF];
 			ulong    pos  = (u32)word; // key is first 4 bytes
@@ -80,7 +64,7 @@ compressBulk(Symbol12Map& symbolMap, ulong nlines, u32 lenIn[], u8* strIn[], ulo
 		while (cur < end) {
 			ulong code = symbolMap.findExpansion(Symbol12(cur, end));
 			u32   res  = (code & FSST12_CODE_MASK);
-			if (lim - out < 8) {
+			if (out + 8 > lim) {
 				return string_idx; // u64 write would be out of bounds (out of output memory)
 			}
 			cur += code >> 12;

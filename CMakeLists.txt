@@ -17,7 +17,7 @@ add_compile_definitions(NOMINMAX)
 include(CTest)
 option(FASTLENS_BUILD_TESTS "Build FastLens tests" ${BUILD_TESTING})
 
-set(FASTLENS_FASTLANES_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fastlanes" CACHE PATH
+set(FASTLENS_FASTLANES_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/review-core" CACHE PATH
     "FastLanes source checkout used to build FastLens")
 option(FASTLENS_ENABLE_IO_URING "Use the Linux io_uring API in a compatible FastLanes checkout" OFF)
 if (FASTLENS_ENABLE_IO_URING)
