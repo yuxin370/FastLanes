@@ -10,7 +10,6 @@
 #include "fls/footer/column_descriptor_generated.h"
 #include "fls/footer/datatype_generated.h"
 #include "fls/footer/footer_generated.h"
-#include "fls/footer/operator_token_generated.h"
 #include "fls/footer/rowgroup_descriptor_generated.h"
 #include "fls/footer/rpn_generated.h"
 #include "fls/footer/table_descriptor.hpp"
