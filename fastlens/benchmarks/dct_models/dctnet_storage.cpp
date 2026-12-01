@@ -3,6 +3,7 @@
 #include "fls/json/nlohmann/json.hpp"
 #include "fls/table/memory_table.hpp"
 #include "format/compact_descriptor_v3.hpp"
+#include "format/write_fls.hpp"
 #include "fastlens/jpeg_dct_storage.hpp"
 #include "jpeg/jpeg_dct_decode.hpp"
 #include "jpeg/jpeg_dct_metadata.hpp"
@@ -61,20 +62,18 @@ void encode_block_major(std::vector<d::DecodedImage> images, const std::string& 
 	fastlanes::Connection conn;
 	fastlanes::load_memory_table(conn, mt, mo);
 	conn.inline_footer();
-	fastlanes::EncodingOptions options;
-	options.worker_count = threads;
-	auto start           = std::chrono::steady_clock::now();
-	conn.to_fls(base + ".fls", options);
+	const auto start = std::chrono::steady_clock::now();
+	fastlens::format::write_fls(conn, base + ".fls", threads);
+	const double encode_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 	write_jpeg_dct_metadata(table.metadata, base + ".meta.bin", JpegDctMetadataWriterOptions {});
-	const auto&    stats  = conn.get_last_encoding_stats();
 	nlohmann::json result = {
 	    {"images", table.metadata.images.size()},
 	    {"rowgroups", groups.size()},
 	    {"physical_layout", "dct-major/spatial-major-image-minor"},
 	    {"rowgroup_vectors", 128},
 	    {"fls_bytes", std::filesystem::file_size(base + ".fls")},
-	    {"encoding_seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()},
-	    {"effective_encoding_threads", stats.effective_worker_count}};
+	    {"encoding_seconds", encode_seconds},
+	    {"effective_encoding_threads", std::min(threads, groups.size())}};
 	std::cout << result.dump() << '\n';
 }
 void read_image(const std::filesystem::path&  fls,
@@ -232,8 +231,7 @@ int main(int argc, char** argv) {
 			fastlanes::Connection conn;
 			fastlanes::load_memory_table(conn, mt, mo);
 			conn.inline_footer();
-			fastlanes::EncodingOptions eo;
-			eo.worker_count    = std::stoul(argv[4]);
+			const size_t worker_count = std::stoul(argv[4]);
 			std::string base   = argv[2];
 			const char* tmpdir = std::getenv("TMPDIR");
 			const char* home   = std::getenv("HOME");
@@ -244,22 +242,18 @@ int main(int argc, char** argv) {
 			const auto standard     = temporary_root / (std::filesystem::path(base).filename().string() + "." +
                                                     std::to_string(getpid()) + ".standard.tmp");
 			auto       encode_start = std::chrono::steady_clock::now();
-			conn.to_fls(standard, eo);
-			const auto temporary_bytes = std::filesystem::file_size(standard);
-			double     encode_seconds =
+			fastlens::format::write_fls(conn, standard, worker_count);
+			const double encode_seconds =
 			    std::chrono::duration<double>(std::chrono::steady_clock::now() - encode_start).count();
-			const auto& encoding_stats = conn.get_last_encoding_stats();
-			auto        report         = fastlens::format::compact_standard_fls_to_v3(standard, base + ".fls", compact);
+			const auto temporary_bytes = std::filesystem::file_size(standard);
+			auto report = fastlens::format::compact_standard_fls_to_v3(standard, base + ".fls", compact);
 			write_jpeg_dct_metadata(table.metadata, base + ".meta.bin", JpegDctMetadataWriterOptions {});
 			std::filesystem::remove(standard);
 			struct rusage usage {};
 			getrusage(RUSAGE_SELF, &usage);
 			std::cout << "{\"encoding_seconds\":" << encode_seconds << ",\"peak_rss_kib\":" << usage.ru_maxrss
 			          << ",\"temporary_bytes\":" << temporary_bytes
-			          << ",\"preparation_seconds\":" << encoding_stats.preparation_wall_seconds
-			          << ",\"payload_encoding_seconds\":" << encoding_stats.encoding_wall_seconds
-			          << ",\"finalization_seconds\":" << encoding_stats.finalization_wall_seconds
-			          << ",\"effective_encoding_threads\":" << encoding_stats.effective_worker_count
+			          << ",\"effective_encoding_threads\":" << std::min(worker_count, rg.size())
 			          << ",\"images\":" << n << ",\"rowgroups\":" << rg.size()
 			          << ",\"payload_bytes\":" << report.payload_bytes << ",\"fls_bytes\":" << report.output_file_bytes
 			          << ",\"descriptor_bytes\":" << report.compact_descriptor_bytes << "}\n";
