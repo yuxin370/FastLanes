@@ -3,6 +3,7 @@
 // ────────────────────────────────────────────────────────
 // fastlens/src/format/reader.cu
 // ────────────────────────────────────────────────────────
+#include "format/descriptor_slice.hpp"
 #include "engine/materialization/zero_copy_materializer.cuh"
 #include "core/operator_capabilities.hpp"
 #include "format/compact_descriptor_v3.hpp"
@@ -775,7 +776,7 @@ fastlanes::TableDescriptorHandle load_table_descriptor(fastlanes::File&         
 	fastlanes::FileFooter::Load(file_footer, file);
 
 	if (file_header.settings.inline_footer) {
-		return fastlanes::TableDescriptorHandle::FromFileSlice(
+		return fastlens::format::descriptor_slice(
 		    file, file_footer.table_descriptor_offset, file_footer.table_descriptor_size, /*verify=*/true);
 	}
 

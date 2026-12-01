@@ -1,3 +1,4 @@
+#include "format/read_columns.hpp"
 #include "fls/cfg/cfg.hpp"
 #include "fls/connection.hpp"
 #include "fls/table/memory_table.hpp"
@@ -473,21 +474,20 @@ size_t choose_shard_image_count(const ShardSizingContext&  ctx,
 	return lo;
 }
 
-void write_jpeg_dct_fls_data(const JpegDctTable&                  table,
-                             const std::filesystem::path&         fls_output_path,
-                             const fastlanes::MemoryTableOptions& options       = {},
-                             const bool                           inline_footer = false,
-                             fastlanes::n_t worker_count = 1) {
+void write_jpeg_dct_fls_data(const JpegDctTable&             table,
+                             const std::filesystem::path&    fls_output_path,
+                             fastlanes::n_t                  vectors       = fastlanes::CFG::N_VEC_PER_RG,
+                             std::span<const fastlanes::n_t> groups        = {},
+                             const bool                      inline_footer = false,
+                             fastlanes::n_t                  worker_count  = 1) {
 	std::array<fastlanes::MemoryColumn, 64> columns;
 	for (size_t col = 0; col < columns.size(); ++col) {
 		columns[col].name = dct_column_name(col);
 		columns[col].data = std::span<const int16_t>(table.columns[col].data(), table.columns[col].size());
 	}
 
-	const fastlanes::MemoryTable memory_table {
-	    std::span<const fastlanes::MemoryColumn>(columns.data(), columns.size())};
 	fastlanes::Connection connection;
-	fastlanes::load_memory_table(connection, memory_table, options);
+	fastlens::format::read_columns(connection, columns, vectors, groups);
 	if (inline_footer) {
 		connection.inline_footer();
 	}
@@ -798,18 +798,12 @@ JpegDctShardManifest compress_jpeg_dct_dataset_to_sharded_fls(const std::vector<
 
         const auto& output_paths = shard_output_paths[shard_id];
 
-        fastlanes::MemoryTableOptions memory_options;
-        memory_options.n_vectors_per_rowgroup = effective_options.rowgroup_vectors;
-        memory_options.rowgroup_n_tuples =
-            std::span<const fastlanes::n_t>(table.rowgroup_n_tuples.data(), table.rowgroup_n_tuples.size());
-        // JPEG-DCT production storage always uses the default FastLanes wizard.
-        // Tests that need a specific root token exercise MemoryTableOptions
-        // directly instead of exposing a force-schema switch in this API.
 		const auto worker_count = effective_options.encoding_workers_per_shard;
 		fastlens::format::CompactV3Report compact_report;
 		if (manifest.version == 3U) {
 			const auto standard_path = std::filesystem::path(output_paths.fls_staged.string() + ".standard.tmp");
-			write_jpeg_dct_fls_data(table, standard_path, memory_options, true, worker_count);
+			write_jpeg_dct_fls_data(
+			    table, standard_path, effective_options.rowgroup_vectors, table.rowgroup_n_tuples, true, worker_count);
 			detail::validate_jpeg_dct_fls_gpu_expressions(standard_path, static_cast<uint32_t>(shard_id));
 			compact_report = fastlens::format::compact_standard_fls_to_v3(
 			    standard_path,
@@ -822,7 +816,12 @@ JpegDctShardManifest compress_jpeg_dct_dataset_to_sharded_fls(const std::vector<
 			}
 			static_cast<void>(fastlens::format::CompactDescriptorV3::Open(output_paths.fls_staged));
 		} else {
-			write_jpeg_dct_fls_data(table, output_paths.fls_staged, memory_options, true, worker_count);
+			write_jpeg_dct_fls_data(table,
+			                        output_paths.fls_staged,
+			                        effective_options.rowgroup_vectors,
+			                        table.rowgroup_n_tuples,
+			                        true,
+			                        worker_count);
 			detail::validate_jpeg_dct_fls_gpu_expressions(
 			    output_paths.fls_staged, static_cast<uint32_t>(shard_id));
 		}

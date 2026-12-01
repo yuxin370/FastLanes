@@ -1,4 +1,6 @@
 // CPU preparation for the paper's matched compressed/raw-int16 transfer control.
+#include "format/read_columns.hpp"
+#include "format/descriptor_slice.hpp"
 #include "fls/connection.hpp"
 #include "fls/file/file_footer.hpp"
 #include "fls/footer/table_descriptor.hpp"
@@ -20,8 +22,7 @@ fastlanes::TableDescriptorHandle descriptor(const std::filesystem::path& path) {
 	if (!fastlanes::FileFooter::Load(footer, file).success) {
 		throw std::runtime_error("cannot read FLS footer: " + path.string());
 	}
-	return fastlanes::TableDescriptorHandle::FromFileSlice(
-	    file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
+	return fastlens::format::descriptor_slice(file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
 }
 } // namespace
 
@@ -65,13 +66,10 @@ int main(int argc, char** argv) try {
 		    groups->Get(0U)->m_column_descriptors()->Get(static_cast<flatbuffers::uoffset_t>(column))->name()->str();
 		inputs[column].data = std::span<const int16_t>(columns[column]);
 	}
-	fastlanes::MemoryTableOptions options;
-	options.n_vectors_per_rowgroup = capacity;
-	options.rowgroup_n_tuples      = rows;
-	options.force_schema           = true;
-	options.forced_schema.assign(columns.size(), fastlanes::OperatorToken::EXP_UNCOMPRESSED_I16);
 	fastlanes::Connection writer;
-	fastlanes::load_memory_table(writer, {inputs}, options);
+	writer.force_schema(
+	    fastlanes::vector<fastlanes::OperatorToken>(columns.size(), fastlanes::OperatorToken::EXP_UNCOMPRESSED_I16));
+	fastlens::format::read_columns(writer, inputs, capacity, rows);
 	writer.inline_footer();
 	writer.to_fls(output);
 	const auto encoded = descriptor(output);

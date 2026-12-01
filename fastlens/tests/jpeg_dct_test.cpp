@@ -1,3 +1,5 @@
+#include "format/read_columns.hpp"
+#include "format/descriptor_slice.hpp"
 #include "api/direct_dct_pls_postprocess.hpp"
 #include "core/operator_capabilities.hpp"
 #include "cuda/memory/cuda_raii.cuh"
@@ -249,8 +251,8 @@ std::vector<fastlanes::OperatorToken> read_first_rowgroup_root_tokens(const std:
 	if (!header.settings.inline_footer) {
 		throw std::runtime_error("expected inline footer in synthetic mixed-expression shard");
 	}
-	const auto descriptor = fastlanes::TableDescriptorHandle::FromFileSlice(
-	    file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
+	const auto descriptor =
+	    fastlens::format::descriptor_slice(file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
 	if (descriptor.Get() == nullptr || descriptor.Get()->m_rowgroup_descriptors() == nullptr ||
 	    descriptor.Get()->m_rowgroup_descriptors()->size() != 1U) {
 		throw std::runtime_error("expected one rowgroup in synthetic mixed-expression shard");
@@ -327,18 +329,13 @@ void rewrite_image_major_shard_expression(const fastlens::jpeg::JpegDctTable& ta
 	}
 
 	const std::array<fastlanes::n_t, 1> rowgroup_n_tuples {static_cast<fastlanes::n_t>(table.row_count)};
-	fastlanes::MemoryTableOptions options;
-	options.n_vectors_per_rowgroup = rowgroup_vectors;
-	options.rowgroup_n_tuples = std::span<const fastlanes::n_t>(rowgroup_n_tuples);
+	fastlanes::Connection               connection;
 	if (force_expression) {
-		options.force_schema = true;
-		options.forced_schema.assign(columns.size(), target_token);
+		connection.force_schema(fastlanes::vector<fastlanes::OperatorToken>(columns.size(), target_token));
 	}
 
 	const auto staged_path = fls_path.string() + ".mixed.tmp";
-	fastlanes::Connection connection;
-	fastlanes::load_memory_table(
-	    connection, fastlanes::MemoryTable {std::span<const fastlanes::MemoryColumn>(columns)}, options);
+	fastlens::format::read_columns(connection, columns, rowgroup_vectors, rowgroup_n_tuples);
 	connection.inline_footer();
 	connection.to_fls(staged_path);
 	fastlens::jpeg::detail::validate_jpeg_dct_fls_gpu_expressions(staged_path, shard_id);
@@ -905,14 +902,12 @@ TEST(JpegDct, StagedExpressionValidationRejectsUnsupportedTokenWithFullLocation)
 		columns[coefficient].name = "dct_zz_" + std::to_string(coefficient);
 		columns[coefficient].data = std::span<const int16_t>(values);
 	}
-	fastlanes::MemoryTableOptions options;
-	options.n_vectors_per_rowgroup = 2;
-	options.force_schema           = true;
-	options.forced_schema.assign(columns.size(), fastlanes::OperatorToken::EXP_FFOR_I16);
-	options.forced_schema.front() = fastlanes::OperatorToken::EXP_NULL_I16;
 	fastlanes::Connection connection;
-	fastlanes::load_memory_table(
-	    connection, fastlanes::MemoryTable {std::span<const fastlanes::MemoryColumn>(columns)}, options);
+	fastlanes::vector<fastlanes::OperatorToken> schema(columns.size(), fastlanes::OperatorToken::EXP_FFOR_I16);
+	schema.front() = fastlanes::OperatorToken::EXP_NULL_I16;
+
+	connection.force_schema(schema);
+	fastlens::format::read_columns(connection, columns, 2);
 	connection.inline_footer();
 	connection.to_fls(fls_path);
 
@@ -4765,7 +4760,7 @@ TEST(JpegDct, ImageMajorShardsUseOneDirectlyAddressableRowgroupPerImage) {
 	fastlanes::FileHeader::Load(descriptor_header, descriptor_file);
 	fastlanes::FileFooter::Load(descriptor_footer, descriptor_file);
 	ASSERT_TRUE(descriptor_header.settings.inline_footer);
-	const auto descriptor = fastlanes::TableDescriptorHandle::FromFileSlice(
+	const auto descriptor = fastlens::format::descriptor_slice(
 	    descriptor_file, descriptor_footer.table_descriptor_offset, descriptor_footer.table_descriptor_size);
 	ASSERT_NE(descriptor.Get(), nullptr);
 	ASSERT_NE(descriptor.Get()->m_rowgroup_descriptors(), nullptr);

@@ -1,3 +1,4 @@
+#include "format/descriptor_slice.hpp"
 #include "fls/common/status.hpp"
 #include "fls/connection.hpp"
 #include "fls/file/file_footer.hpp"
@@ -176,7 +177,7 @@ fastlanes::TableDescriptorHandle load_descriptor(const std::filesystem::path& in
 		throw std::runtime_error("FLS magic mismatch");
 	}
 	if (header.settings.inline_footer) {
-		return fastlanes::TableDescriptorHandle::FromFileSlice(
+		return fastlens::format::descriptor_slice(
 		    file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
 	}
 	return fastlanes::TableDescriptorHandle::FromFile(input.parent_path() / "table_descriptor.fbb", true);

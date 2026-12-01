@@ -3,6 +3,7 @@
 // ────────────────────────────────────────────────────────
 // fastlens/tests/reader_test.cu
 // ────────────────────────────────────────────────────────
+#include "format/read_columns.hpp"
 #include "codecs/encodings/all.cuh"
 #include "cuda/launch/launch.cuh"
 #include "cuda/memory/cuda_raii.cuh"
@@ -365,13 +366,10 @@ std::filesystem::path make_compact_coefficient_read_fixture() {
 		columns[column].name = "dct_zz_" + std::to_string(column);
 		columns[column].data = std::span<const int16_t>(values[column]);
 	}
-	const fastlanes::MemoryTable table {std::span<const fastlanes::MemoryColumn>(columns)};
-	fastlanes::MemoryTableOptions options;
-	options.n_vectors_per_rowgroup = 1U;
-	options.force_schema           = true;
-	options.forced_schema.assign(columns.size(), fastlanes::OperatorToken::EXP_CROSS_RLE_I16);
 	fastlanes::Connection writer;
-	fastlanes::load_memory_table(writer, table, options);
+	writer.force_schema(
+	    fastlanes::vector<fastlanes::OperatorToken>(columns.size(), fastlanes::OperatorToken::EXP_CROSS_RLE_I16));
+	fastlens::format::read_columns(writer, columns, 1U);
 	writer.inline_footer();
 	writer.to_fls(standard_path);
 
@@ -420,15 +418,12 @@ std::filesystem::path make_compact_mixed_payload_fixture() {
 	columns[0].data = std::span<const int16_t>(values[0]);
 	columns[1].name = "dct_zz_01";
 	columns[1].data = std::span<const int16_t>(values[1]);
-	const fastlanes::MemoryTable        table {std::span<const fastlanes::MemoryColumn>(columns)};
 	const std::array<fastlanes::n_t, 3> rowgroup_rows {{fastlens::codec::consts::VALUES_PER_VECTOR,
 	                                                   fastlens::codec::consts::VALUES_PER_VECTOR,
 	                                                   fastlens::codec::consts::VALUES_PER_VECTOR}};
-	fastlanes::MemoryTableOptions       options;
-	options.n_vectors_per_rowgroup = 1U;
-	options.rowgroup_n_tuples      = std::span<const fastlanes::n_t>(rowgroup_rows);
 	fastlanes::Connection writer;
-	fastlanes::load_memory_table(writer, table, options);
+
+	fastlens::format::read_columns(writer, columns, 1U, rowgroup_rows);
 	writer.inline_footer();
 	writer.to_fls(standard_path);
 
@@ -1238,13 +1233,9 @@ TEST(Reader, DirectCompactSparseReadClipsCrossRleRuns) {
 	for (size_t row = 0; row < values.size(); ++row)
 		values[row] = static_cast<int8_t>((row / 1500U) % 3U);
 	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span<const int8_t>(values)}}};
-	const fastlanes::MemoryTable                 table {std::span<const fastlanes::MemoryColumn>(columns)};
-	fastlanes::MemoryTableOptions                options;
-	options.n_vectors_per_rowgroup = 8U;
-	options.force_schema           = true;
-	options.forced_schema          = {fastlanes::OperatorToken::EXP_CROSS_RLE_I08};
 	fastlanes::Connection writer;
-	fastlanes::load_memory_table(writer, table, options);
+	writer.force_schema({fastlanes::OperatorToken::EXP_CROSS_RLE_I08});
+	fastlens::format::read_columns(writer, columns, 8U);
 	writer.to_fls(path);
 	fastlens::format::FlsReader     reader(path);
 	const std::vector<uint32_t> selected {0U, 2U, 3U, 7U};
@@ -2272,16 +2263,13 @@ std::filesystem::path make_forced_i16_fls_fixture(const fastlanes::OperatorToken
 	const auto fls_path = root / "data.fls";
 	const std::array<fastlanes::MemoryColumn, 1> columns {
 	    fastlanes::MemoryColumn {"value", std::span<const int16_t>(values.data(), values.size())}};
-	const fastlanes::MemoryTable table {std::span<const fastlanes::MemoryColumn>(columns)};
-	fastlanes::MemoryTableOptions options;
-	options.n_vectors_per_rowgroup = 70;
+	fastlanes::Connection writer;
 	// Forced schemas intentionally bypass wizard statistics. Constants need
 	// the wizard's max-value metadata, whereas uncompressed is safely forced.
 	if (token != fastlanes::OperatorToken::EXP_CONSTANT_I16) {
-		options.force_schema  = true;
-		options.forced_schema = {token};
+		writer.force_schema({token});
 	}
-	fastlanes::write_memory_table_to_fls(table, fls_path, options);
+	fastlens::format::read_columns(writer, columns, 70).to_fls(fls_path);
 	return fls_path;
 }
 
@@ -2651,12 +2639,9 @@ std::filesystem::path make_forced_delta_fls_fixture(const fastlanes::OperatorTok
 	const auto fls_path = root / "data.fls";
 	const std::array<fastlanes::MemoryColumn, 1> columns {
 	    fastlanes::MemoryColumn {"value", std::span<const T>(values.data(), values.size())}};
-	const fastlanes::MemoryTable table {std::span<const fastlanes::MemoryColumn>(columns)};
-	fastlanes::MemoryTableOptions options;
-	options.n_vectors_per_rowgroup = 70;
-	options.force_schema           = true;
-	options.forced_schema          = {token};
-	fastlanes::write_memory_table_to_fls(table, fls_path, options);
+	fastlanes::Connection writer;
+	writer.force_schema({token});
+	fastlens::format::read_columns(writer, columns, 70).to_fls(fls_path);
 	return fls_path;
 }
 
@@ -3098,13 +3083,9 @@ TEST(Reader, DeltaI08I16ShareOneMixedWorksetAndPreserveColumnOrder) {
 	const std::array<fastlanes::MemoryColumn, 2> columns {
 	    fastlanes::MemoryColumn {"i8", std::span<const int8_t>(expected_i8)},
 	    fastlanes::MemoryColumn {"i16", std::span<const int16_t>(expected_i16)}};
-	fastlanes::MemoryTableOptions options;
-	options.n_vectors_per_rowgroup = 12;
-	options.force_schema           = true;
-	options.forced_schema          = {fastlanes::OperatorToken::EXP_DELTA_I08,
-	                                  fastlanes::OperatorToken::EXP_DELTA_I16};
-	fastlanes::write_memory_table_to_fls(
-	    fastlanes::MemoryTable {std::span<const fastlanes::MemoryColumn>(columns)}, fls_path, options);
+	fastlanes::Connection writer;
+	writer.force_schema({fastlanes::OperatorToken::EXP_DELTA_I08, fastlanes::OperatorToken::EXP_DELTA_I16});
+	fastlens::format::read_columns(writer, columns, 12).to_fls(fls_path);
 
 	fastlens::format::FlsReader reader(fls_path);
 	auto                    rowgroup = reader.read_rowgroup(0);

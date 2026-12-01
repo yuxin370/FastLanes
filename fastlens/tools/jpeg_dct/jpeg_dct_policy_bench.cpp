@@ -1,3 +1,4 @@
+#include "format/descriptor_slice.hpp"
 #include "core/operator_capabilities.hpp"
 #include "fls/expression/rpn.hpp"
 #include "fls/file/file_footer.hpp"
@@ -391,8 +392,8 @@ void scan_expression_stats(const std::filesystem::path& fls_path, BenchmarkResul
 	fastlanes::FileFooter::Load(footer, file);
 	const auto handle =
 	    header.settings.inline_footer
-	                        ? fastlanes::TableDescriptorHandle::FromFileSlice(
-	                              file, footer.table_descriptor_offset, footer.table_descriptor_size, true)
+	        ? fastlens::format::descriptor_slice(
+	              file, footer.table_descriptor_offset, footer.table_descriptor_size, true)
 	        : fastlanes::TableDescriptorHandle::FromFile(fls_path.parent_path() / "table_descriptor.fbb", true);
 	const auto* table  = handle.Get();
 	if (table == nullptr || table->m_rowgroup_descriptors() == nullptr) {

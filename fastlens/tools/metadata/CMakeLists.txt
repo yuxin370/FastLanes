@@ -14,12 +14,14 @@ target_link_libraries(fastlens_fls_metadata_tool PRIVATE
         fastlens_metadata_interning
 )
 
+target_include_directories(fastlens_fls_metadata_tool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 apply_warnings(fastlens_fls_metadata_tool)
 
 add_executable(fastlens_fls_metadata_benchmark
         fls_metadata_benchmark.cpp
 )
 target_link_libraries(fastlens_fls_metadata_benchmark PRIVATE FastLanes::core)
+target_include_directories(fastlens_fls_metadata_benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 apply_warnings(fastlens_fls_metadata_benchmark)
 
 if (FASTLENS_BUILD_TESTS)

@@ -1,3 +1,4 @@
+#include "format/descriptor_slice.hpp"
 #include "jpeg/jpeg_dct_shard_reader.hpp"
 #include "format/compact_descriptor_v3.hpp"
 #include "fls/connection.hpp"
@@ -184,9 +185,8 @@ uint64_t JpegDctShardCpuReader::RowgroupStorageBytes(const uint32_t             
 		fastlanes::FileHeader::Load(header, file);
 		fastlanes::FileFooter::Load(footer, file);
 		if (header.settings.inline_footer) {
-			descriptor =
-			    std::make_shared<fastlanes::TableDescriptorHandle>(fastlanes::TableDescriptorHandle::FromFileSlice(
-			        file, footer.table_descriptor_offset, footer.table_descriptor_size, true));
+			descriptor = std::make_shared<fastlanes::TableDescriptorHandle>(fastlens::format::descriptor_slice(
+			    file, footer.table_descriptor_offset, footer.table_descriptor_size, true));
 		} else {
 			descriptor = std::make_shared<fastlanes::TableDescriptorHandle>(
 			    fastlanes::TableDescriptorHandle::FromFile(fls_path.parent_path() / "table_descriptor.fbb", true));

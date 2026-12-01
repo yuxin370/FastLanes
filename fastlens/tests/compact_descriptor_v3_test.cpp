@@ -1,3 +1,5 @@
+#include "format/read_columns.hpp"
+#include "format/descriptor_slice.hpp"
 #include "fls/connection.hpp"
 #include "fls/file/file_footer.hpp"
 #include "fls/file/file_header.hpp"
@@ -53,13 +55,10 @@ void write_standard_vector_rowgroups(const std::filesystem::path& path) {
 	columns[0].data = std::span<const int16_t>(values[0]);
 	columns[1].name = "dct_zz_01";
 	columns[1].data = std::span<const int16_t>(values[1]);
-	const fastlanes::MemoryTable        table {std::span<const fastlanes::MemoryColumn>(columns)};
 	const std::array<fastlanes::n_t, 2> rowgroup_rows {{1024U, 476U}};
-	fastlanes::MemoryTableOptions       options;
-	options.n_vectors_per_rowgroup = 1U;
-	options.rowgroup_n_tuples      = std::span<const fastlanes::n_t>(rowgroup_rows);
 	fastlanes::Connection connection;
-	fastlanes::load_memory_table(connection, table, options);
+
+	fastlens::format::read_columns(connection, columns, 1U, rowgroup_rows);
 	connection.inline_footer();
 	connection.to_fls(path);
 }
@@ -72,13 +71,10 @@ void write_standard_zero_payload_rowgroup(const std::filesystem::path& path) {
 		columns[column].name = "dct_zz_" + std::to_string(column);
 		columns[column].data = std::span<const int16_t>(values[column]);
 	}
-	const fastlanes::MemoryTable        table {std::span<const fastlanes::MemoryColumn>(columns)};
 	const std::array<fastlanes::n_t, 1> rowgroup_rows {{1024U}};
-	fastlanes::MemoryTableOptions       options;
-	options.n_vectors_per_rowgroup = 1U;
-	options.rowgroup_n_tuples      = std::span<const fastlanes::n_t>(rowgroup_rows);
 	fastlanes::Connection connection;
-	fastlanes::load_memory_table(connection, table, options);
+
+	fastlens::format::read_columns(connection, columns, 1U, rowgroup_rows);
 	connection.inline_footer();
 	connection.to_fls(path);
 }
@@ -91,8 +87,8 @@ void replace_zero_payload_operator(const std::filesystem::path& path,
 	if (!fastlanes::FileHeader::Load(header, file).success || !fastlanes::FileFooter::Load(footer, file).success) {
 		throw std::runtime_error("failed to load zero-payload fixture header/footer");
 	}
-	auto descriptor = fastlanes::TableDescriptorHandle::FromFileSlice(
-	    file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
+	auto descriptor =
+	    fastlens::format::descriptor_slice(file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
 	auto native = descriptor.Unpack();
 	if (native == nullptr || native->m_rowgroup_descriptors.size() != 1U ||
 	    native->m_rowgroup_descriptors.front() == nullptr ||
@@ -123,8 +119,7 @@ fastlanes::TableDescriptorHandle load_standard_descriptor(const std::filesystem:
                                                           fastlanes::FileFooter&       footer) {
 	fastlanes::File file(path);
 	EXPECT_TRUE(fastlanes::FileFooter::Load(footer, file).success);
-	return fastlanes::TableDescriptorHandle::FromFileSlice(
-	    file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
+	return fastlens::format::descriptor_slice(file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
 }
 
 void clear_expression_candidate_sizes(fastlanes::ColumnDescriptorT& column) {

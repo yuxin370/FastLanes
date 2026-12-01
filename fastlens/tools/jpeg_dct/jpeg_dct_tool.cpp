@@ -1,3 +1,4 @@
+#include "format/descriptor_slice.hpp"
 #include "fastlens/jpeg_dct.hpp"
 #include "fastlens/profiles/rgbnomore.hpp"
 #include "fastlens/sparse_vector_bundle.hpp"
@@ -454,7 +455,7 @@ int benchmark_rowgroup_read(const std::filesystem::path& path, const size_t repe
 	fastlanes::FileFooter::Load(footer, file);
 	auto descriptor =
 	    header.settings.inline_footer
-	        ? fastlanes::TableDescriptorHandle::FromFileSlice(
+	        ? fastlens::format::descriptor_slice(
 	              file, footer.table_descriptor_offset, footer.table_descriptor_size, true)
 	        : fastlanes::TableDescriptorHandle::FromFile(path.parent_path() / "table_descriptor.fbb", true);
 	const auto* rowgroups = descriptor.Get()->m_rowgroup_descriptors();

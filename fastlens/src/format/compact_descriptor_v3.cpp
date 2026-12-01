@@ -1,3 +1,4 @@
+#include "format/descriptor_slice.hpp"
 #include "format/compact_descriptor_v3.hpp"
 #include "flatbuffers/flatbuffer_builder.h"
 #include "flatbuffers/verifier.h"
@@ -1419,8 +1420,8 @@ CompactV3Report compact_standard_fls_to_v3(const std::filesystem::path& input_pa
 	if (is_compact_v3_fls(input_path)) {
 		fail("input is already a Compact v3 shard");
 	}
-	const auto descriptor = fastlanes::TableDescriptorHandle::FromFileSlice(
-	    input, footer.table_descriptor_offset, footer.table_descriptor_size, true);
+	const auto descriptor =
+	    fastlens::format::descriptor_slice(input, footer.table_descriptor_offset, footer.table_descriptor_size, true);
 	const auto* table = descriptor.Get();
 	if (table == nullptr || table->m_rowgroup_descriptors() == nullptr || table->m_rowgroup_descriptors()->empty()) {
 		fail("input TableDescriptor has no rowgroups");

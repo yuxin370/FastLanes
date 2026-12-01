@@ -1,4 +1,5 @@
 // Experiment-only CPU bridge. Binary stdin/out is an IPC buffer, not a dataset format.
+#include "format/read_columns.hpp"
 #include "fls/connection.hpp"
 #include "fls/json/nlohmann/json.hpp"
 #include "fls/table/memory_table.hpp"
@@ -55,12 +56,9 @@ void encode_block_major(std::vector<d::DecodedImage> images, const std::string& 
 		columns[c].name = "dct_zz_" + (c < 10 ? std::string("0") : std::string()) + std::to_string(c);
 		columns[c].data = std::span<const int16_t>(table.columns[c]);
 	}
-	fastlanes::MemoryTable        mt {std::span<const fastlanes::MemoryColumn>(columns)};
-	fastlanes::MemoryTableOptions mo;
-	mo.n_vectors_per_rowgroup = 128;
-	mo.rowgroup_n_tuples      = std::span<const fastlanes::n_t>(groups);
 	fastlanes::Connection conn;
-	fastlanes::load_memory_table(conn, mt, mo);
+
+	fastlens::format::read_columns(conn, columns, 128, groups);
 	conn.inline_footer();
 	const auto start = std::chrono::steady_clock::now();
 	fastlens::format::write_fls(conn, base + ".fls", threads);
@@ -224,12 +222,9 @@ int main(int argc, char** argv) {
 				cols[c].name = "dct_zz_" + (c < 10 ? std::string("0") : std::string()) + std::to_string(c);
 				cols[c].data = std::span<const int16_t>(table.columns[c]);
 			}
-			fastlanes::MemoryTable        mt {std::span<const fastlanes::MemoryColumn>(cols)};
-			fastlanes::MemoryTableOptions mo;
-			mo.n_vectors_per_rowgroup = 1;
-			mo.rowgroup_n_tuples      = std::span<const fastlanes::n_t>(rg);
 			fastlanes::Connection conn;
-			fastlanes::load_memory_table(conn, mt, mo);
+
+			fastlens::format::read_columns(conn, cols, 1, rg);
 			conn.inline_footer();
 			const size_t worker_count = std::stoul(argv[4]);
 			std::string base   = argv[2];

@@ -1,3 +1,4 @@
+#include "format/descriptor_slice.hpp"
 #include "jpeg/jpeg_dct_expression_validation.hpp"
 #include "core/operator_capabilities.hpp"
 #include "fls/expression/rpn.hpp"
@@ -21,8 +22,8 @@ void validate_jpeg_dct_fls_gpu_expressions(const std::filesystem::path& fls_path
 	if (!header.settings.inline_footer) {
 		throw std::runtime_error("JPEG DCT GPU expression validation requires an inline footer: " + fls_path.string());
 	}
-	const auto descriptor = fastlanes::TableDescriptorHandle::FromFileSlice(
-	    file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
+	const auto descriptor =
+	    fastlens::format::descriptor_slice(file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
 	const auto* table = descriptor.Get();
 	if (table == nullptr || table->m_rowgroup_descriptors() == nullptr) {
 		throw std::runtime_error("missing JPEG DCT table/rowgroup descriptor while validating staged shard " +
