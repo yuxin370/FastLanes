@@ -9,9 +9,9 @@
 #include "fls/api/api.hpp"
 #include "fls/common/alias.hpp" // for up, idx_t
 #include "fls/common/status.hpp"
-#include "fls/encoder/encoding_options.hpp"
 #include "fls/footer/rowgroup_descriptor.hpp" // for Footer
 #include "fls/footer/table_descriptor.hpp"
+#include "fls/io/read_source.hpp"
 #include "fls/reader/column_view.hpp" //
 #include "fls/reader/rowgroup_reader.hpp"
 #include "fls/reader/rowgroup_view.hpp" //
@@ -22,11 +22,12 @@
 #include "fls/table/memory_table.hpp"
 #include "fls/table/rowgroup.hpp" // for Rowgroup
 #include "fls/table/table.hpp"    // for Reader
+#include <optional>
+#include <span>
 
 namespace fastlanes {
 /*--------------------------------------------------------------------------------------------------------------------*/
 class Dir;
-class MemoryTableLoader;
 /*--------------------------------------------------------------------------------------------------------------------*/
 /*--------------------------------------------------------------------------------------------------------------------*\
  * Config
@@ -60,7 +61,6 @@ public:
 	friend class Encoder;
 	friend class CsvReader;
 	friend class Rowgroup;
-	friend class MemoryTableLoader;
 
 public:
 	Connection();
@@ -74,21 +74,23 @@ public:
 public:
 	/// READ CSV
 	Connection& read_csv(const path& dir_path);
+	// Copies each column. With no layout, the configured vector count determines the group size.
+	// Explicit sizes override that grouping and must be positive and sum to the row count.
+	Connection& read_memory(std::span<const MemoryColumn> columns, std::span<const n_t> rowgroup_sizes = {});
 	/// READ CSV
 	Connection& read_json(const path& dir_path);
-	/// READ IN-MEMORY FIXED-WIDTH COLUMNS
-	Connection& read_memory(const MemoryTable& table, const MemoryTableOptions& options = {});
 	///! read a fls file return a reader
 	up<TableReader> read_fls(const path& file_path);
+	up<TableReader> read_fls(ReadSource source, std::optional<ReadSource> external_descriptor = {});
 	///!
 	Connection& spell();
 	///!
 	Connection& to_fls(const path& dir_path);
-	///! Encode using explicitly configured generic rowgroup parallelism.
-	/// Failure after preparation starts discards the table; reload input before retrying.
-	Connection& to_fls(const path& dir_path, const EncodingOptions& options);
+	/// Encode with up to worker_count workers for this write. Zero is invalid.
+	Connection& to_fls(const path& dir_path, n_t worker_count);
 	//
 	Status verify_fls(const path& file_path);
+	Status verify_fls(const ReadSource& source);
 
 	/**
 	 *
@@ -133,19 +135,15 @@ public:
 	Connection& inline_footer();
 	//
 	string_view get_version() const;
-	//
-	[[nodiscard]] const EncodingStats& get_last_encoding_stats() const;
 
 private:
-	void prepare_table(n_t worker_count) const;
+	void prepare_table() const;
 	void write_footer(const path& dir_path) const;
-	void clear_forced_schema_state();
 
 private:
 	up<Config>           m_config;
 	up<Table>            m_table;
 	up<TableDescriptorT> m_table_descriptor;
-	EncodingStats        m_last_encoding_stats {};
 };
 
 constexpr static auto const* FASTLANES_FILE_NAME {"data.fls"};

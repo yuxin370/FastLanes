@@ -6,9 +6,11 @@
 #include "fls/primitive/fsst/fsst.hpp"
 #include "fls/cfg/cfg.hpp"
 #include "fls/common/alias.hpp"
+#include "fls/cor/lyt/buf.hpp"
 #include "fls/cor/prm/fsst/fsst.h"
 #include "fls/cor/prm/fsst/libfsst.hpp"
 #include "fls/table/rowgroup.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <cstring> // for memcpy
 
@@ -17,10 +19,22 @@ namespace fastlanes {
 fsst_encoder_t* fsst_helper::make_fsst(const FlsStrColumnView& col) {
 	const auto n_vals = col.n_tuples;
 
-	return fsst_create(n_vals, col.fsst_length_ptr, col.fsst_string_p, CFG::FSST::NULL_TERMINATED);
+	return make_fsst(n_vals, col.fsst_length_ptr, col.fsst_string_p);
+}
+
+fsst_encoder_t* fsst_helper::make_fsst(n_t n_vals, Buf& length_buf, Buf& string_p_buf) {
+	return make_fsst(n_vals, length_buf.mutable_data<len_t>(), string_p_buf.mutable_data<uint8_t*>());
 }
 
 fsst_encoder_t* fsst_helper::make_fsst(n_t n_vals, len_t* lengths, uint8_t** strings) {
+	// An all-empty column has no training bytes. Train a valid header on one
+	// private byte; compression still receives the original zero lengths.
+	if (std::none_of(lengths, lengths + n_vals, [](len_t length) { return length != 0; })) {
+		uint8_t byte {};
+		auto*   sample = &byte;
+		len_t   length = 1;
+		return fsst_create(1, &length, &sample, CFG::FSST::NULL_TERMINATED);
+	}
 	return fsst_create(n_vals, lengths, strings, CFG::FSST::NULL_TERMINATED);
 }
 

@@ -10,12 +10,15 @@
 #include "alp/decoder.hpp"
 #include "alp/sampler.hpp"
 #include "alp/state.hpp"
-#include "fls/common/assert.hpp" // fix me
 #include "fls/compiler.hpp"
 #include "fls/ffor_util.hpp"
 #include <algorithm>
+#include <cassert>
 #include <cmath> // for std::ceil
 #include <cstdint>
+#ifdef __AVX512F__
+#include <immintrin.h>
+#endif
 #include <limits>  // for std::numeric_limits
 #include <map>     // for std::map
 #include <utility> // for std::pair
@@ -51,11 +54,7 @@ void encoder<PT, is_null>::encode(const PT*      input_vector,
                                   ST*            encoded_integers,
                                   state<PT>&     stt,
                                   const uint8_t* null_map) {
-	if constexpr (is_null) {
-		FLS_ASSERT_NOT_NULL_POINTER(null_map)
-	} else {
-		FLS_ASSERT_NULL_POINTER(null_map)
-	}
+	assert((null_map != nullptr) == is_null);
 
 	if (stt.k_combinations > 1) { // Only if more than 1 found top combinations we sample and search
 		find_best_exponent_factor_from_combinations(
@@ -153,9 +152,8 @@ void encoder<PT, IS_NULL>::encode_simdized(const PT*      data_p,
 		}
 		++first_non_exception_idx;
 	}
-	const ST a_non_exception_value = first_non_exception_idx < config::VECTOR_SIZE
-	                                     ? encoded_integers[first_non_exception_idx]
-	                                     : ST {0};
+	const ST a_non_exception_value =
+	    first_non_exception_idx < config::VECTOR_SIZE ? encoded_integers[first_non_exception_idx] : ST {0};
 
 	for (exp_p_t j {0}; j < exceptions_idx; j++) {
 		auto       i                                   = static_cast<exp_p_t>(TMP_INDEX_ARR[j]);

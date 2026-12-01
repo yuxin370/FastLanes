@@ -5,16 +5,16 @@
 // ────────────────────────────────────────────────────────
 #include "fls/connection.hpp" // for Connection
 #include "fls/cfg/cfg.hpp"
-#include "fls/common/alias.hpp"    // for make_unique<>, n_t, idx_t, fls_bool, FLS_TRUE
-#include "fls/common/status.hpp"   // for Status
-#include "fls/encoder/encoder.hpp" // for Encoder
-#include "fls/encoder/parallel_rowgroups.hpp"
-#include "fls/encoder/validate_options.hpp"
+#include "fls/common/alias.hpp"     // for make_unique<>, n_t, idx_t, fls_bool, FLS_TRUE
+#include "fls/common/status.hpp"    // for Status
+#include "fls/encoder/encoder.hpp"  // for Encoder
 #include "fls/file/file_footer.hpp" // for FileFooter
 #include "fls/file/file_header.hpp" // for FileHeader
 #include "fls/flatbuffers/flatbuffers.hpp"
 #include "fls/footer/operator_token_generated.h"
 #include "fls/info.hpp"
+#include "fls/io/file.hpp"
+#include "fls/io/read_source.hpp"
 #include "fls/json/fls_json.hpp"       // for JSON
 #include "fls/reader/csv_reader.hpp"   // for CSVReader
 #include "fls/reader/json_reader.hpp"  // for JSONReader
@@ -22,132 +22,17 @@
 #include "fls/std/filesystem.hpp"      // for std::filesystem::directory_iterator, begin, path
 #include "fls/std/string.hpp"          // for std::string
 #include "fls/std/vector.hpp"          // for fastlanes::vector
-#include "fls/table/memory_table.hpp"  // for MemoryTable
 #include "fls/table/rowgroup.hpp"      // for Rowgroup
 #include "fls/table/table.hpp"         // for Table
 #include "fls/wizard/wizard.hpp"       // for Wizard
 #include <algorithm>                   // for std::ranges::none_of
-#include <atomic>
-#include <chrono>
-#include <cstdint> // for uint64_t
+#include <cstdint>                     // for uint64_t
 #include <filesystem>
-#include <memory>    // for std::make_unique, unique_ptr
+#include <memory> // for std::make_unique, unique_ptr
+#include <optional>
 #include <stdexcept> // for std::runtime_error
-#include <system_error>
-#include <utility>
 
 namespace fastlanes {
-
-namespace {
-
-constexpr auto TABLE_DESCRIPTOR_FILE_NAME = "table_descriptor.fbb";
-
-path make_staging_directory(const path& final_path) {
-	static std::atomic<uint64_t> counter {0};
-	const auto parent = final_path.parent_path().empty() ? std::filesystem::current_path() : final_path.parent_path();
-	const auto stamp  = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-
-	for (uint64_t attempt = 0; attempt < 1024; ++attempt) {
-		const auto id = stamp + counter.fetch_add(1, std::memory_order_relaxed) + attempt;
-		const path candidate =
-		    parent / (".fastlanes-stage-" + final_path.filename().string() + "-" + std::to_string(id));
-		std::error_code ec;
-		if (std::filesystem::create_directory(candidate, ec)) {
-			return candidate;
-		}
-		if (ec && ec != std::errc::file_exists) {
-			throw std::filesystem::filesystem_error("failed to create FastLanes staging directory", candidate, ec);
-		}
-	}
-	throw std::runtime_error("failed to allocate a unique FastLanes staging directory");
-}
-
-class StagedOutput {
-public:
-	explicit StagedOutput(path final_path)
-	    : m_final_path(std::move(final_path))
-	    , m_directory(make_staging_directory(m_final_path))
-	    , m_file_path(m_directory / m_final_path.filename()) {
-	}
-
-	~StagedOutput() {
-		if (!m_published) {
-			std::error_code ec;
-			std::filesystem::remove_all(m_directory, ec);
-		}
-	}
-
-	[[nodiscard]] const path& file_path() const {
-		return m_file_path;
-	}
-
-	void publish(const bool has_external_footer, const bool has_json) {
-		struct SidecarMove {
-			path source;
-			path target;
-			path backup;
-			bool target_was_backed_up = false;
-			bool source_was_published = false;
-		};
-
-		vector<SidecarMove> sidecars;
-		const auto          final_parent =
-            m_final_path.parent_path().empty() ? std::filesystem::current_path() : m_final_path.parent_path();
-		if (has_external_footer) {
-			sidecars.push_back(
-			    {m_directory / TABLE_DESCRIPTOR_FILE_NAME, final_parent / TABLE_DESCRIPTOR_FILE_NAME, {}});
-		}
-		if (has_json) {
-			path source = m_file_path;
-			source += ".json";
-			path target = m_final_path;
-			target += ".json";
-			sidecars.push_back({std::move(source), std::move(target), {}});
-		}
-
-		try {
-			for (std::size_t idx = 0; idx < sidecars.size(); ++idx) {
-				auto& move = sidecars[idx];
-				if (exists(move.target)) {
-					move.backup = m_directory / ("sidecar-backup-" + std::to_string(idx));
-					std::filesystem::rename(move.target, move.backup);
-					move.target_was_backed_up = true;
-				}
-				std::filesystem::rename(move.source, move.target);
-				move.source_was_published = true;
-			}
-
-			if (exists(m_final_path)) {
-				throw std::runtime_error("Fastlanes file already exists at: " + m_final_path.string());
-			}
-			std::filesystem::rename(m_file_path, m_final_path);
-		} catch (...) {
-			for (auto move = sidecars.rbegin(); move != sidecars.rend(); ++move) {
-				std::error_code ec;
-				if (move->source_was_published) {
-					std::filesystem::remove(move->target, ec);
-				}
-				if (move->target_was_backed_up) {
-					ec.clear();
-					std::filesystem::rename(move->backup, move->target, ec);
-				}
-			}
-			throw;
-		}
-
-		m_published = true;
-		std::error_code ec;
-		std::filesystem::remove_all(m_directory, ec);
-	}
-
-private:
-	path m_final_path;
-	path m_directory;
-	path m_file_path;
-	bool m_published = false;
-};
-
-} // namespace
 
 Connection::Connection() {
 	m_config = make_unique<Config>();
@@ -169,16 +54,15 @@ Connection& Connection::read_json(const path& dir_path) {
 	return *this;
 }
 
-Connection& Connection::read_memory(const MemoryTable& table, const MemoryTableOptions& options) {
-	load_memory_table(*this, table, options);
-	return *this;
-}
-
 up<TableReader> Connection::read_fls(const path& file_path) {
 	FileSystem::check_if_file_exists(file_path);
 
 	// init
 	return make_unique<TableReader>(file_path, *this);
+}
+
+up<TableReader> Connection::read_fls(ReadSource source, std::optional<ReadSource> external_descriptor) {
+	return make_unique<TableReader>(source, *this, external_descriptor);
 }
 
 void prepare_rowgroup(Rowgroup& rowgroup, const Config& config) {
@@ -198,10 +82,10 @@ void prepare_rowgroup(Rowgroup& rowgroup, const Config& config) {
 	rowgroup.PopulateBiMap();
 }
 
-void Connection::prepare_table(const n_t worker_count) const {
-	detail::parallel_rowgroups(m_table->get_n_rowgroups(), worker_count, "prepare_table", [&](n_t index) {
-		prepare_rowgroup(*m_table->m_rowgroups[index], *m_config);
-	});
+void Connection::prepare_table() const {
+	for (auto& rowgroup : m_table->m_rowgroups) {
+		prepare_rowgroup(*rowgroup, *m_config);
+	}
 }
 
 void Connection::write_footer(const path& file_path) const {
@@ -224,23 +108,19 @@ Connection& Connection::spell() {
 		throw std::runtime_error("Data is not loaded.");
 	}
 
-	try {
-		m_table_descriptor = Wizard::Spell(*this);
-	} catch (...) {
-		reset();
-		throw;
-	}
+	m_table_descriptor = Wizard::Spell(*this);
 
 	return *this;
 }
 
 Connection& Connection::to_fls(const path& file_path) {
-	return to_fls(file_path, EncodingOptions {});
+	return to_fls(file_path, 1);
 }
 
-Connection& Connection::to_fls(const path& file_path, const EncodingOptions& options) {
-	detail::validate_encoding_options(options);
-	const auto total_started = std::chrono::steady_clock::now();
+Connection& Connection::to_fls(const path& file_path, n_t worker_count) {
+	if (worker_count == 0) {
+		throw std::invalid_argument("worker_count must be positive");
+	}
 	if (exists(file_path)) {
 		throw std::runtime_error("Fastlanes file already exists at: " + file_path.string());
 	}
@@ -250,54 +130,38 @@ Connection& Connection::to_fls(const path& file_path, const EncodingOptions& opt
 		throw std::runtime_error("data is not loaded.");
 	}
 
-	try {
-		prepare_table(options.worker_count);
-		if (m_table_descriptor == nullptr) {
-			m_table_descriptor = Wizard::Spell(*this, options.worker_count);
-		}
-		const auto preparation_finished = std::chrono::steady_clock::now();
+	prepare_table();
 
-		m_last_encoding_stats = {};
-		StagedOutput staged_output(file_path);
-		FileHeader::Write(*this, staged_output.file_path());
-
-		// encode
-		const auto encoding_started  = std::chrono::steady_clock::now();
-		m_last_encoding_stats        = Encoder::encode(*this, staged_output.file_path(), options);
-		const auto encoding_finished = std::chrono::steady_clock::now();
-
-		if (m_config->enable_verbose) {
-			fs::path json_file = staged_output.file_path();
-			json_file += ".json";
-			JSON::write(*this, json_file, *m_table_descriptor);
-		}
-
-		// write the footer
-		write_footer(staged_output.file_path());
-		staged_output.publish(!static_cast<bool>(m_config->inline_footer), m_config->enable_verbose);
-		const auto total_finished = std::chrono::steady_clock::now();
-		m_last_encoding_stats.preparation_wall_seconds =
-		    std::chrono::duration<double>(preparation_finished - total_started).count();
-		m_last_encoding_stats.encoding_wall_seconds =
-		    std::chrono::duration<double>(encoding_finished - encoding_started).count();
-		m_last_encoding_stats.finalization_wall_seconds =
-		    std::chrono::duration<double>(total_finished - encoding_finished).count();
-		m_last_encoding_stats.total_wall_seconds =
-		    std::chrono::duration<double>(total_finished - total_started).count();
-	} catch (...) {
-		// Preparation mutates columns in place. All workers have exited before
-		// discarding the table; callers must reload input before retrying.
-		reset();
-		m_last_encoding_stats = {};
-		throw;
+	//  make a rowgroup-get_descriptor if there is no rowgroup-get_descriptor .
+	if (m_table_descriptor == nullptr) {
+		spell();
 	}
+
+	FileHeader::Write(*this, file_path);
+
+	// encode
+	Encoder::encode(*this, file_path, worker_count);
+
+	if (m_config->enable_verbose) {
+		fs::path json_file = file_path;
+		json_file += ".json";
+		JSON::write(*this, json_file, *m_table_descriptor);
+	}
+
+	// write the footer
+	write_footer(file_path);
 
 	return *this;
 }
 
 Status Connection::verify_fls(const path& file_path) {
+	File file(file_path);
+	return verify_fls(ReadSource(file));
+}
+
+Status Connection::verify_fls(const ReadSource& source) {
 	FileHeader file_header {};
-	FileHeader::Load(file_header, file_path);
+	FileHeader::Load(file_header, source);
 
 	if (file_header.magic_bytes != Info::get_magic_bytes()) {
 		return Status::Error(Status::ErrorCode::ERR_5_INVALID_MAGIC_BYTES);
@@ -309,7 +173,7 @@ Status Connection::verify_fls(const path& file_path) {
 	}
 
 	FileFooter file_footer {};
-	FileFooter::Load(file_footer, file_path);
+	FileFooter::Load(file_footer, source);
 
 	if (file_footer.magic_bytes != Info::get_magic_bytes()) {
 		return Status::Error(Status::ErrorCode::ERR_5_INVALID_MAGIC_BYTES);
@@ -346,13 +210,6 @@ bool Connection::is_forced_schema() const {
 const vector<OperatorToken>& Connection::get_forced_schema_pool() const {
 	//
 	return m_config->forced_schema_pool;
-}
-
-void Connection::clear_forced_schema_state() {
-	m_config->is_forced_schema = false;
-	m_config->forced_schema.clear();
-	m_config->is_forced_schema_pool = false;
-	m_config->forced_schema_pool.clear();
 }
 
 Connection& Connection::force_schema_pool(const vector<OperatorToken>& operator_token) {
@@ -397,9 +254,7 @@ n_t Connection::get_sample_size() const {
 }
 
 Table& Connection::get_table() const {
-	if (!m_table) {
-		throw std::runtime_error("Data is not loaded; reload input before accessing the table.");
-	}
+	//
 	return *m_table;
 }
 
@@ -415,10 +270,6 @@ Connection& Connection::inline_footer() {
 
 string_view Connection::get_version() const {
 	return Info::get_version();
-}
-
-const EncodingStats& Connection::get_last_encoding_stats() const {
-	return m_last_encoding_stats;
 }
 
 /*--------------------------------------------------------------------------------------------------------------------*\

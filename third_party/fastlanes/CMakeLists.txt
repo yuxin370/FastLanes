@@ -67,7 +67,86 @@ endif ()
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
     message(FATAL_ERROR "-- FLS : Please run CMake in a separate build directory!")
 endif ()
-include(compiler_flags)
+# Flags : --------------------------------------------------------------------------------------------------------------
+message("---------------------------------------------------------------------------------------------------------")
+message("-- FLS: detecting flags.")
+
+if (MSVC)
+    # MSVC auto-targets the host architecture. No manual arch flags needed.
+    message(STATUS "-- FLS: MSVC build — no arch flags applied.")
+
+    # Warning level: /W3 for initial port (tighten to /W4 /WX later).
+    # /Zc:__cplusplus is needed so __cplusplus reports the correct standard version.
+    # /bigobj is needed for large translation units (e.g. materializer.cpp).
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /W3 /Zc:__cplusplus /bigobj /MP")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /W3")
+else ()
+    # First, check if running on GitHub Actions
+    if (DEFINED ENV{GITHUB_ACTIONS} AND "$ENV{GITHUB_ACTIONS}" STREQUAL "true")
+        message(STATUS "Running on GitHub Actions runner.")
+        set(IS_GITHUB_ACTIONS ON)
+    endif ()
+
+    # Check if the compiler supports -mavx512dq
+    check_cxx_compiler_flag("-mavx512dq" COMPILER_SUPPORTS_AVX512DQ)
+
+    # Detect AVX-512DQ hardware support via /proc/cpuinfo
+    set(HAS_HW_AVX512DQ OFF)
+    if (EXISTS "/proc/cpuinfo")
+        file(READ "/proc/cpuinfo" CPUINFO_CONTENT)
+        if (CPUINFO_CONTENT MATCHES "avx512dq")
+            set(HAS_HW_AVX512DQ ON)
+        endif ()
+    endif ()
+
+    if (COMPILER_SUPPORTS_AVX512DQ AND HAS_HW_AVX512DQ AND NOT IS_GITHUB_ACTIONS)
+        message(STATUS "Compiler and hardware both support AVX-512DQ. Adding flag '-mavx512dq'.")
+        set(FLAGS "-mavx512dq")
+    elseif (COMPILER_SUPPORTS_AVX512DQ AND HAS_HW_AVX512DQ AND IS_GITHUB_ACTIONS)
+        message(WARNING "Hardware supports AVX-512DQ, but not adding on GitHub Actions runner.")
+    elseif (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|i[3-6]86")
+        message(STATUS "Setting '-march=native' for x86 processors without AVX-512DQ.")
+        set(FLAGS "-march=native")
+    else ()
+        message(STATUS "No instruction set flags applied.")
+    endif ()
+
+    # Append the computed FLAGS to the compiler flags if defined
+    if (FLAGS)
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${FLAGS}")
+    endif ()
+
+    # Flags for warnings and errors (common to Clang and GCC):
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Werror -Wnon-virtual-dtor -Wunused -Wpedantic -Woverloaded-virtual")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Werror")
+
+    # Clang-only warning flags (GCC equivalents are covered by clang-tidy):
+    if ("${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang")
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wshadow -Wconversion -Winconsistent-missing-override -Wshorten-64-to-32")
+        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wshadow -Wconversion")
+    endif ()
+    # GCC-only warning flags:
+    if ("${CMAKE_CXX_COMPILER_ID}" MATCHES "GNU")
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wsuggest-override")
+    endif ()
+
+    # On Windows (Clang, not MSVC), vectorize-width pragmas may not be honoured
+    # because the CI runners lack AVX-512.  Demote the transform-warning to a
+    # non-fatal warning so -Werror does not reject advisory hints.
+    if (WIN32)
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-pass-failed")
+    endif ()
+endif ()
+
+if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+    message("---------------------------------------------------------------------------------------------------------")
+    message("-- FLS: Debug mode enabled. Adding -g and -O0.")
+    if (NOT MSVC)
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g -O0")
+        set(CMAKE_CXX_FLAGS_DEBUG "-g -O0")
+        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -g -O0")
+    endif ()
+endif ()
 
 # Options : ------------------------------------------------------------------------------------------------------------
 option(FLS_BUILD_TESTING "Build Test" OFF)
@@ -85,6 +164,7 @@ option(FLS_ENABLE_TABLE_LOG "Enable Table Log" OFF)
 option(FLS_ENABLE_VERBOSE_OUTPUT "Enable verbose output" OFF)
 option(FLS_ENABLE_DATA "Enable Data" OFF)
 option(FLS_ENABLE_FSST_TESTING_AND_BENCHMARKING "Build FSST" OFF)
+option(FLS_ENABLE_GALP_TESTING_AND_BENCHMARKING "Build GALP" OFF)
 
 # Definitions: ---------------------------------------------------------------------------------------------------------
 add_compile_definitions(FLS_CMAKE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -100,7 +180,7 @@ if (FLS_ENABLE_CLANG_TIDY)
             set(CMAKE_CXX_CLANG_TIDY
                     ${CLANG_TIDY_EXE};
                     --quiet;
-                    --config-file=${FastLanes_SOURCE_DIR}/.clang-tidy)
+                    --config-file=${CMAKE_SOURCE_DIR}/.clang-tidy)
             message("-- FLS: Using project-level .clang-tidy")
         else ()
             message(FATAL_ERROR "-- FLS: Do not override the clang-tidy configuration. Use the project-level .clang-tidy file instead. Current setting: ${CMAKE_CXX_CLANG_TIDY}")
@@ -118,7 +198,7 @@ endif ()
 
 
 # GTEST : --------------------------------------------------------------------------------------------------------------
-if (FLS_BUILD_TESTING OR FLS_BUILD_CUDA OR FLS_ENABLE_FSST_TESTING_AND_BENCHMARKING OR FLS_BUILD_GTEST)
+if (FLS_BUILD_TESTING OR FLS_BUILD_CUDA OR FLS_ENABLE_FSST_TESTING_AND_BENCHMARKING OR FLS_ENABLE_GALP_TESTING_AND_BENCHMARKING)
     message("---------------------------------------------------------------------------------------------------------")
     message("-- FLS: Building GTEST:")
     include(GoogleTest)
@@ -223,6 +303,7 @@ if (FLS_BUILD_TESTING OR
         FLS_BUILD_BENCHMARKING OR
         FLS_BUILD_EXAMPLES OR
         FLS_ENABLE_DATA OR
+        FLS_ENABLE_GALP_TESTING_AND_BENCHMARKING OR
         FLS_ENABLE_FSST_TESTING_AND_BENCHMARKING)
     message("---------------------------------------------------------------------------------------------------------")
     message("-- FLS: Enabling Data.")
@@ -234,12 +315,12 @@ if (FLS_BUILD_TESTING OR
         message("-- FLS : Using FASTLANES_DATA_DIR from environment: ${data_SOURCE_DIR}")
     else ()
         include(FetchContent)
-        # FetchContent_Declare(
-        #         data
-        #         GIT_REPOSITORY https://github.com/cwida/FastLanes_Data.git
-        #         GIT_TAG main
-        # )
-        # FetchContent_MakeAvailable(data)
+        FetchContent_Declare(
+                data
+                GIT_REPOSITORY https://github.com/cwida/FastLanes_Data.git
+                GIT_TAG main
+        )
+        FetchContent_MakeAvailable(data)
         set(data_SOURCE_DIR "${data_SOURCE_DIR}")  # from FetchContent
         message("-- FLS : Fetched FastLanes_Data into: ${data_SOURCE_DIR}")
     endif ()
@@ -297,7 +378,7 @@ if (FLS_BUILD_EXAMPLES)
 endif ()
 
 # Playground : ---------------------------------------------------------------------------------------------------------
-if (EXISTS "${FastLanes_SOURCE_DIR}/playground/CMakeLists.txt")
+if (EXISTS "${CMAKE_SOURCE_DIR}/playground/CMakeLists.txt")
     message("---------------------------------------------------------------------------------------------------------")
     message("- FLS: Adding Playground ")
     add_subdirectory(playground)
@@ -311,3 +392,8 @@ if (FLS_BUILD_PYTHON)
 endif ()
 
 # FSST: ----------------------------------------------------------------------------------------------------------------
+if (FLS_ENABLE_GALP_TESTING_AND_BENCHMARKING)
+    message("---------------------------------------------------------------------------------------------------------")
+    message("-- FLS: Adding GALP Testing and Benchmarking.")
+    add_subdirectory(galp)
+endif ()

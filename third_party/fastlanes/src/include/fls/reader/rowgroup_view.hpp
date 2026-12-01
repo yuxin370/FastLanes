@@ -31,7 +31,7 @@ public:
 	const ColumnView& operator[](n_t col_idx) const;
 
 public:
-	vector<ColumnView> columns;
+	vector<up<ColumnView>> columns;
 };
 
 } // namespace fastlanes

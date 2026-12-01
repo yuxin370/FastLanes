@@ -23,12 +23,6 @@
 
 namespace fastlanes {
 
-namespace {
-
-constexpr n_t INITIAL_SEGMENT_BUFFER_CAPACITY = 64U * 1024U;
-
-} // namespace
-
 /*--------------------------------------------------------------------------------------------------------------------*\
  * EntryPointView
 \*--------------------------------------------------------------------------------------------------------------------*/
@@ -112,19 +106,21 @@ Segment& Segment::operator=(Segment&&) noexcept = default;
 Segment::Segment()
     : persistent(true)
     , is_block_based(false) {
-	buf = make_unique<Buf>(INITIAL_SEGMENT_BUFFER_CAPACITY);
+	buf = make_unique<Buf>();
 	//
 }
 
 void Segment::Flush(const void* data_p, const n_t size) {
-	FLS_ASSERT_NOT_NULL_POINTER(data_p)
 	FLS_ASSERT_NOT_NULL_POINTER(buf.get())
 
 	if (!persistent) {
 		return;
 	}
 
-	buf->Append(data_p, size);
+	if (size != 0) {
+		FLS_ASSERT_NOT_NULL_POINTER(data_p)
+		buf->Append(data_p, size);
+	}
 	flush_entrypoint(size);
 }
 
@@ -228,6 +224,9 @@ void Segment::flush_entrypoint(n_t size) {
 
 template <typename PT>
 PT* Segment::GetFixedSizeArray(const n_t length) {
+	if (length > std::numeric_limits<n_t>::max() / sizeof(PT)) {
+		throw std::overflow_error("segment array size overflow");
+	}
 	const auto size = length * sizeof(PT);
 	flush_entrypoint(size);
 

@@ -11,6 +11,7 @@
 #include "fls/info.hpp"
 #include "fls/io/file.hpp"
 #include "fls/io/io.hpp"
+#include "fls/io/read_source.hpp"
 #include "fls/std/filesystem.hpp"
 
 namespace fastlanes {
@@ -26,12 +27,12 @@ Status FileFooter::Load(FileFooter& file_footer, const path& file_path) {
 	return Load(file_footer, file);
 }
 
-Status FileFooter::Load(FileFooter& file_footer, File& file) {
-	const auto file_size = file.Size();
+Status FileFooter::Load(FileFooter& file_footer, const ReadSource& source) {
+	const auto file_size = source.Size();
 	if (file_size < sizeof(FileHeader) + sizeof(FileFooter)) {
 		return Status::Error(Status::ErrorCode::ERR_1_SMALL_FILE_SIZE);
 	}
-	file.ReadRange(&file_footer, file_size - sizeof(FileFooter), sizeof(FileFooter));
+	source.ReadRange(&file_footer, file_size - sizeof(FileFooter), sizeof(FileFooter));
 
 	if (file_footer.magic_bytes != Info::get_magic_bytes()) {
 		return Status::Error(Status::ErrorCode::ERR_5_INVALID_MAGIC_BYTES);

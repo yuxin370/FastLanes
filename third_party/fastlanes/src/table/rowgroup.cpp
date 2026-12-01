@@ -112,12 +112,18 @@ void init_logical_columns(const ColumnDescriptors& footer, rowgroup_pt& columns)
 	}
 }
 Rowgroup::Rowgroup(const RowgroupDescriptorT& footer, const Connection& connection)
+    : Rowgroup(footer, connection, connection.m_config->n_vector_per_rowgroup * CFG::VEC_SZ) {
+}
+
+Rowgroup::Rowgroup(const RowgroupDescriptorT& footer, const Connection& connection, n_t capacity_in_rows)
     : m_descriptor(footer) // RowgroupDescriptor -> RowgroupDescriptorT
     , n_tup(footer.m_n_tuples)
     , m_connection(connection)
-    , capacity(connection.m_config->n_vector_per_rowgroup * CFG::VEC_SZ) {
+    , capacity(capacity_in_rows) {
 	init_logical_columns(footer.m_column_descriptors, internal_rowgroup);
 }
+
+Rowgroup::~Rowgroup() = default;
 
 up<Rowgroup> Rowgroup::Project(const vector<idx_t>& idxs, const Connection& connection) {
 	/**/
@@ -200,21 +206,25 @@ struct finalize_visitor {
 	}
 
 	void operator()(up<FLSStrColumn>& str_col) const {
+		// Zero-length views still need a valid address, including at the end of a column.
+		static uint8_t empty_string_storage {};
 		str_col->str_p_arr.resize(str_col->length_arr.size());
 		len_t cur_offset = 0;
 		for (idx_t val_idx {0}; val_idx < str_col->length_arr.size(); ++val_idx) {
 			// set pointer into byte array
-			str_col->str_p_arr[val_idx] = &str_col->byte_arr[cur_offset];
+			str_col->str_p_arr[val_idx] =
+			    str_col->byte_arr.empty() ? &empty_string_storage : str_col->byte_arr.data() + cur_offset;
 
 			// construct fls_string_t in‐place, no temporary
-			str_col->fls_str_arr.emplace_back(&str_col->byte_arr[cur_offset], str_col->length_arr[val_idx]);
+			str_col->fls_str_arr.emplace_back(str_col->str_p_arr[val_idx], str_col->length_arr[val_idx]);
 
 			cur_offset += str_col->length_arr[val_idx];
 		}
 		str_col->fsst_str_p_arr.resize(str_col->fsst_length_arr.size());
 		cur_offset = 0;
 		for (idx_t val_idx {0}; val_idx < str_col->fsst_length_arr.size(); ++val_idx) {
-			str_col->fsst_str_p_arr[val_idx] = (&str_col->fsst_byte_arr[cur_offset]);
+			str_col->fsst_str_p_arr[val_idx] =
+			    str_col->fsst_byte_arr.empty() ? &empty_string_storage : str_col->fsst_byte_arr.data() + cur_offset;
 
 			cur_offset += str_col->fsst_length_arr[val_idx];
 		}
@@ -543,7 +553,7 @@ struct rowgroup_equality_visitor {
 		if (org_col->data.size() < logical_row_count || decoded_col->data.size() < logical_row_count) {
 			return false;
 		}
-		for (idx_t idx {0}; idx < logical_row_count; ++idx) {
+		for (n_t idx {0}; idx < logical_row_count; ++idx) {
 			if (idx < org_col->null_map_arr.size() && org_col->null_map_arr[idx]) {
 				continue;
 			}
@@ -562,10 +572,9 @@ struct rowgroup_equality_visitor {
 		}
 
 		for (idx_t col_idx {0}; col_idx < left->internal_rowgroup.size(); ++col_idx) {
-			const auto result = visit(
-			    rowgroup_equality_visitor {logical_row_count},
-			    left->internal_rowgroup[col_idx],
-			    right->internal_rowgroup[col_idx]);
+			const auto result = visit(rowgroup_equality_visitor {logical_row_count},
+			                          left->internal_rowgroup[col_idx],
+			                          right->internal_rowgroup[col_idx]);
 
 			if (result == false) {
 				return false;
@@ -579,7 +588,7 @@ struct rowgroup_equality_visitor {
 			return false;
 		}
 
-		for (idx_t idx {0}; idx < logical_row_count; ++idx) {
+		for (n_t idx {0}; idx < logical_row_count; ++idx) {
 			if (idx < org_col->null_map_arr.size() && org_col->null_map_arr[idx]) {
 				continue;
 			}
@@ -593,9 +602,7 @@ struct rowgroup_equality_visitor {
 		return true;
 	}
 
-	bool operator()(const auto& arg1, const auto& arg2) const {
-		FLS_UNREACHABLE_WITH_TYPES(arg1, arg2)
-	}
+	bool operator()(const auto& arg1, const auto& arg2) const {FLS_UNREACHABLE_WITH_TYPES(arg1, arg2)}
 
 	n_t logical_row_count;
 };
@@ -615,10 +622,9 @@ RowgroupComparisonResult Rowgroup::operator==(const Rowgroup& other_rowgroup) co
 	}
 
 	for (n_t col_idx {0}; col_idx < this->internal_rowgroup.size(); col_idx++) {
-		const auto is_this_col_equal = visit(
-		    rowgroup_equality_visitor {n_tup},
-		    this->internal_rowgroup[col_idx],
-		    other_rowgroup.internal_rowgroup[col_idx]);
+		const auto is_this_col_equal = visit(rowgroup_equality_visitor {n_tup},
+		                                     this->internal_rowgroup[col_idx],
+		                                     other_rowgroup.internal_rowgroup[col_idx]);
 		if (is_this_col_equal == false) {
 			result.is_equal                = false;
 			result.first_failed_column_idx = col_idx;
@@ -729,11 +735,11 @@ TypedColumnView<PT>::TypedColumnView(const col_pt& column)
 		                  m_data    = typed_col->data.data();
 		                  m_stats_p = &typed_col->m_stats;
 		                  n_vals    = typed_col->data.size();
-		                  // A missing null map means every value is valid. Keep that state explicit instead of pointing at a
-		                  // rowgroup-sized static array: rowgroups may legitimately contain more than the historical 64
-		                  // vectors, and offsetting a fixed 64-vector buffer would read out of bounds.
-		                  m_bools   = typed_col->null_map_arr.empty() ? nullptr : typed_col->null_map_arr.data();
-		                  n_tuples  = typed_col->data.size();
+		                  // A missing null map means every value is valid. Keep that state explicit instead of pointing
+		                  // at a rowgroup-sized static array: rowgroups may legitimately contain more than the
+		                  // historical 64 vectors, and offsetting a fixed 64-vector buffer would read out of bounds.
+		                  m_bools  = typed_col->null_map_arr.empty() ? nullptr : typed_col->null_map_arr.data();
+		                  n_tuples = typed_col->data.size();
 	                  },
 	                  [&](const std::monostate&) { FLS_UNREACHABLE() },
 	                  [&](const auto& arg) {
