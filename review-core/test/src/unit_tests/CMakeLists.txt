@@ -5,6 +5,7 @@
 # ────────────────────────────────────────────────────────
 add_executable(unit_test
         memory_table_test.cpp
+        buffer_test.cpp
         csv_parser_trailing_delimiter_test.cpp
         alp_scratch_test.cpp
         parallel_encoder_test.cpp
