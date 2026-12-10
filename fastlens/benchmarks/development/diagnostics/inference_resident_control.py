@@ -151,7 +151,7 @@ def worker(arm, dest):
 
 def run_all():
     from fastlens.benchmarks.execution.inference_load import run
-    from fastlens.benchmarks.development.reports.report_resident_study import write_csv
+    from fastlens.benchmarks.common import write_csv
     OUT.mkdir(exist_ok=True)
     state = dict(status='RUNNING', pid=os.getpid(), completed_runs=0, planned_runs=9, active=None)
     env = dict(os.environ, CUDA_VISIBLE_DEVICES='GPU-d6e80e78-00d8-8e4b-0c81-a403bebe0d76',

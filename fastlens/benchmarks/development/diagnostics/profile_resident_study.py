@@ -13,10 +13,9 @@ sys.path.insert(0, str(ROOT))
 from fastlens.benchmarks.development.diagnostics.analyze_resident_trace import analyze
 from fastlens.benchmarks.development.diagnostics.analyze_resident_trace import render_timelines
 from fastlens.benchmarks.execution.inference_load import run
-from fastlens.benchmarks.development.historical.recheck_table4_l3 import GPUS
+from fastlens.benchmarks.common import gpu_uuid, write_csv
 from fastlens.benchmarks.execution.revision_results import file_sha
 from fastlens.benchmarks.execution.revision_results import verify_snapshot
-from fastlens.benchmarks.development.reports.report_resident_study import write_csv
 
 
 def read(path):
@@ -86,7 +85,7 @@ def main():
     try:
         for choice in selection:
             gpu, model = choice['gpu'], choice['model']
-            env.update(CUDA_VISIBLE_DEVICES=GPUS[gpu], DCTNET_PROFILE=model)
+            env.update(CUDA_VISIBLE_DEVICES=gpu_uuid(gpu), DCTNET_PROFILE=model)
             group = profiles/gpu/model
             full_gate = group/'checks'/'imagelanes_full'
             matched = group/'checks'/'matched_dct_full'

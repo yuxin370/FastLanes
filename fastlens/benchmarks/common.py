@@ -83,7 +83,11 @@ def gpu_uuid(alias):
     return matches[0]
 
 
-def write_csv(path, rows, fields):
+def write_csv(path, rows, fields=None):
+    if fields is None:
+        if not rows:
+            return
+        fields = list(rows[0])
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as output:
         writer = csv.DictWriter(output, fieldnames=fields)

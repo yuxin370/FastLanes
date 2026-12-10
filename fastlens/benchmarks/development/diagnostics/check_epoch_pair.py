@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from fastlens.benchmarks.development.historical.run_training_expansion import read
+from fastlens.benchmarks.system_dct_major.common import read_json as read
 
 NATIVE_MARKER = "native-owned-by-rgbnomore-training-pls-v1"
 AUGMENTATION_DIGESTS = ("crop_key_digest", "flip_key_digest", "randaugment_digest", "mixup_digest")

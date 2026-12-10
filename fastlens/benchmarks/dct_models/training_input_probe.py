@@ -76,7 +76,7 @@ def main():
     expected_coefficients = torch.stack(expected_coefficients).cuda()
     reader = native.DirectDctReader(str(args.manifest))
     if not reader.initialization_stats["block_major_metadata_lazy"]:
-        raise RuntimeError("probe requires existing block-major access sidecars")
+        raise RuntimeError("probe requires lazy container geometry loading")
 
     def options(projected):
         result = native_options(pushdown=False, projected=projected)

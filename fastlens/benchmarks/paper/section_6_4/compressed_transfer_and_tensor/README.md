@@ -8,24 +8,26 @@ Correctness, warmup, Nsight and memory passes are separate from timing.
 
 Follow the [paper environment](../../README.md#start-here) and
 [native source-DCT preparation](../../REBUILDING_REFERENCES.md#prepare-native-source-dct-inference).
-The source must be a native Block-major dataset with `manifest.bin`, its referenced
-FLS/metadata files, **`samples.json` as a complete physical-order array**, and
+The source must be a release v1 dataset with `manifest.bin`, its referenced
+`partitions/*.container` files, **`samples.json` as a complete physical-order array**, and
 **`profile.json`**. A Published Store alone does not supply these experiment files.
 Retain the sample/profile files emitted by the native dataset preparation workflow;
-do not substitute the annotation output JSONL for the sample array.
+do not substitute the annotation output JSONL for the sample array. Each sample
+must include its source JPEG `path`, used to bind the selected source order.
 
 Build the CPU preparation tools (CUDA toolkit required for configuration, no GPU
 required for preparation):
 
 ```bash
-cmake --build build --target fastlens_raw_dct_control fastlens_dct_storage \
+cmake --build build --target fastlens_raw_dct_control \
   fastlens_block_major_access_tool --parallel
 ```
 
 Measurements additionally need the Torch extension, model dependencies/checkpoint
-and an idle supported GPU; resource diagnostics need Nsight Systems. The preparation
-uses hardlinks for compressed FLS files, so source and output must be on the same
-filesystem. Do not modify linked source FLS files after preparation.
+and an idle supported GPU; resource diagnostics need Nsight Systems. Preparation
+writes independent containers, copying the compressed DCT sections and rebinding
+the geometry to the selected image range. Source and output may reside on different
+filesystems.
 
 ## Prepare
 
@@ -42,8 +44,8 @@ of 64 int16 coefficient columns, plus encoder/verification working memory. A
 The default is one worker; independent partitions can run concurrently.
 
 Selection takes a contiguous range of **whole** source partitions with exactly
-16,384 images. With 1,024-image partitions, this is the first sixteen partitions,
-not the old four-partition default. `--shard-ids` can select an explicit consecutive
+16,384 images. With 1,024-image partitions, this is the first sixteen partitions.
+`--shard-ids` can select an explicit consecutive
 range instead of `--start-image`; its total must still match `--image-count`.
 For a functional preparation check, use a smaller count that ends on a partition
 boundary. Small inputs are not the paper measurement.

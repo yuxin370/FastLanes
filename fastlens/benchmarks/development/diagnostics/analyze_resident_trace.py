@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-from fastlens.benchmarks.development.reports.report_resident_study import write_csv
+from fastlens.benchmarks.common import write_csv
 
 
 def union(intervals):

@@ -175,7 +175,7 @@ class NativeCliTests(NativeCliFixture):
         self.assertTrue(info["index"]["compatible"])
         self.assertEqual({path.name for path in moved.iterdir()}, {"manifest.bin", "partitions", "conversion"})
         self.assertEqual({path.name for path in (moved / "partitions").iterdir()},
-                         {"000000.container", "000000.container", "000001.container", "000001.container"})
+                         {"000000.container", "000001.container"})
         paths = list(moved.rglob("*.container"))
         self.assertEqual(info["container_file_count"], len(paths))
         self.assertEqual(info["container_bytes"], sum(path.stat().st_size for path in paths))

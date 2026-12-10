@@ -37,15 +37,18 @@ class CompressionControlTests(unittest.TestCase):
     def test_rejects_mismatched_prepared_sample_order(self):
         with tempfile.TemporaryDirectory(prefix='fastlens-prepared-pair-') as directory:
             root = Path(directory)
-            fixture = cli.REPO_ROOT / 'fastlens/tests/fixtures/formats/block-major'
+            fixture = cli.REPO_ROOT / 'fastlens/tests/fixtures/formats/release-v1'
+            samples = [dict(sample_id=f'image_{index}') for index in range(4)]
             for name in ('compressed', 'raw_int16'):
                 shutil.copytree(fixture, root / name)
-                (root / name / 'samples.json').write_text('[{"sample_id":"one"}]')
+                (root / name / 'samples.json').write_text(json.dumps(samples))
                 (root / name / 'profile.json').write_text('{}')
             path = root / 'preparation.json'
-            path.write_text(json.dumps(dict(samples=1, compressed=str(root / 'compressed'), raw_int16=str(root / 'raw_int16'))))
-            self.assertEqual(prepare.prepared_controls(path)['samples'], 1)
-            (root / 'raw_int16/samples.json').write_text('[{"sample_id":"different"}]')
+            path.write_text(json.dumps(dict(
+                samples=len(samples), compressed=str(root / 'compressed'), raw_int16=str(root / 'raw_int16'),
+            )))
+            self.assertEqual(prepare.prepared_controls(path)['samples'], len(samples))
+            (root / 'raw_int16/samples.json').write_text(json.dumps(samples[::-1]))
             with self.assertRaisesRegex(ValueError, 'physical sample order'):
                 prepare.prepared_controls(path)
 
@@ -55,25 +58,30 @@ class CompressionControlNativeTests(NativeCliFixture):
         self.convert()
         build = self.tools[cli.TOOL_NAMES[0]].parents[3]
         raw_tool = build / 'fastlens/benchmarks/fastlens_raw_dct_control'
-        merge_tool = build / 'fastlens/benchmarks/fastlens_dct_storage'
-        if not raw_tool.is_file() or not merge_tool.is_file():
+        if not raw_tool.is_file():
             if os.environ.get('FASTLENS_REQUIRE_PREPARATION_TESTS') == '1':
-                self.fail('build fastlens_raw_dct_control and fastlens_dct_storage first')
+                self.fail('build fastlens_raw_dct_control first')
             self.skipTest('native paper preparation targets unavailable')
-        samples = [dict(sample_id=path.name) for path in self.paths]
+        samples = [dict(sample_id=path.name, path=str(path.resolve())) for path in self.paths]
         (self.output / 'samples.json').write_text(json.dumps(samples))
         (self.output / 'profile.json').write_text('{"geometry":"fixture"}')
-        output = self.root / 'controls'
-        result = subprocess.run([sys.executable, '-B', '-m',
-            'fastlens.benchmarks.paper.section_6_4.compressed_transfer_and_tensor.prepare_compression_control',
-            '--source-root', str(self.output), '--output-root', str(output), '--build-dir', str(build),
-            '--image-count', '3', '--workers', '2'], cwd=cli.REPO_ROOT, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        prepared = prepare.prepared_controls(output / 'preparation.json')
-        self.assertEqual((prepared['samples'], prepared['source_shard_ids']), (3, [0, 1]))
-        for name in ('compressed', 'raw_int16'):
-            self.assertEqual(json.loads((output / name / 'samples.json').read_text()), samples)
-            verified = subprocess.run([str(self.tools[cli.TOOL_NAMES[0]]), '--verify-manifest',
-                str(output / name / 'manifest.bin'), '--input-list', str(self.output / 'conversion/sources.txt')],
-                capture_output=True, text=True)
-            self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+        for start, count, shard_ids in ((0, 3, [0, 1]), (2, 1, [1])):
+            with self.subTest(start=start, count=count):
+                output = self.root / f'controls-{start}'
+                selected = samples[start:start + count]
+                result = subprocess.run([sys.executable, '-B', '-m',
+                    'fastlens.benchmarks.paper.section_6_4.compressed_transfer_and_tensor.prepare_compression_control',
+                    '--source-root', str(self.output), '--output-root', str(output), '--build-dir', str(build),
+                    '--start-image', str(start), '--image-count', str(count), '--workers', '2'],
+                    cwd=cli.REPO_ROOT, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                prepared = prepare.prepared_controls(output / 'preparation.json')
+                self.assertEqual((prepared['samples'], prepared['source_shard_ids']), (count, shard_ids))
+                listing = output / 'sources.txt'
+                listing.write_text(''.join(sample['path'] + '\n' for sample in selected))
+                for name in ('compressed', 'raw_int16'):
+                    self.assertEqual(json.loads((output / name / 'samples.json').read_text()), selected)
+                    verified = subprocess.run([str(self.tools[cli.TOOL_NAMES[0]]), '--verify-manifest',
+                        str(output / name / 'manifest.bin'), '--input-list', str(listing)],
+                        capture_output=True, text=True)
+                    self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)

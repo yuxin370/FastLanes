@@ -39,12 +39,10 @@ Online:  sample IDs + spatial/frequency requests
 
 The CPU handles selection planning and data staging, while GPU kernels handle decompression and tensor construction.
 
-FastLens supports **Block-major** and **Image-major** physical layouts.
-The public Converter writes Block-major. Native Image-major provides both
-one image per rowgroup (the `random-access` preset's default) and tiled vector
-rowgroups, selected explicitly for the paper's Image-major experiments.
-Both Image-major encodings remain supported; see the
-[layout and entry-point matrix](fastlens/docs/spec/README.md).
+FastLens release v1 uses the **Block-major** physical layout. The Converter
+writes a manifest and one container per partition, holding compressed DCT
+coefficients, block groups, JPEG configuration and geometry. See the
+[format specification](fastlens/docs/spec/README.md).
 
 ## Requirements and installation
 

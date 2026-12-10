@@ -124,7 +124,7 @@ def worker(mode, argv):
     cv2.setNumThreads(1)
     from ffcv.loader import Loader  # noqa: F401
     import torch
-    from fastlens.benchmarks.development.historical import p0_adapters
+    from fastlens.benchmarks.baselines.system_rgbnomore.shared import paper_adapters
     from fastlens.benchmarks.paper.shared import training_window_rgb
     from fastlens.benchmarks.baselines.system_rgbnomore.training.pipeline import TrainingBatch
     from fastlens.benchmarks.baselines.system_rgbnomore.training.sample_order import SampleIdentity
@@ -139,7 +139,7 @@ def worker(mode, argv):
             verify_augmentation('cuda')
         counts = {'augmented_batches': 0}
 
-        class AugmentedFfcvWindow(p0_adapters.FfcvWindow):
+        class AugmentedFfcvWindow(paper_adapters.FfcvWindow):
             def __init__(self, samples, device, decisions, root=None):
                 self.augmentation = RgbAugmentation()
                 self.plans = [self.augmentation.plan(s.logical_sample_id) for s in samples]
@@ -165,7 +165,7 @@ def worker(mode, argv):
                     identities=[SampleIdentity(2, i, self.samples[i].logical_sample_id) for i in ids],
                     augmentations=[], on_device=True, stage_seconds={})
 
-        p0_adapters.FfcvWindow = AugmentedFfcvWindow
+        paper_adapters.FfcvWindow = AugmentedFfcvWindow
     sys.argv = [__file__, *argv]
     training_window_rgb.main()
     path = output / 'result.json'
@@ -181,10 +181,10 @@ def worker(mode, argv):
 
 def run_pilot(args):
     from fastlens.benchmarks.execution.inference_load import run
-    from fastlens.benchmarks.development.historical.run_compressed_ffcv import GPUS
+    from fastlens.benchmarks.common import gpu_uuid
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    env = dict(os.environ, CUDA_VISIBLE_DEVICES=GPUS[args.gpu],
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES=gpu_uuid(args.gpu),
         PYTHONPATH=f'{ROOT}:{ROOT}/build/fastlens/torch', TMPDIR=str(Path.home() / 'tmp'),
         OMP_NUM_THREADS='8', MKL_NUM_THREADS='8', OPENBLAS_NUM_THREADS='8',
         PYTHONDONTWRITEBYTECODE='1', FASTLENS_NSYS_FINE='0')

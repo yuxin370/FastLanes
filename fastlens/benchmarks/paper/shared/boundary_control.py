@@ -1,6 +1,6 @@
 """Run the existing CNN control with experimental staging or shared read-completion bandwidth.
 
-The simulator paces .fls reads before their buffers become available to consumers.
+The simulator paces container reads before their buffers become available to consumers.
 All reader threads/files share one rate, with no accumulated idle credit. It models
 application-read completion bandwidth, not a remote protocol, RTT, or cold disk.
 """
