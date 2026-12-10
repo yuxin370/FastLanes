@@ -149,38 +149,17 @@ std::vector<char> bytes_from(const path& name) {
 } // namespace
 
 TEST(ReadSourceTest, SizeGrowthPartialEofAndSharedPositionalReads) {
-#if defined(__linux__)
-	io_uring_params params {};
-	const auto      ring = ::syscall(SYS_io_uring_setup, 2U, &params);
-	if (ring < 0 && (errno == ENOSYS || errno == EPERM || errno == EACCES)) {
-		GTEST_SKIP() << "io_uring unavailable on this runner: " << std::strerror(errno);
-	}
-	ASSERT_GE(ring, 0) << std::strerror(errno);
-	::close(static_cast<int>(ring));
-#endif
 	TempDirectory     temp;
 	const auto        name = temp.dir / "data.bin";
 	std::vector<char> data(2048);
 	for (size_t i = 0; i < data.size(); ++i)
 		data[i] = static_cast<char>(i % 251);
 	std::ofstream(name, std::ios::binary).write(data.data(), 1024);
-	File                                 file(name);
-	char                                 direct {}, last {};
-	std::array<char, 2>                  first {};
-	std::array<FileScatterReadTarget, 2> scatter {{{first.data(), first.size()}, {&last, 1}}};
-	std::array<FileRangeReadTarget, 2>   ranges {{{&direct, 8, 1}, {nullptr, 0, 3, scatter}}};
-	file.ReadRangesUnchecked(ranges);
-	EXPECT_EQ(direct, data[8]);
-	EXPECT_EQ(first[0], data[0]);
-	EXPECT_EQ(first[1], data[1]);
-	EXPECT_EQ(last, data[2]);
-	ranges[1].size = 4;
-	EXPECT_THROW(file.ReadRangesUnchecked(ranges), std::invalid_argument);
+	File file(name);
 
 	ASSERT_EQ(file.Size(), 1024U);
-	std::array<char, 4>                      tail {0, 0, 7, 8};
-	const std::array<FileRangeReadTarget, 1> end {{{tail.data(), 1022, 4}}};
-	EXPECT_THROW(file.ReadRangesUnchecked(end), std::runtime_error);
+	std::array<char, 4> tail {0, 0, 7, 8};
+	EXPECT_THROW(file.ReadRangeUnchecked(tail.data(), 1022, tail.size()), std::runtime_error);
 	EXPECT_EQ(tail[0], data[1022]);
 	EXPECT_EQ(tail[1], data[1023]);
 	EXPECT_EQ(tail[2], 7);
@@ -200,6 +179,26 @@ TEST(ReadSourceTest, SizeGrowthPartialEofAndSharedPositionalReads) {
 	EXPECT_GT(count, 0U);
 	EXPECT_EQ(std::memcmp(got.data(), data.data() + 13, got.size()), 0);
 	EXPECT_EQ(std::memcmp(other.data(), data.data() + 7, other.size()), 0);
+}
+
+TEST(ReadSourceTest, BorrowedBufferWritesUseActiveCapacity) {
+	const std::array<uint8_t, 8> data {1, 2, 3, 4, 5, 6, 7, 8};
+	for (const n_t borrowed_capacity : {4U, 8U}) {
+		Buf source(borrowed_capacity);
+		Buf view(12 - borrowed_capacity);
+		view.Swap(source);
+		view.Append(data.data(), borrowed_capacity);
+		EXPECT_EQ(view.Size(), borrowed_capacity);
+		EXPECT_EQ(std::memcmp(source.data(), data.data(), borrowed_capacity), 0);
+		EXPECT_THROW(view.Append(data.data(), 1), std::length_error);
+
+		view.Swap(source);
+		EXPECT_THROW(view.Append(data.data(), borrowed_capacity + 1), std::length_error);
+		EXPECT_THROW(view.GetFixedSizeArray<i08_pt>(borrowed_capacity + 1), std::length_error);
+		view.Advance(borrowed_capacity);
+		EXPECT_THROW(view.Advance(1), std::length_error);
+		EXPECT_EQ(view.Size(), borrowed_capacity);
+	}
 }
 
 TEST(ReadSourceTest, EmptyBatchesDoNotOpenTheFile) {
@@ -232,7 +231,19 @@ TEST(ReadSourceTest, BatchedRangesReuseBuffersAndHandleScatterLimits) {
 		data[i] = static_cast<char>(i % 251);
 	}
 	std::ofstream(name, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
-	File                             file(name);
+	File                                 file(name);
+	char                                 direct {}, last {};
+	std::array<char, 2>                  first {};
+	std::array<FileScatterReadTarget, 2> small_scatter {{{first.data(), first.size()}, {&last, 1}}};
+	std::array<FileRangeReadTarget, 2>   ranges {{{&direct, 8, 1}, {nullptr, 0, 3, small_scatter}}};
+	file.ReadRangesUnchecked(ranges);
+	EXPECT_EQ(direct, data[8]);
+	EXPECT_EQ(first[0], data[0]);
+	EXPECT_EQ(first[1], data[1]);
+	EXPECT_EQ(last, data[2]);
+	ranges[1].size = 4;
+	EXPECT_THROW(file.ReadRangesUnchecked(ranges), std::invalid_argument);
+
 	std::array<char, 257>            result {};
 	std::vector<FileRangeReadTarget> targets;
 	for (size_t i = 0; i < result.size(); ++i) {

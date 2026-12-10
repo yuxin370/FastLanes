@@ -18,6 +18,7 @@
 #endif
 #if defined(__linux__)
 #include <climits>
+#include <exception>
 #include <linux/io_uring.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
@@ -268,7 +269,23 @@ struct File::IoUringState {
 				}
 			}
 		} catch (...) {
-			// Cancel before destroying the iovec arrays referenced by submissions.
+			// No SQPOLL: after enter returns, SQ head counts exactly the consumed
+			// requests. Discard unsubmitted entries and drain their predecessors
+			// before destroying iovecs or releasing caller-owned buffers.
+			const uint32_t submitted = load_acquire(sq_head);
+			store_release(sq_tail, submitted);
+			for (;;) {
+				const uint32_t completed = load_acquire(cq_tail);
+				store_release(cq_head, completed);
+				if (completed == submitted) {
+					break;
+				}
+				if (::syscall(SYS_io_uring_enter, ring_fd, 0U, 1U, IORING_ENTER_GETEVENTS, nullptr, 0U) < 0 &&
+				    errno != EINTR) {
+					// Returning while the kernel can still access these buffers is unsafe.
+					std::terminate();
+				}
+			}
 			cleanup();
 			throw;
 		}
@@ -394,8 +411,8 @@ private:
 		}
 		if (cq_ring != MAP_FAILED && cq_ring != sq_ring) {
 			::munmap(cq_ring, cq_ring_bytes);
-			cq_ring = MAP_FAILED;
 		}
+		cq_ring = MAP_FAILED;
 		if (sq_ring != MAP_FAILED) {
 			::munmap(sq_ring, sq_ring_bytes);
 			sq_ring = MAP_FAILED;

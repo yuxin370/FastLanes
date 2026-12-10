@@ -73,7 +73,7 @@ void Buf::UnsafeAppend(const void* data_p, const n_t sz) {
 	/**/
 	FLS_ASSERT_NOT_NULL_POINTER(data_p)
 	FLS_ASSERT_CORRECT_SZ(sz)
-	FLS_ASSERT_LE(m_off + sz, m_capacity)
+	FLS_ASSERT_LE(m_off + sz, Capacity())
 
 	std::memcpy(m_active_p + m_off, data_p, sz);
 	m_off += sz;
@@ -86,10 +86,7 @@ uint8_t* Buf::data() const {
 
 template <typename PT>
 PT* Buf::GetFixedSizeArray(const n_t size) {
-	FLS_ASSERT_CORRECT_SZ(size)
-
-	FLS_ASSERT_LE(m_off + size, m_capacity)
-	m_off += size;
+	Advance(size);
 
 	return reinterpret_cast<PT*>(m_active_p);
 }
@@ -108,10 +105,9 @@ const PT* Buf::data() {
 void Buf::Append(const void* data_p, const n_t sz) {
 	/**/
 	FLS_ASSERT_NOT_NULL_POINTER(data_p)
-	FLS_ASSERT_LE(m_off + sz, m_capacity)
 
-	if (m_off + sz > m_capacity) {
-		FLS_ABORT("NOT ENOUGH SPACE!")
+	if (sz > Capacity() - m_off) {
+		throw std::length_error("buffer length exceeds capacity");
 	}
 
 	std::memcpy(m_active_p + m_off, data_p, sz);
@@ -143,8 +139,8 @@ void Buf::Advance(const n_t byte_c) {
 	/**/
 	FLS_ASSERT_CORRECT_N(byte_c)
 
-	if (m_off + byte_c > m_capacity) {
-		FLS_ABORT("NOT ENOUGH SPACE!")
+	if (byte_c > Capacity() - m_off) {
+		throw std::length_error("buffer length exceeds capacity");
 	}
 
 	m_off += byte_c;
