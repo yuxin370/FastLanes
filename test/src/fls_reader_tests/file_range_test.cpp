@@ -11,6 +11,12 @@
 #include "fls/footer/table_descriptor.hpp"
 #include "fls/io/io.hpp"
 #include "fls/io/read_source.hpp"
+#if defined(__linux__)
+#include <cerrno>
+#include <linux/io_uring.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 #include <array>
 #include <chrono>
 #include <cstring>
@@ -143,6 +149,15 @@ std::vector<char> bytes_from(const path& name) {
 } // namespace
 
 TEST(ReadSourceTest, SizeGrowthPartialEofAndSharedPositionalReads) {
+#if defined(__linux__)
+	io_uring_params params {};
+	const auto      ring = ::syscall(SYS_io_uring_setup, 2U, &params);
+	if (ring < 0 && (errno == ENOSYS || errno == EPERM || errno == EACCES)) {
+		GTEST_SKIP() << "io_uring unavailable on this runner: " << std::strerror(errno);
+	}
+	ASSERT_GE(ring, 0) << std::strerror(errno);
+	::close(static_cast<int>(ring));
+#endif
 	TempDirectory     temp;
 	const auto        name = temp.dir / "data.bin";
 	std::vector<char> data(2048);
@@ -185,6 +200,69 @@ TEST(ReadSourceTest, SizeGrowthPartialEofAndSharedPositionalReads) {
 	EXPECT_GT(count, 0U);
 	EXPECT_EQ(std::memcmp(got.data(), data.data() + 13, got.size()), 0);
 	EXPECT_EQ(std::memcmp(other.data(), data.data() + 7, other.size()), 0);
+}
+
+TEST(ReadSourceTest, EmptyBatchesDoNotOpenTheFile) {
+	TempDirectory                            temp;
+	File                                     file(temp.dir / "missing.bin");
+	std::array<FileScatterReadTarget, 1>     scatter {{{nullptr, 0}}};
+	const std::array<FileRangeReadTarget, 2> targets {{{nullptr, 7, 0}, {nullptr, 13, 0, scatter}}};
+	EXPECT_NO_THROW(file.ReadRangesUnchecked({}));
+	EXPECT_NO_THROW(file.ReadRangesUnchecked(targets));
+	scatter.front().size = 1;
+	EXPECT_THROW(file.ReadRangesUnchecked(targets), std::invalid_argument);
+	const std::array<FileRangeReadTarget, 1> overflow {{{nullptr, std::numeric_limits<n_t>::max(), 0}}};
+	EXPECT_THROW(file.ReadRangesUnchecked(overflow), std::overflow_error);
+}
+
+TEST(ReadSourceTest, BatchedRangesReuseBuffersAndHandleScatterLimits) {
+#if defined(__linux__)
+	io_uring_params params {};
+	const auto      ring = ::syscall(SYS_io_uring_setup, 2U, &params);
+	if (ring < 0 && (errno == ENOSYS || errno == EPERM || errno == EACCES)) {
+		GTEST_SKIP() << "io_uring unavailable on this runner: " << std::strerror(errno);
+	}
+	ASSERT_GE(ring, 0) << std::strerror(errno);
+	::close(static_cast<int>(ring));
+#endif
+	TempDirectory     temp;
+	const auto        name = temp.dir / "batch.bin";
+	std::vector<char> data(2048);
+	for (size_t i = 0; i < data.size(); ++i) {
+		data[i] = static_cast<char>(i % 251);
+	}
+	std::ofstream(name, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
+	File                             file(name);
+	std::array<char, 257>            result {};
+	std::vector<FileRangeReadTarget> targets;
+	for (size_t i = 0; i < result.size(); ++i) {
+		targets.push_back({&result[i], i * 7 % data.size(), 1});
+	}
+	std::vector<char>                  scattered(1400);
+	std::vector<FileScatterReadTarget> scatter {{nullptr, 0}};
+	for (auto& c : scattered) {
+		scatter.push_back({&c, 1});
+	}
+	scatter.push_back({nullptr, 0});
+	targets.push_back({nullptr, 13, scattered.size(), scatter});
+	targets.push_back({nullptr, 0, 0});
+	EXPECT_NO_THROW(file.ReadRangesUnchecked({}));
+	for (int iteration = 0; iteration < 2; ++iteration) {
+		result.fill(0);
+		file.ReadRangesUnchecked(targets);
+		for (size_t i = 0; i < result.size(); ++i) {
+			EXPECT_EQ(result[i], data[i * 7 % data.size()]);
+		}
+		EXPECT_EQ(std::memcmp(scattered.data(), data.data() + 13, scattered.size()), 0);
+	}
+	const std::array<FileRangeReadTarget, 1> overflow {{{result.data(), std::numeric_limits<n_t>::max(), 1}}};
+	EXPECT_THROW(file.ReadRangesUnchecked(overflow), std::overflow_error);
+	const std::array<FileRangeReadTarget, 1> invalid_scatter {{{nullptr, 0, scattered.size() + 1, scatter}}};
+	EXPECT_THROW(file.ReadRangesUnchecked(invalid_scatter), std::invalid_argument);
+	const std::array<FileRangeReadTarget, 1> past_eof {{{result.data(), data.size() - 2, result.size()}}};
+	EXPECT_THROW(file.ReadRangesUnchecked(past_eof), std::runtime_error);
+	EXPECT_NO_THROW(file.ReadRangesUnchecked(targets));
+	EXPECT_EQ(result.front(), data.front());
 }
 
 TEST(ReadSourceTest, ChildOwnsPayloadAndDescriptorAfterBorrowedSourcesExpire) {

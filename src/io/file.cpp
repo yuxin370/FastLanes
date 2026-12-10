@@ -16,6 +16,14 @@
 #if !defined(_WIN32)
 #include <cerrno>
 #endif
+#if defined(__linux__)
+#include <climits>
+#include <linux/io_uring.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
+#include <utility>
+#endif
 #include <cstddef>
 #include <cstdint> // for int64_t
 #if !defined(_WIN32)
@@ -91,6 +99,315 @@ n_t pread_exact(const int fd, const path& file_path, void* dst, const n_t offset
 
 } // namespace
 
+#if defined(__linux__)
+struct File::IoUringState {
+	explicit IoUringState(const path& file_path) {
+		constexpr uint32_t requested_entries = 64;
+		io_uring_params    params {};
+		ring_fd = static_cast<int>(::syscall(SYS_io_uring_setup, requested_entries, &params));
+		if (ring_fd < 0) {
+			throw make_io_error(file_path, "io_uring_setup failed");
+		}
+		try {
+			entries = params.sq_entries;
+			if (entries == 0U || params.cq_entries == 0U) {
+				throw std::runtime_error("io_uring_setup returned an empty queue: " + file_path.string());
+			}
+			sq_ring_bytes          = params.sq_off.array + params.sq_entries * sizeof(uint32_t);
+			cq_ring_bytes          = params.cq_off.cqes + params.cq_entries * sizeof(io_uring_cqe);
+			const bool single_mmap = (params.features & IORING_FEAT_SINGLE_MMAP) != 0U;
+			if (single_mmap) {
+				const size_t combined_bytes = std::max(sq_ring_bytes, cq_ring_bytes);
+				sq_ring                     = map_ring(combined_bytes, IORING_OFF_SQ_RING, file_path);
+				cq_ring                     = sq_ring;
+				sq_ring_bytes               = combined_bytes;
+				cq_ring_bytes               = 0U;
+			} else {
+				sq_ring = map_ring(sq_ring_bytes, IORING_OFF_SQ_RING, file_path);
+				cq_ring = map_ring(cq_ring_bytes, IORING_OFF_CQ_RING, file_path);
+			}
+			sqes_bytes = params.sq_entries * sizeof(io_uring_sqe);
+			sqes       = static_cast<io_uring_sqe*>(map_ring(sqes_bytes, IORING_OFF_SQES, file_path));
+
+			auto* const sq_base = static_cast<std::byte*>(sq_ring);
+			auto* const cq_base = static_cast<std::byte*>(cq_ring);
+			sq_head             = reinterpret_cast<uint32_t*>(sq_base + params.sq_off.head);
+			sq_tail             = reinterpret_cast<uint32_t*>(sq_base + params.sq_off.tail);
+			sq_mask             = reinterpret_cast<uint32_t*>(sq_base + params.sq_off.ring_mask);
+			sq_entries          = reinterpret_cast<uint32_t*>(sq_base + params.sq_off.ring_entries);
+			sq_array            = reinterpret_cast<uint32_t*>(sq_base + params.sq_off.array);
+			cq_head             = reinterpret_cast<uint32_t*>(cq_base + params.cq_off.head);
+			cq_tail             = reinterpret_cast<uint32_t*>(cq_base + params.cq_off.tail);
+			cq_mask             = reinterpret_cast<uint32_t*>(cq_base + params.cq_off.ring_mask);
+			cq_entries          = reinterpret_cast<uint32_t*>(cq_base + params.cq_off.ring_entries);
+			cqes                = reinterpret_cast<io_uring_cqe*>(cq_base + params.cq_off.cqes);
+			if (*sq_entries < requested_entries || *sq_entries != entries || *cq_entries < entries) {
+				throw std::runtime_error("io_uring queue geometry is smaller than requested: " + file_path.string());
+			}
+		} catch (...) {
+			cleanup();
+			throw;
+		}
+	}
+
+	~IoUringState() {
+		cleanup();
+	}
+
+	IoUringState(const IoUringState&)            = delete;
+	IoUringState& operator=(const IoUringState&) = delete;
+
+	void read(const int fd, const path& file_path, const std::span<const FileRangeReadTarget> targets) {
+		struct Pending {
+			std::byte*         data      = nullptr;
+			n_t                offset    = 0U;
+			n_t                size      = 0U;
+			n_t                completed = 0U;
+			std::vector<iovec> scatter;
+		};
+		std::vector<Pending> pending;
+		pending.reserve(targets.size());
+		constexpr n_t max_read_size = std::numeric_limits<uint32_t>::max();
+		for (const auto& target : targets) {
+			check_position(target.offset, target.size);
+			if (target.scatter.empty()) {
+				if (target.size && !target.data) {
+					throw std::invalid_argument("range read destination is null");
+				}
+				for (n_t done = 0; done < target.size;) {
+					const auto size = std::min(target.size - done, max_read_size);
+					pending.push_back({static_cast<std::byte*>(target.data) + done, target.offset + done, size, 0, {}});
+					done += size;
+				}
+				continue;
+			}
+			Pending item {nullptr, target.offset, 0, 0, {}};
+			n_t     remaining = target.size;
+			for (const auto& part : target.scatter) {
+				if (part.size > remaining) {
+					throw std::invalid_argument("scatter size mismatch");
+				}
+				remaining -= part.size;
+				if (part.size && !part.data) {
+					throw std::invalid_argument("scatter read destination is null");
+				}
+				for (n_t done = 0; done < part.size;) {
+					if (item.scatter.size() == IOV_MAX || item.size == max_read_size) {
+						const auto next_offset = item.offset + item.size;
+						pending.push_back(std::move(item));
+						item = {nullptr, next_offset, 0, 0, {}};
+					}
+					const auto size = std::min(part.size - done, max_read_size - item.size);
+					item.scatter.push_back({static_cast<std::byte*>(part.data) + done, static_cast<size_t>(size)});
+					item.size += size;
+					done += size;
+				}
+			}
+			if (remaining != 0) {
+				throw std::invalid_argument("scatter size mismatch");
+			}
+			if (item.size != 0) {
+				pending.push_back(std::move(item));
+			}
+		}
+
+		// Reuse completion storage across queue-sized submissions. Clearing the
+		// entire request list for every submission made fragmented reads quadratic.
+		std::vector<int32_t> completions(pending.size(), std::numeric_limits<int32_t>::min());
+		try {
+			for (size_t batch_begin = 0U; batch_begin < pending.size(); batch_begin += entries) {
+				const size_t        batch_end = std::min(pending.size(), batch_begin + entries);
+				std::vector<size_t> active;
+				active.reserve(batch_end - batch_begin);
+				for (size_t index = batch_begin; index < batch_end; ++index) {
+					active.push_back(index);
+				}
+				while (!active.empty()) {
+					publish(active, fd, pending, file_path);
+					submit(active.size(), file_path);
+
+					wait_and_collect(active.size(), completions, file_path);
+					std::vector<size_t> retry;
+					retry.reserve(active.size());
+					for (const size_t index : active) {
+						const int32_t result = completions[index];
+						if (result == std::numeric_limits<int32_t>::min()) {
+							throw std::runtime_error("io_uring omitted a submitted completion: " + file_path.string());
+						}
+						if (result < 0) {
+							errno = -result;
+							throw make_io_error(file_path, "io_uring read failed");
+						}
+						if (result == 0) {
+							throw std::runtime_error("unexpected EOF while io_uring-reading: " + file_path.string());
+						}
+						auto&     item      = pending[index];
+						const n_t remaining = item.size - item.completed;
+						if (static_cast<n_t>(result) > remaining) {
+							throw std::runtime_error("io_uring completed more bytes than requested: " +
+							                         file_path.string());
+						}
+						item.completed += static_cast<n_t>(result);
+						if (item.completed != item.size) {
+							if (!item.scatter.empty()) {
+								size_t consumed = static_cast<size_t>(result), first = 0;
+								while (consumed >= item.scatter[first].iov_len) {
+									consumed -= item.scatter[first++].iov_len;
+								}
+								item.scatter.erase(item.scatter.begin(),
+								                   item.scatter.begin() + static_cast<std::ptrdiff_t>(first));
+								item.scatter.front().iov_base =
+								    static_cast<std::byte*>(item.scatter.front().iov_base) + consumed;
+								item.scatter.front().iov_len -= consumed;
+							}
+							completions[index] = std::numeric_limits<int32_t>::min();
+							retry.push_back(index);
+						}
+					}
+					active = std::move(retry);
+				}
+			}
+		} catch (...) {
+			// Cancel before destroying the iovec arrays referenced by submissions.
+			cleanup();
+			throw;
+		}
+	}
+
+	uint32_t      entries       = 0U;
+	int           ring_fd       = -1;
+	void*         sq_ring       = MAP_FAILED;
+	void*         cq_ring       = MAP_FAILED;
+	io_uring_sqe* sqes          = nullptr;
+	size_t        sq_ring_bytes = 0U;
+	size_t        cq_ring_bytes = 0U;
+	size_t        sqes_bytes    = 0U;
+	uint32_t*     sq_head       = nullptr;
+	uint32_t*     sq_tail       = nullptr;
+	uint32_t*     sq_mask       = nullptr;
+	uint32_t*     sq_entries    = nullptr;
+	uint32_t*     sq_array      = nullptr;
+	uint32_t*     cq_head       = nullptr;
+	uint32_t*     cq_tail       = nullptr;
+	uint32_t*     cq_mask       = nullptr;
+	uint32_t*     cq_entries    = nullptr;
+	io_uring_cqe* cqes          = nullptr;
+
+private:
+	void* map_ring(const size_t bytes, const off_t offset, const path& file_path) const {
+		void* const mapped = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, ring_fd, offset);
+		if (mapped == MAP_FAILED) {
+			throw make_io_error(file_path, "io_uring mmap failed");
+		}
+		return mapped;
+	}
+
+	static uint32_t load_acquire(const uint32_t* value) noexcept {
+		return __atomic_load_n(value, __ATOMIC_ACQUIRE);
+	}
+
+	static void store_release(uint32_t* value, const uint32_t updated) noexcept {
+		__atomic_store_n(value, updated, __ATOMIC_RELEASE);
+	}
+
+	template <typename Pending>
+	void publish(const std::vector<size_t>&  active,
+	             const int                   fd,
+	             const std::vector<Pending>& pending,
+	             const path&                 file_path) {
+		const uint32_t head = load_acquire(sq_head);
+		const uint32_t tail = load_acquire(sq_tail);
+		if (active.size() > entries || tail - head > entries - active.size()) {
+			throw std::runtime_error("io_uring submission queue has insufficient space: " + file_path.string());
+		}
+		for (size_t position = 0U; position < active.size(); ++position) {
+			const size_t   target_index = active[position];
+			const auto&    item         = pending[target_index];
+			const uint32_t sqe_index    = (tail + static_cast<uint32_t>(position)) & *sq_mask;
+			auto&          sqe          = sqes[sqe_index];
+			std::memset(&sqe, 0, sizeof(sqe));
+			sqe.opcode = item.scatter.empty() ? IORING_OP_READ : IORING_OP_READV;
+			sqe.fd     = fd;
+			sqe.off    = item.offset + item.completed;
+			sqe.addr   = item.scatter.empty() ? reinterpret_cast<uint64_t>(item.data + item.completed)
+			                                  : reinterpret_cast<uint64_t>(item.scatter.data());
+			sqe.len    = static_cast<uint32_t>(item.scatter.empty() ? item.size - item.completed : item.scatter.size());
+			sqe.user_data       = target_index;
+			sq_array[sqe_index] = sqe_index;
+		}
+		store_release(sq_tail, tail + static_cast<uint32_t>(active.size()));
+	}
+
+	void submit(const size_t count, const path& file_path) const {
+		size_t remaining = count;
+		while (remaining != 0U) {
+			const int submitted =
+			    static_cast<int>(::syscall(SYS_io_uring_enter, ring_fd, remaining, 0U, 0U, nullptr, 0U));
+			if (submitted < 0) {
+				if (errno == EINTR) {
+					continue;
+				}
+				throw make_io_error(file_path, "io_uring submission failed");
+			}
+			if (submitted == 0 || static_cast<size_t>(submitted) > remaining) {
+				throw std::runtime_error("io_uring made invalid submission progress: " + file_path.string());
+			}
+			remaining -= static_cast<size_t>(submitted);
+		}
+	}
+
+	void wait_and_collect(const size_t expected, std::vector<int32_t>& completions, const path& file_path) const {
+		size_t observed = 0U;
+		while (observed < expected) {
+			uint32_t       head = load_acquire(cq_head);
+			const uint32_t tail = load_acquire(cq_tail);
+			while (head != tail && observed < expected) {
+				const auto& cqe = cqes[head & *cq_mask];
+				if (cqe.user_data >= completions.size() ||
+				    completions[cqe.user_data] != std::numeric_limits<int32_t>::min()) {
+					throw std::runtime_error("io_uring returned an invalid or duplicate completion: " +
+					                         file_path.string());
+				}
+				completions[cqe.user_data] = cqe.res;
+				++head;
+				++observed;
+			}
+			store_release(cq_head, head);
+			if (observed == expected) {
+				break;
+			}
+			const int ready = static_cast<int>(
+			    ::syscall(SYS_io_uring_enter, ring_fd, 0U, expected - observed, IORING_ENTER_GETEVENTS, nullptr, 0U));
+			if (ready < 0) {
+				if (errno == EINTR) {
+					continue;
+				}
+				throw make_io_error(file_path, "io_uring completion wait failed");
+			}
+		}
+	}
+
+	void cleanup() noexcept {
+		if (sqes != nullptr && sqes != MAP_FAILED) {
+			::munmap(sqes, sqes_bytes);
+			sqes = nullptr;
+		}
+		if (cq_ring != MAP_FAILED && cq_ring != sq_ring) {
+			::munmap(cq_ring, cq_ring_bytes);
+			cq_ring = MAP_FAILED;
+		}
+		if (sq_ring != MAP_FAILED) {
+			::munmap(sq_ring, sq_ring_bytes);
+			sq_ring = MAP_FAILED;
+		}
+		if (ring_fd >= 0) {
+			::close(ring_fd);
+			ring_fd = -1;
+		}
+	}
+};
+#endif
+
 File::File(const path& path) // NOLINT
     : m_path(path) {
 }
@@ -160,6 +477,22 @@ void File::ReadRangeUnchecked(void* dst, const n_t offset, const n_t size) {
 }
 
 void File::ReadRangesUnchecked(const std::span<const FileRangeReadTarget> targets) {
+#if defined(__linux__)
+	if (std::any_of(targets.begin(), targets.end(), [](const auto& target) { return target.size != 0; })) {
+		open_read_handle();
+		std::lock_guard lock(m_read_mutex);
+		if (!m_io_uring) {
+			m_io_uring = make_unique<IoUringState>(m_path);
+		}
+		try {
+			m_io_uring->read(m_fd, m_path, targets);
+		} catch (...) {
+			m_io_uring.reset();
+			throw;
+		}
+		return;
+	}
+#endif
 	for (const auto& target : targets) {
 		if (target.scatter.empty()) {
 			ReadRangeUnchecked(target.data, target.offset, target.size);
@@ -338,6 +671,9 @@ void File::open_read_handle() {
 
 void File::close_read_handle() {
 	std::lock_guard lock(m_read_mutex);
+#if defined(__linux__)
+	m_io_uring.reset();
+#endif
 #if defined(_WIN32)
 	m_if_stream.reset();
 #else

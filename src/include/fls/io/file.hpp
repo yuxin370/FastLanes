@@ -83,6 +83,10 @@ private:
 	path              m_path;
 	up<std::ofstream> m_of_stream;
 	std::mutex        m_read_mutex;
+#if defined(__linux__)
+	struct IoUringState;
+	up<IoUringState> m_io_uring;
+#endif
 #if defined(_WIN32)
 	up<std::ifstream> m_if_stream;
 #else
