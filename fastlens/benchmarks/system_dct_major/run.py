@@ -42,10 +42,10 @@ from fastlens.benchmarks.common import DEFAULT_RGBNOMORE_ROOT
 
 
 DEFAULT_DATA_ROOT = REPO_ROOT / "fastlens/data/system_rgbnomore/e2e_v3/imagenet_512"
-DEFAULT_DCT_MAJOR_MANIFEST = REPO_ROOT / "fastlens/data/compressed/imagenet512_val_block_major/manifest.bin"
+DEFAULT_DCT_MAJOR_MANIFEST = REPO_ROOT / "fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin"
 DEFAULT_DCT_MAJOR_LABELS = (
     REPO_ROOT
-    / "fastlens/data/compressed/imagenet512_val_compact_v3/labels.json"
+    / "fastlens/data/compressed/imagenet512_val_release_v1/labels.json"
 )
 DEFAULT_BINDING_DIR = REPO_ROOT / "build/fastlens/torch"
 DEFAULT_PYTHON = Path(sys.executable)
@@ -237,33 +237,6 @@ def _block_major_access_contract(
     required_active_output_schedule_shard_ids: Sequence[int] = (),
 ) -> dict[str, Any]:
     directory = directory.resolve()
-    companion_index = directory / "index.bin"
-    if not companion_index.is_file():
-        raise FileNotFoundError(
-            f"block-major access companion index is missing: {companion_index}"
-        )
-    expected = [
-        directory / f"{int(shard_id):06d}.bin"
-        for shard_id in shard_ids
-    ]
-    missing = [path for path in expected if not path.is_file()]
-    if missing:
-        raise FileNotFoundError(f"block-major shard descriptor is missing: {missing[0]}")
-    observed = sorted(directory.glob("[0-9]*.bin"))
-    if {path.resolve() for path in observed} != {path.resolve() for path in expected}:
-        raise ValueError("block-major descriptor directory has unexpected shard files")
-
-    companion = fingerprint_file(companion_index)
-    descriptors = [
-        {
-            **fingerprint_file(path),
-            "shard_id": int(shard_id),
-        }
-        for shard_id, path in zip(shard_ids, expected, strict=True)
-    ]
-    descriptor_bytes = int(companion["size_bytes"]) + sum(
-        int(item["size_bytes"]) for item in descriptors
-    )
     required_schedule_shard_ids = tuple(
         int(shard_id) for shard_id in required_active_output_schedule_shard_ids
     )
@@ -289,8 +262,7 @@ def _block_major_access_contract(
     )
     if base_storage_bytes <= 0:
         raise ValueError("DCT-major base storage is empty")
-    storage_increase_ratio = descriptor_bytes / base_storage_bytes
-    all_sidecar_bytes = descriptor_bytes + active_output_schedule_bytes
+    all_sidecar_bytes = active_output_schedule_bytes
     all_sidecar_storage_increase_ratio = all_sidecar_bytes / base_storage_bytes
     if all_sidecar_storage_increase_ratio > 0.01:
         raise ValueError(
@@ -299,19 +271,13 @@ def _block_major_access_contract(
         )
     return {
         "directory": str(directory),
-        "companion_index": companion,
-        "shards": descriptors,
-        "shard_count": len(descriptors),
-        "descriptor_bytes": descriptor_bytes,
+        "shard_count": len(shard_ids),
         "required_active_output_schedule_shard_ids": list(required_schedule_shard_ids),
         "active_output_schedules": active_output_schedules,
         "active_output_schedule_bytes": active_output_schedule_bytes,
         "all_sidecar_bytes": all_sidecar_bytes,
         "base_storage_bytes": base_storage_bytes,
-        "total_storage_bytes_with_descriptor": base_storage_bytes + descriptor_bytes,
         "total_storage_bytes_with_sidecars": base_storage_bytes + all_sidecar_bytes,
-        "storage_increase_ratio": storage_increase_ratio,
-        "storage_increase_percent": 100.0 * storage_increase_ratio,
         "all_sidecar_storage_increase_ratio": all_sidecar_storage_increase_ratio,
         "all_sidecar_storage_increase_percent": 100.0 * all_sidecar_storage_increase_ratio,
         "passes_one_percent": True,
@@ -330,8 +296,6 @@ def build_contract(args: argparse.Namespace, output_dir: Path) -> tuple[dict[str
             "block-major production profile requires warmup_batches=0 so a boundary "
             "cannot split and reactivate a physical shard"
         )
-    if any(name in args.pipelines for name in FASTLENS_PIPELINES) and args.block_major_access_dir is None:
-        raise ValueError("FASTLENS DCT-major pipelines require --block-major-access-dir")
 
     dct_major = _manifest_contract(
         args.dct_major_manifest,
@@ -339,45 +303,43 @@ def build_contract(args: argparse.Namespace, output_dir: Path) -> tuple[dict[str
         hash_payloads=args.hash_payloads,
     )
     image_count = int(dct_major["header"]["image_count"])
-    block_major_access_dir = getattr(args, "block_major_access_dir", None)
+    store_root = args.dct_major_manifest.resolve().parent
     block_major_access: dict[str, Any] | None = None
-    if block_major_access_dir is not None:
+    if any(name in args.pipelines for name in FASTLENS_PIPELINES):
         parsed_dct_major = parse_manifest(args.dct_major_manifest)
         required_schedule_shard_ids: list[int] = []
-        if any(name in args.pipelines for name in FASTLENS_PIPELINES):
-            selected_end = sample_count
-            consumed = 0
-            selected_shard_ids: list[int] = []
-            for shard in parsed_dct_major["shards"]:
-                first = int(shard["first_global_image_index"])
-                count = int(shard["image_count"])
-                end = first + count
-                if first >= selected_end:
-                    break
-                if first != consumed or end > selected_end:
-                    raise ValueError(
-                        "scheduled manifest-shard sample_count must cover a contiguous "
-                        "prefix of complete physical shards"
-                    )
-                selected_shard_ids.append(int(shard["shard_id"]))
-                consumed = end
-            if consumed != selected_end:
+        selected_end = sample_count
+        consumed = 0
+        selected_shard_ids: list[int] = []
+        for shard in parsed_dct_major["shards"]:
+            first = int(shard["first_global_image_index"])
+            count = int(shard["image_count"])
+            end = first + count
+            if first >= selected_end:
+                break
+            if first != consumed or end > selected_end:
                 raise ValueError(
-                    "scheduled manifest-shard sample_count is not covered by complete physical shards"
+                    "scheduled manifest-shard sample_count must cover a contiguous "
+                    "prefix of complete physical shards"
                 )
-            if selected_shard_ids:
-                if selected_shard_ids[0] != 0:
-                    raise ValueError("scheduled active-output sidecar requires canonical shard 0")
-                # The native P4 policy persists only the critical first-shard
-                # schedule; later shard schedules are built under overlap.
-                required_schedule_shard_ids = [0]
+            selected_shard_ids.append(int(shard["shard_id"]))
+            consumed = end
+        if consumed != selected_end:
+            raise ValueError(
+                "scheduled manifest-shard sample_count is not covered by complete physical shards"
+            )
+        if selected_shard_ids:
+            if selected_shard_ids[0] != 0:
+                raise ValueError("scheduled active-output sidecar requires canonical shard 0")
+            # The native P4 policy persists only the critical first-shard
+            # schedule; later shard schedules are built under overlap.
+            required_schedule_shard_ids = [0]
         block_major_access = _block_major_access_contract(
-            block_major_access_dir,
+            store_root,
             dct_major,
             [int(item["shard_id"]) for item in parsed_dct_major["shards"]],
             required_active_output_schedule_shard_ids=required_schedule_shard_ids,
         )
-        block_major_access_dir = Path(block_major_access["directory"])
     samples, sample_provenance = collect_sequential_samples(
         data_root=args.data_root,
         split=args.split,
@@ -428,9 +390,6 @@ def build_contract(args: argparse.Namespace, output_dir: Path) -> tuple[dict[str
         "preprocess": "rgbnomore-val-pushdown",
         "model_key": "dct",
         "checkpoint_sha256": dct_checkpoint_sha256,
-        "block_major_access_dir": (
-            str(block_major_access_dir) if block_major_access_dir is not None else None
-        ),
         "role": "native scheduled bounded-I/O RGB-no-more profile per manifest shard",
     }
     coefficient_selection = resolve_coefficient_selection(args.dct_coeffs)
@@ -492,7 +451,7 @@ def build_contract(args: argparse.Namespace, output_dir: Path) -> tuple[dict[str
         REPO_ROOT / "fastlens/include/fastlens/profiles/direct_dct.hpp",
         REPO_ROOT / "fastlens/include/fastlens/profiles/registry.hpp",
         REPO_ROOT / "fastlens/include/fastlens/profiles/rgbnomore.hpp",
-        RGBNOMORE_BENCHMARK_ROOT / "shared/manifest_contract.py",
+        REPO_ROOT / "fastlens/format.py",
         RGBNOMORE_BENCHMARK_ROOT / "inference/model_factory.py",
         torch_binding_artifact_path,
         args.rgbnomore_root / "models/plainvit.py",
@@ -700,10 +659,9 @@ def _pipeline_cache_paths(contract: dict[str, Any], pipeline: str) -> list[Path]
         snapshot = contract["dataset"]["dct_major_storage"]
         paths.add(Path(snapshot["manifest"]["path"]))
         paths.update(Path(payload["path"]) for payload in snapshot["payloads"])
-        if config.get("block_major_access_dir") is not None:
+        if contract["dataset"].get("block_major_access") is not None:
             access = contract["dataset"].get("block_major_access") or {}
-            fingerprints = [access.get("companion_index"), *access.get("shards", [])]
-            fingerprints.extend(access.get("active_output_schedules", []))
+            fingerprints = access.get("active_output_schedules", [])
             paths.update(
                 Path(item["path"])
                 for item in fingerprints
@@ -843,11 +801,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--data-root", type=Path, default=DEFAULT_DATA_ROOT)
     parser.add_argument("--split", default="val")
     parser.add_argument("--dct-major-manifest", type=Path, default=DEFAULT_DCT_MAJOR_MANIFEST)
-    parser.add_argument(
-        "--block-major-access-dir",
-        type=Path,
-        help="validated BLOCK_MAJOR_ACCESS_V1 sidecar directory required by the FASTLENS production profile",
-    )
     parser.add_argument("--dct-major-label-map", type=Path, default=DEFAULT_DCT_MAJOR_LABELS)
     parser.add_argument("--rgbnomore-root", type=Path, default=DEFAULT_RGBNOMORE_ROOT)
     parser.add_argument("--rgb-checkpoint", type=Path)

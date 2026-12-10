@@ -146,8 +146,7 @@ struct JpegDctDevicePlanlessImageDescriptor {
 	std::array<JpegDctDevicePlanlessComponentDescriptor, 3> components {};
 };
 
-// Manifest-v3 stores every image-local vector in a distinct physical
-// rowgroup.  The retained batch plan names those physical sources, while the
+// The image-local vector plan names physical rowgroup sources, while the
 // execution workset resolves them to its transient coefficient-binding table.
 // Keeping this relation at vector granularity avoids materializing any source
 // block or source-to-output transform item on the host.

@@ -1905,13 +1905,13 @@ def _parse_args() -> argparse.Namespace:
         "--plan-cache-capacity",
         type=int,
         default=0,
-        help="Legacy exact-batch plan entries; canonical planless execution bypasses this cache.",
+        help="Exact-batch plan entries; canonical planless execution bypasses this cache.",
     )
     parser.add_argument(
         "--disable-planless-execution",
         action="store_false",
         dest="enable_planless_execution",
-        help="Diagnostic A/B mode that forces the legacy expanded transformed-grid graph.",
+        help="Diagnostic A/B mode that forces the expanded transformed-grid graph.",
     )
     parser.set_defaults(enable_planless_execution=True)
     parser.add_argument("--rowgroup-prefetch-depth", type=int, default=16)

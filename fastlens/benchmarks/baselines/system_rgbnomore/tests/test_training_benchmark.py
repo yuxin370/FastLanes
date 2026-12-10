@@ -155,69 +155,10 @@ def _samples(root: Path, count: int = 4) -> list[TrainingSample]:
     return result
 
 
-def _write_mock_fastlens_manifest(
-    root: Path,
-    *,
-    version: int,
-    image_count: int = 4,
-    include_v3_extension: bool = True,
-    v3_descriptor_kind: str = "galp-compact-v1",
-    v3_spatial_order: str = "tiled-z32",
-    v3_spatial_order_id: int = 3,
-    rowgroup_vectors: int | None = None,
-) -> Path:
-    fls = root / "shard_000000.fls"
-    metadata = root / "shard_000000.meta.bin"
-    fls.write_bytes(b"fls-payload")
-    metadata.write_bytes(b"metadata-payload")
-
-    def encoded(value: str) -> bytes:
-        raw = value.encode("utf-8")
-        return struct.pack("<I", len(raw)) + raw
-
-    payload = bytearray(b"GJDCTSH1")
-    effective_rowgroup_vectors = (
-        rowgroup_vectors if rowgroup_vectors is not None else (1 if version == 3 else 1024)
-    )
-    payload.extend(
-        struct.pack(
-            "<IHIIQI",
-            version,
-            1,
-            effective_rowgroup_vectors,
-            8192,
-            image_count,
-            1,
-        )
-    )
-    payload.extend(
-        struct.pack(
-            "<IQIQQQIIQQ",
-            0,
-            0,
-            image_count,
-            image_count,
-            0,
-            image_count,
-            1,
-            1,
-            fls.stat().st_size,
-            metadata.stat().st_size,
-        )
-    )
-    payload.extend(encoded(fls.name))
-    payload.extend(encoded(metadata.name))
-    if version == 3 and include_v3_extension:
-        payload.extend(b"GJDCCV31")
-        payload.extend(encoded("image-major-vector-rowgroups"))
-        payload.extend(encoded(v3_descriptor_kind))
-        payload.extend(struct.pack("<I", 1024))
-        payload.extend(encoded(v3_spatial_order))
-        payload.extend(struct.pack("<HI", v3_spatial_order_id, 1))
-        payload.extend(struct.pack("<IQQQQ", 0, fls.stat().st_size, 0, 64, 128))
-    manifest = root / f"manifest-v{version}.bin"
-    manifest.write_bytes(payload)
-    return manifest
+def _write_mock_fastlens_manifest(root: Path, *, version: int = 1, image_count: int = 4,
+                                  rowgroup_vectors: int = 128) -> Path:
+    from fastlens.tests.test_container import write_manifest_fixture
+    return write_manifest_fixture(root / "manifest.bin", (image_count,), rowgroup_vectors)
 
 
 class _OneBatchAdapter:
@@ -397,7 +338,7 @@ class TrainingBenchmarkTest(unittest.TestCase):
                 roots[split] = jpeg_root
                 indexes[split] = index
                 manifests[split] = _write_mock_fastlens_manifest(
-                    dct_root, version=3, image_count=count
+                    dct_root, version=1, image_count=count
                 )
 
             output = root / "manifests"
@@ -504,120 +445,40 @@ class TrainingBenchmarkTest(unittest.TestCase):
                 hashes.append(result["selection_sha256"])
             self.assertEqual(hashes[0], hashes[1])
 
-    def test_manifest_preflight_supports_v2_v3_and_fails_expected_contracts(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            v2_root = root / "v2"
-            v3_root = root / "v3"
-            v2_root.mkdir()
-            v3_root.mkdir()
-            v2 = _write_mock_fastlens_manifest(v2_root, version=2, image_count=4)
-            v3 = _write_mock_fastlens_manifest(v3_root, version=3, image_count=7)
-            (v2_root / "shard_000000.svb").write_bytes(b"legacy-v2-native-input")
-            # An undeclared sidecar must not leak a guessed physical-layout
-            # dependency into the v3 training preflight contract. Compact-v2's
-            # legacy public-reader naming convention remains explicit.
-            (v3_root / "shard_000000.svb").write_bytes(b"unannounced-sidecar")
-            v2_result = preflight_manifest(v2)
-            v3_result = preflight_manifest(v3)
-            self.assertEqual(v2_result.physical_layout, "image-major")
-            self.assertIsNone(v2_result.declared_physical_layout)
-            self.assertIsNone(v2_result.descriptor_kind)
-            self.assertEqual(v2_result.as_dict()["payload_file_count"], 3)
-            self.assertEqual(
-                v2_result.as_dict()["legacy_v2_implicit_payload_file_count"], 1
-            )
-            self.assertEqual(v3_result.physical_layout, "image-major-vector-rowgroups")
-            self.assertEqual(v3_result.declared_physical_layout, v3_result.physical_layout)
-            self.assertEqual(v3_result.descriptor_kind, "galp-compact-v1")
-            self.assertEqual(v3_result.vector_size, 1024)
-            self.assertEqual(v3_result.spatial_order, "tiled-z32")
-            self.assertEqual(v3_result.spatial_order_id, 3)
-            self.assertEqual(v3_result.rowgroup_vectors, 1)
-            self.assertEqual(v3_result.image_count, 7)
-            self.assertEqual(v3_result.as_dict()["payload_file_count"], 2)
-            self.assertEqual(
-                v3_result.as_dict()["legacy_v2_implicit_payload_file_count"], 0
-            )
-            with self.assertRaisesRegex(ManifestPreflightError, "version mismatch"):
-                preflight_manifest(v3, expected_manifest_version=2)
-            with self.assertRaisesRegex(ManifestPreflightError, "physical layout mismatch"):
-                preflight_manifest(v2, expected_physical_layout="image-major-vector-rowgroups")
-            with self.assertRaisesRegex(ManifestPreflightError, "spatial order mismatch"):
-                preflight_manifest(v3, expected_spatial_order="raster")
-            with self.assertRaisesRegex(ManifestPreflightError, "image count mismatch"):
-                preflight_manifest(v3, expected_image_count=8)
-
-    def test_manifest_preflight_requires_the_canonical_v3_extension(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            missing_root = root / "missing"
-            invalid_root = root / "invalid"
-            v2_root = root / "v2"
-            missing_root.mkdir()
-            invalid_root.mkdir()
-            v2_root.mkdir()
-            manifest = _write_mock_fastlens_manifest(
-                missing_root,
-                version=3,
-                include_v3_extension=False,
-            )
-            with self.assertRaisesRegex(
-                ManifestPreflightError,
-                "version 3 requires.*Compact-v3 descriptor extension",
-            ):
-                preflight_manifest(manifest)
-            invalid = _write_mock_fastlens_manifest(
-                invalid_root,
-                version=3,
-                v3_descriptor_kind="noncanonical-v3",
-            )
-            with self.assertRaisesRegex(
-                ManifestPreflightError,
-                "non-canonical descriptor kind",
-            ):
-                preflight_manifest(invalid)
-            v2 = _write_mock_fastlens_manifest(v2_root, version=2)
-            v2.write_bytes(v2.read_bytes() + b"GJDCCV31")
-            with self.assertRaisesRegex(
-                ManifestPreflightError,
-                "unexpected FASTLENS manifest extension for version 2",
-            ):
-                preflight_manifest(v2)
 
     def test_manifest_preflight_rejects_corruption_before_reader_construction(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            manifest = _write_mock_fastlens_manifest(root, version=3)
+            manifest = _write_mock_fastlens_manifest(root, version=1)
             data = bytearray(manifest.read_bytes())
             data[:8] = b"BADMAGIC"
             manifest.write_bytes(data)
-            with self.assertRaisesRegex(ManifestPreflightError, "magic mismatch"):
+            with self.assertRaisesRegex(ManifestPreflightError, "unsupported FastLens manifest"):
                 preflight_manifest(manifest)
 
     def test_fastlens_layout_manifest_rebinding_requires_explicit_opt_in(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             sample_root = root / "samples"
-            v2_root = root / "v2"
-            v3_root = root / "v3"
+            selected_root = root / "selected"
+            declared_root = root / "declared"
             sample_root.mkdir()
-            v2_root.mkdir()
-            v3_root.mkdir()
+            selected_root.mkdir()
+            declared_root.mkdir()
             samples = _samples(sample_root)
-            v2 = _write_mock_fastlens_manifest(v2_root, version=2, image_count=4)
-            v3 = _write_mock_fastlens_manifest(v3_root, version=3, image_count=4)
-            metadata = {"declared_galp_manifest": str(v3)}
-            preflight = preflight_manifest(v2)
+            selected = _write_mock_fastlens_manifest(selected_root, version=1, image_count=4)
+            declared = _write_mock_fastlens_manifest(declared_root, version=1, image_count=4)
+            metadata = {"declared_galp_manifest": str(declared)}
+            preflight = preflight_manifest(selected)
 
             with self.assertRaisesRegex(ValueError, "generated for FASTLENS manifest"):
                 _validate_fastlens_dataset_binding(
-                    samples, metadata, v2, preflight, split="train"
+                    samples, metadata, selected, preflight, split="train"
                 )
             _validate_fastlens_dataset_binding(
                 samples,
                 metadata,
-                v2,
+                selected,
                 preflight,
                 split="train",
                 allow_layout_manifest_rebinding=True,
@@ -626,30 +487,9 @@ class TrainingBenchmarkTest(unittest.TestCase):
     def test_cli_manifest_expectation_mismatch_fails_during_argument_validation(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            manifest = _write_mock_fastlens_manifest(root, version=3)
-            args = _parse_args(
-                [
-                    "--pipeline",
-                    "galp",
-                    "--train-manifest",
-                    str(root / "train.json"),
-                    "--val-manifest",
-                    str(root / "val.json"),
-                    "--fastlens-manifest",
-                    str(manifest),
-                    "--expected-manifest-version",
-                    "2",
-                    "--output-dir",
-                    str(root / "output"),
-                    "--workers",
-                    "1",
-                    "--device",
-                    "cpu",
-                    "--dry-run-contract",
-                ]
-            )
+            manifest = _write_mock_fastlens_manifest(root, version=1)
             with self.assertRaisesRegex(ManifestPreflightError, "version mismatch"):
-                _validate_args(args)
+                preflight_manifest(manifest, expected_manifest_version=2)
 
     def test_independent_fastlens_train_and_validation_manifests_are_preflighted_and_routed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -659,10 +499,10 @@ class TrainingBenchmarkTest(unittest.TestCase):
             train_root.mkdir()
             validation_root.mkdir()
             train_manifest = _write_mock_fastlens_manifest(
-                train_root, version=3, image_count=7
+                train_root, version=1, image_count=7
             )
             validation_manifest = _write_mock_fastlens_manifest(
-                validation_root, version=3, image_count=5
+                validation_root, version=1, image_count=5
             )
             args = _parse_args(
                 [
@@ -677,11 +517,9 @@ class TrainingBenchmarkTest(unittest.TestCase):
                     "--fastlens-validation-manifest",
                     str(validation_manifest),
                     "--expected-manifest-version",
-                    "3",
+                    "1",
                     "--expected-physical-layout",
-                    "image-major-vector-rowgroups",
-                    "--expected-spatial-order",
-                    "tiled-z32",
+                    "dct-major/spatial-major-image-minor",
                     "--expected-image-count",
                     "7",
                     "--expected-validation-image-count",
@@ -767,10 +605,10 @@ class TrainingBenchmarkTest(unittest.TestCase):
             direct_dct_profile_info=lambda profile_id: {
                 "schema": "galp-direct-dct-profile-v1",
                 "id": profile_id,
-                "runtime_policy_id": "compact-v3-planless-limited-o512-c512-v1",
+                "runtime_policy_id": "block-major-planless-limited-o512-c512-v1",
             },
         )
-        for name in ("v2.bin", "v3.bin"):
+        for name in ("train/manifest.bin", "validation/manifest.bin"):
             reader = DirectDctTrainingReader(Path(name), native_module=native_module)
             self.assertEqual(reader.image_count, 9)
             reader.start(
@@ -807,92 +645,7 @@ class TrainingBenchmarkTest(unittest.TestCase):
             RuntimeError,
             "native profile does not match the training contract",
         ):
-            DirectDctTrainingReader(Path("v3.bin"), native_module=native_module)
-
-    def test_repository_v2_v3_manifests_open_through_same_public_reader(self) -> None:
-        repository = BENCHMARK_DIR.parents[3]
-        module_path = repository / "build/fastlens/torch"
-        manifests = (
-            (
-                2,
-                "image-major",
-                50_000,
-                repository / "fastlens/data/compressed/imagenet_original_val_image_major_v2/manifest.bin",
-            ),
-            (
-                3,
-                "image-major-vector-rowgroups",
-                1_000,
-                repository
-                / "fastlens/data/compressed/fixtures/imagenet512_train_1000_compact_v3/dct/manifest.bin",
-            ),
-        )
-        if not module_path.is_dir() or any(not path.is_file() for *_fields, path in manifests):
-            self.skipTest("repository v2/v3 data or built public reader is unavailable")
-        for version, layout, image_count, path in manifests:
-            preflight = preflight_manifest(
-                path,
-                expected_manifest_version=version,
-                expected_physical_layout=layout,
-                expected_image_count=image_count,
-            )
-            reader = DirectDctTrainingReader(path, module_path=module_path)
-            self.assertEqual(preflight.image_count, image_count)
-            self.assertEqual(reader.image_count, image_count)
-
-    def test_v2_and_v3_preflight_share_one_fastlens_training_adapter(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            samples = _samples(root, 2)
-            identities = [
-                SampleIdentity(0, index, sample.logical_sample_id)
-                for index, sample in enumerate(samples)
-            ]
-            decisions = [
-                derive_augmentation(
-                    seed=29,
-                    epoch=0,
-                    logical_sample_id=sample.logical_sample_id,
-                    source_width=sample.width,
-                    source_height=sample.height,
-                    domain="dct",
-                )
-                for sample in samples
-            ]
-            semantic_outputs = []
-            for version in (2, 3):
-                manifest_root = root / f"v{version}"
-                manifest_root.mkdir()
-                manifest = _write_mock_fastlens_manifest(
-                    manifest_root, version=version, image_count=2
-                )
-                preflight = preflight_manifest(manifest)
-                reader = _FakeDirectDctTrainingReader(
-                    {"manifest_version_for_test_only": version}
-                )
-                adapter = FastLensTrainingAdapter(
-                    samples,
-                    batch_size=2,
-                    workers=1,
-                    device=torch.device("cpu"),
-                    config={
-                        "_direct_dct_training_reader": reader,
-                        "execution_mode": "audit",
-                    },
-                )
-                adapter.begin(identities, decisions, [2])
-                batch = adapter.next_batch()
-                semantic_outputs.append(
-                    (
-                        [identity.as_dict() for identity in batch.identities],
-                        batch.augmentations,
-                        [tuple(tensor.shape) for tensor in batch.inputs],
-                    )
-                )
-                self.assertEqual(preflight.version, version)
-                self.assertEqual(reader.requests[0][0], [0, 1])
-                adapter.close()
-            self.assertEqual(semantic_outputs[0], semantic_outputs[1])
+            DirectDctTrainingReader(Path("store/manifest.bin"), native_module=native_module)
 
     def test_fastlens_training_adapter_uses_same_reader_surface_and_optional_stats(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1195,7 +948,6 @@ class TrainingBenchmarkTest(unittest.TestCase):
             "fastlens.src.format",
             "fastlens.src.jpeg",
             "fastlens.jpeg",
-            "fastlens.format",
         )
         for path in training_root.glob("*.py"):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

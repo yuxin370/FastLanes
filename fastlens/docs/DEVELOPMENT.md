@@ -157,7 +157,7 @@ FastLens also provides native C++ APIs:
 #include <fastlens/stable.hpp>
 
 int main() {
-    fastlens::Reader reader("fastlens/data/example-fastlens/partitions/000000.fls");
+    fastlens::Reader reader("fastlens/data/example-fastlens/partitions/000000.container");
     fastlens::DecompressOptions options;
     options.write_output = true;
     options.scope = fastlens::TableDecompressionScope::WholeTable;

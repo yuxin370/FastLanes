@@ -152,7 +152,7 @@ class CliTests(unittest.TestCase):
         self.output.mkdir()
         info = {"manifest_version": 1, "physical_layout": cli.PHYSICAL_LAYOUT,
                 "index": {"compatible": True}, "image_count": 3, "jpeg_warning_image_ids": []}
-        for failure in ("Compression", "Store layout", "Geometry index", "Exact DCT verification"):
+        for failure in ("Compression", "Exact DCT verification"):
             def run(command, log, phase):
                 self.assertTrue(self.output.is_dir())
                 self.assertEqual(list(self.output.iterdir()), [])

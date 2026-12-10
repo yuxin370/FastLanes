@@ -53,6 +53,6 @@ The table records code roles and input locations, not installed-data status.
 | `fastlens/benchmarks/dct_models/report_cnn_suite.py`, `fastlens/benchmarks/training_pls/report_equal_image_performance.py` | Existing result tables accept additional matched store paths and retain concrete storage identities |
 | `fastlens/benchmarks/training_pls/published_optimizer.py`, `published_augmentation.py` | Reused AdamW/independent decay/update schedule and grouped/scalar augmentation; random choices are frozen before replay |
 | `fastlens/data/system_rgbnomore/e2e_v3/training_manifests_official_v3/val.json` | External 50,000-image validation manifest |
-| `fastlens/data/compressed/imagenet512_val_block_major/manifest.bin` | External native validation source |
+| `fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin` | External native validation source |
 | `fastlens/data/system_rgbnomore/e2e_v2/checkpoints/` | External CNN/eFUN/ViT-Ti/SwinV2 checkpoints; runtime hashes come from actual selected files |
-| `fastlens/benchmarks/baselines/system_rgbnomore/training/prepare_imagenet512_v3_train.py` | Training source generator documents Pillow bilinear 512x512 and default JPEG options; this alone is not proof of validation source provenance |
+| `fastlens/benchmarks/dct_models/prepare_online_source.py` | Validates source512 geometry and generates verified release v1 containers |

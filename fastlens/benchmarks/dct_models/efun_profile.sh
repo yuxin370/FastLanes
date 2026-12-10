@@ -43,7 +43,7 @@ for route in jpeg grid_off projected_off projected_on rgb_pytorch rgb_dali; do
     grid_off|projected_off|projected_on)
       NAME=fastlens_projected
       if [[ "$route" == grid_off ]]; then NAME=fastlens_native; fi
-      COMMAND=("$PYTHON" -m fastlens.benchmarks.dct_models.efun evaluate_shards --new-data "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_block_major"
+      COMMAND=("$PYTHON" -m fastlens.benchmarks.dct_models.efun evaluate_shards --data "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_release_v1"
         --output-layout "${route%_*}" --pushdown "${route##*_}") ;;
     rgb_pytorch|rgb_dali)
       NAME=$route
@@ -57,7 +57,7 @@ for route in jpeg grid_off projected_off projected_on rgb_pytorch rgb_dali; do
   "$PYTHON" -m fastlens.benchmarks.dct_models.analyze_profiles "$DIR" > "$DIR/analysis.log"
 done
 
-PHYSICAL=$PWD/fastlens/data/compressed/imagenet512_train_block_major_premixed
+PHYSICAL=$PWD/fastlens/data/compressed/imagenet512_train_release_v1_premixed
 mapfile -t INPUTS < <("$PYTHON" - "$PHYSICAL/materialization_contract.json" <<'PY'
 import json, sys
 from pathlib import Path

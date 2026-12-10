@@ -30,7 +30,6 @@ def verify(contract_path: Path, output: Path, sample_count: int) -> None:
     device = torch.device(contract["execution"]["device"])
     root = Path(contract["models"]["rgbnomore_root"])
     config = contract["pipelines"]["dct_major_pushdown"]
-    os.environ["FASTLENS_BLOCK_MAJOR_ACCESS_DIR"] = str(config["block_major_access_dir"])
     os.environ["FASTLENS_PHASE6_NATIVE_PHYSICAL"] = "1"
     reader = DirectDctReader(config["manifest"], module_path=config["torch_binding_dir"])
     dataset = RawDctDataset(samples, root)

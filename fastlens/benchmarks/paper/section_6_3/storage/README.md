@@ -12,13 +12,12 @@ Block-major inputs must be complete [standard Stores](../../../../docs/spec/STOR
 The runner checks the layout, geometry descriptors and source-order binding before
 recording results; missing geometry is an error, not zero index bytes. Reprepare
 nonstandard inputs with the Converter or the source512 paper preparation command.
-Native tiled Image-major controls use the [Image-major encoding](../../../../docs/spec/IMAGE_MAJOR.md)
-and remain outside the Published Store directory contract.
+Historical tiled Image-major measurements remain in the published tables;
+release v1 does not regenerate those encodings.
 
-For prepared block-major inputs, `core_storage_bytes` matches `fastlens inspect`:
-manifest, referenced coefficients and image metadata, required geometry binaries,
-and `geometry/source_order.sha256`. `representation_bytes` additionally counts the
-experiment's labels, samples, profile and PLS mapping as applicable. Conversion
+For prepared inputs, `core_storage_bytes` matches `fastlens inspect`: the
+manifest and complete containers, each counted once. `representation_bytes`
+additionally counts the experiment's labels, samples, profile and PLS mapping as applicable. Conversion
 logs, arbitrary files and runtime schedule caches are excluded from the core.
 The runner preserves historical timing records verbatim; it does not reinterpret
 them as timings of a new conversion or rewrite published measurements.

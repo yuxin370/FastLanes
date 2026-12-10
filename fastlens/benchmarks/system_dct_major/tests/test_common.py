@@ -23,61 +23,6 @@ from fastlens.benchmarks.system_dct_major.common import (  # noqa: E402
 )
 
 
-def _manifest_bytes(
-    version: int,
-    image_count: int,
-    fls_name: str,
-    meta_name: str,
-    *,
-    rowgroup_vectors: int = 64,
-) -> bytes:
-    payload = bytearray(b"GJDCTSH1")
-    payload += struct.pack("<IHIIQ", version, 0, rowgroup_vectors, 256, image_count)
-    payload += struct.pack("<I", 1)
-    payload += struct.pack("<IQIQQQII", 0, 0, image_count, 6, 0, 6, 1, 6)
-    payload += struct.pack("<QQ", 4, 3)
-    for value in (fls_name, meta_name):
-        encoded = value.encode("utf-8")
-        payload += struct.pack("<I", len(encoded)) + encoded
-    return bytes(payload)
-
-
-def _compact_v3_manifest_bytes(
-    image_count: int,
-    fls_name: str,
-    meta_name: str,
-    *,
-    rowgroup_vectors: int = 1,
-    physical_layout: str = "image-major-vector-rowgroups",
-    descriptor_kind: str = "galp-compact-v1",
-    vector_size: int = 1024,
-    spatial_order: str = "tiled-z32",
-    spatial_order_id: int = 3,
-) -> bytes:
-    payload = bytearray(
-        _manifest_bytes(
-            3,
-            image_count,
-            fls_name,
-            meta_name,
-            rowgroup_vectors=rowgroup_vectors,
-        )
-    )
-
-    def encoded(value: str) -> bytes:
-        raw = value.encode("utf-8")
-        return struct.pack("<I", len(raw)) + raw
-
-    payload += b"GJDCCV31"
-    payload += encoded(physical_layout)
-    payload += encoded(descriptor_kind)
-    payload += struct.pack("<I", vector_size)
-    payload += encoded(spatial_order)
-    payload += struct.pack("<HI", spatial_order_id, 1)
-    payload += struct.pack("<IQQQQ", 0, 123, 456, 789, 987)
-    return bytes(payload)
-
-
 class CommonTest(unittest.TestCase):
     def test_coefficient_specs_cover_all_prefix_list_and_deterministic_random(self) -> None:
         all_coefficients = resolve_coefficient_selection("all")
@@ -117,93 +62,14 @@ class CommonTest(unittest.TestCase):
             with self.subTest(spec=spec), self.assertRaises(ValueError):
                 resolve_coefficient_selection(spec)
 
-    def test_manifest_version_maps_to_physical_layout(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for version, expected in ((1, "dct-major/spatial-major-image-minor"), (2, "image-major")):
-                path = root / f"manifest-{version}.bin"
-                path.write_bytes(_manifest_bytes(version, 5, "data.fls", "data.meta.bin"))
-                parsed = parse_manifest(path)
-                self.assertEqual(parsed["physical_layout"], expected)
-                self.assertEqual(parsed["image_count"], 5)
-
-    def test_manifest_rejects_unsafe_member_paths(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            manifest = root / "manifest.bin"
-            for member in (str(root / "data.fls"), "../outside.fls"):
-                manifest.write_bytes(_manifest_bytes(1, 5, member, "data.meta.bin"))
-                with self.subTest(member=member), self.assertRaisesRegex(ValueError, "unsafe"):
-                    parse_manifest(manifest)
-            (root / "escape").symlink_to(root.parent, target_is_directory=True)
-            manifest.write_bytes(_manifest_bytes(1, 5, "escape/outside.fls", "data.meta.bin"))
-            with self.assertRaisesRegex(ValueError, "escapes"):
-                parse_manifest(manifest)
-
-    def test_compact_v3_extension_is_parsed_and_consumed(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "manifest-v3.bin"
-            path.write_bytes(_compact_v3_manifest_bytes(5, "data.fls", "data.meta.bin"))
-            parsed = parse_manifest(path)
-            self.assertEqual(parsed["physical_layout"], "image-major-vector-rowgroups")
-            self.assertEqual(parsed["compact"]["descriptor_kind"], "galp-compact-v1")
-            self.assertEqual(parsed["compact"]["vector_size"], 1024)
-            self.assertEqual(parsed["compact"]["spatial_order"], "tiled-z32")
-            self.assertEqual(parsed["compact"]["shards"][0]["compact_descriptor_bytes"], 789)
-
-    def test_compact_v3_requires_its_canonical_extension(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "manifest-v3.bin"
-            path.write_bytes(
-                _manifest_bytes(
-                    3,
-                    5,
-                    "data.fls",
-                    "data.meta.bin",
-                    rowgroup_vectors=1,
-                )
-            )
-            with self.assertRaisesRegex(ValueError, "requires its canonical Compact-v3"):
-                parse_manifest(path)
-
-    def test_compact_v3_rejects_every_noncanonical_field(self) -> None:
-        cases = (
-            ({"physical_layout": "image-major"}, "physical layout"),
-            ({"descriptor_kind": "future-descriptor"}, "descriptor kind"),
-            ({"vector_size": 512}, "vector size"),
-            ({"spatial_order": "raster"}, "spatial order"),
-            ({"spatial_order_id": 0}, "spatial order id"),
-            ({"rowgroup_vectors": 2}, "rowgroup vectors"),
-        )
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "manifest-v3.bin"
-            for override, label in cases:
-                with self.subTest(label=label):
-                    path.write_bytes(
-                        _compact_v3_manifest_bytes(
-                            5,
-                            "data.fls",
-                            "data.meta.bin",
-                            **override,
-                        )
-                    )
-                    with self.assertRaisesRegex(ValueError, f"non-canonical {label}"):
-                        parse_manifest(path)
-
-    def test_v2_snapshot_includes_existing_sparse_vector_bundle(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            manifest = root / "manifest-v2.bin"
-            manifest.write_bytes(_manifest_bytes(2, 5, "data.fls", "data.meta.bin"))
-            (root / "data.fls").write_bytes(b"fls0")
-            (root / "data.meta.bin").write_bytes(b"abc")
-            (root / "data.svb").write_bytes(b"bundle")
-            snapshot = manifest_snapshot(manifest, hash_payloads=False)
-            self.assertEqual(
-                [item["kind"] for item in snapshot["payloads"]],
-                ["fls", "metadata", "legacy-v2-sparse-vector-bundle"],
-            )
-            self.assertEqual(snapshot["persistent_bytes"], 4 + 3 + 6)
+    def test_release_v1_manifest_and_snapshot(self):
+        fixture = Path(__file__).resolve().parents[3] / "tests/fixtures/formats/release-v1"
+        parsed = parse_manifest(fixture / "manifest.bin")
+        self.assertEqual(parsed["physical_layout"], "dct-major/spatial-major-image-minor")
+        self.assertEqual(parsed["image_count"], 4)
+        snapshot = manifest_snapshot(fixture / "manifest.bin", hash_payloads=False)
+        self.assertEqual([p["kind"] for p in snapshot["payloads"]], ["container", "container"])
+        self.assertEqual(snapshot["persistent_bytes"], sum(s["fls_file_size"] for s in parsed["shards"]))
 
     def test_sample_manifest_rejects_nonsequential_order(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -1266,10 +1266,7 @@ def _write_csv(
         "dct_resize_weight_cache_misses",
         "dct_conversion_matrix_cache_hits",
         "dct_conversion_matrix_cache_misses",
-        "descriptor_bytes",
         "base_storage_bytes",
-        "total_storage_bytes_with_descriptor",
-        "descriptor_storage_increase_percent",
     )
 
     def native(native_totals: dict[str, Any], *names: str) -> float | int:
@@ -1528,21 +1525,8 @@ def _write_csv(
                         "dct_conversion_matrix_cache_misses": native(
                             native_totals, "dct_conversion_matrix_cache_misses"
                         ),
-                        "descriptor_bytes": (
-                            block_major_access["descriptor_bytes"] if block_major_access else 0
-                        ),
                         "base_storage_bytes": (
                             block_major_access["base_storage_bytes"] if block_major_access else 0
-                        ),
-                        "total_storage_bytes_with_descriptor": (
-                            block_major_access["total_storage_bytes_with_descriptor"]
-                            if block_major_access
-                            else 0
-                        ),
-                        "descriptor_storage_increase_percent": (
-                            block_major_access["storage_increase_percent"]
-                            if block_major_access
-                            else 0.0
                         ),
                     }
                 )
@@ -1714,15 +1698,13 @@ def _write_report(path: Path, summary: dict[str, Any]) -> None:
     else:
         lines.extend(
             [
-                f"- Descriptor files: `{storage['shard_count']}` shards plus companion index.",
-                f"- Descriptor bytes: `{storage['descriptor_bytes']}`.",
                 f"- Active-output schedule bytes: "
                 f"`{storage.get('active_output_schedule_bytes', 0)}`.",
-                f"- Base manifest/FLS/metadata bytes: `{storage['base_storage_bytes']}`.",
+                f"- Base manifest/container bytes: `{storage['base_storage_bytes']}`.",
                 f"- Total with all sidecars: "
-                f"`{storage.get('total_storage_bytes_with_sidecars', storage['total_storage_bytes_with_descriptor'])}`.",
+                f"`{storage['total_storage_bytes_with_sidecars']}`.",
                 f"- All-sidecar storage increase: "
-                f"`{storage.get('all_sidecar_storage_increase_percent', storage['storage_increase_percent']):.6f}%` "
+                f"`{storage['all_sidecar_storage_increase_percent']:.6f}%` "
                 f"(1% gate: PASS; 0.5% target: {'PASS' if storage['passes_half_percent'] else 'MISS'}).",
             ]
         )
@@ -1731,8 +1713,8 @@ def _write_report(path: Path, summary: dict[str, Any]) -> None:
         lines.extend(
             [
                 f"- JPEG bytes: `{total_storage['jpeg_bytes']}`.",
-                f"- FLS payload bytes: `{total_storage['fls_payload_bytes']}`.",
-                f"- Metadata bytes: `{total_storage['metadata_bytes']}`.",
+                f"- Container bytes: `{total_storage['container_bytes']}`.",
+                f"- Manifest bytes: `{total_storage['manifest_bytes']}`.",
                 f"- Block-major access sidecar bytes: `{total_storage['sidecar_bytes']}`.",
                 f"- Total block-major bytes: `{total_storage['total_block_major_bytes']}` "
                 f"(`{total_storage['relative_to_jpeg']:.6f}x` JPEG, "
@@ -2057,33 +2039,19 @@ def validate(contract_path: Path, output_dir: Path) -> dict[str, Any]:
 
     dct_storage = contract["dataset"]["dct_major_storage"]
     access_storage = contract["dataset"].get("block_major_access") or {}
-    fls_payload_bytes = sum(
-        int(payload["size_bytes"])
-        for payload in dct_storage["payloads"]
-        if payload.get("kind") == "fls"
-    )
-    metadata_bytes = sum(
-        int(payload["size_bytes"])
-        for payload in dct_storage["payloads"]
-        if payload.get("kind") == "metadata"
-    )
-    sidecar_bytes = int(
-        access_storage.get(
-            "all_sidecar_bytes",
-            access_storage.get("descriptor_bytes", 0),
-        )
-    )
+    container_bytes = sum(int(payload["size_bytes"]) for payload in dct_storage["payloads"])
+    sidecar_bytes = int(access_storage.get("active_output_schedule_bytes", 0))
     manifest_bytes = int(dct_storage["manifest"]["size_bytes"])
     jpeg_bytes = int(
         contract["dataset"].get("jpeg_full_dataset_bytes")
         or contract["dataset"]["jpeg_selected_bytes"]
     )
     raw_rgb_bytes = int(contract["dataset"]["raw_rgb_selected_bytes"])
-    total_block_major_bytes = fls_payload_bytes + metadata_bytes + manifest_bytes + sidecar_bytes
+    total_block_major_bytes = container_bytes + manifest_bytes + sidecar_bytes
     storage_evidence = {
         "jpeg_bytes": jpeg_bytes,
-        "fls_payload_bytes": fls_payload_bytes,
-        "metadata_bytes": metadata_bytes + manifest_bytes,
+        "container_bytes": container_bytes,
+        "manifest_bytes": manifest_bytes,
         "sidecar_bytes": sidecar_bytes,
         "total_block_major_bytes": total_block_major_bytes,
         "relative_to_jpeg": total_block_major_bytes / jpeg_bytes if jpeg_bytes else 0.0,

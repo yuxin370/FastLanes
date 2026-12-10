@@ -1,4 +1,5 @@
 #include "fastlens/jpeg_dct_storage.hpp"
+#include "jpeg/jpeg_dct_container.hpp"
 #include "jpeg/jpeg_dct_exact_verifier.hpp"
 #include "jpeg/jpeg_dct_metadata.hpp"
 #include <algorithm>
@@ -116,6 +117,21 @@ std::string read_binary_file(const std::filesystem::path& path) {
 	return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
 }
 
+void rewrite_first_partition(const std::filesystem::path&                  manifest_path,
+                             fastlens::jpeg::JpegDctShardManifest          manifest,
+                             const fastlens::jpeg::JpegDctDatasetMetadata& metadata,
+                             const std::string&                            dct_bytes) {
+	auto&      entry = manifest.shards.front();
+	const auto path  = manifest_path.parent_path() / entry.fls_file_name;
+	{
+		std::ofstream out(path, std::ios::binary);
+		out.write(dct_bytes.data(), static_cast<std::streamsize>(dct_bytes.size()));
+	}
+	fastlens::jpeg::detail::append_partition_container(
+	    path, manifest, entry, metadata, {fastlens::jpeg::JpegMetadataProfile::kReconstructableJpeg});
+	fastlens::jpeg::write_jpeg_dct_shard_manifest(manifest, manifest_path);
+}
+
 class JpegDctExactVerifierTest : public testing::Test {
 protected:
 	void SetUp() override {
@@ -203,7 +219,8 @@ TEST_F(JpegDctExactVerifierTest, RejectsChangedSourceMetadataWithUnchangedCoeffi
 	const auto& entry         = serial_manifest_.shards.front();
 	const auto  metadata_path = manifest_path_.parent_path() / entry.metadata_file_name;
 	const auto  fls_path      = manifest_path_.parent_path() / entry.fls_file_name;
-	const auto  coefficients  = read_binary_file(fls_path);
+	const auto  dct_size      = fastlens::jpeg::detail::read_container_directory(fls_path).sections[0].size;
+	const auto  coefficients  = read_binary_file(fls_path).substr(0, dct_size);
 	const auto  original      = fastlens::jpeg::detail::read_jpeg_dct_metadata_file(metadata_path);
 	const std::vector<std::pair<std::string, std::function<void(JpegDctDatasetMetadata&)>>> mutations {
 	    {"image width",
@@ -247,16 +264,14 @@ TEST_F(JpegDctExactVerifierTest, RejectsChangedSourceMetadataWithUnchangedCoeffi
 		SCOPED_TRACE(name);
 		auto metadata = original;
 		mutate(metadata);
-		fastlens::jpeg::write_jpeg_dct_metadata(
-		    metadata, metadata_path, {fastlens::jpeg::JpegMetadataProfile::kReconstructableJpeg});
-		try {
-			static_cast<void>(fastlens::jpeg::verify_jpeg_dct_manifest_exact(manifest_path_, source_paths_, 4U));
-			FAIL() << "changed source metadata was accepted";
-		} catch (const std::runtime_error& error) {
-			EXPECT_NE(std::string(error.what()).find("metadata mismatch for image 0"), std::string::npos);
-		}
+		EXPECT_THROW(
+		    {
+			    rewrite_first_partition(manifest_path_, serial_manifest_, metadata, coefficients);
+			    static_cast<void>(fastlens::jpeg::verify_jpeg_dct_manifest_exact(manifest_path_, source_paths_, 4U));
+		    },
+		    std::runtime_error);
 	}
-	EXPECT_EQ(read_binary_file(fls_path), coefficients);
+	EXPECT_EQ(read_binary_file(fls_path).substr(0, dct_size), coefficients);
 }
 
 TEST_F(JpegDctExactVerifierTest, AcceptsEquivalentQuantizationDictionaryRepresentations) {
@@ -272,8 +287,9 @@ TEST_F(JpegDctExactVerifierTest, AcceptsEquivalentQuantizationDictionaryRepresen
 			component.encoding_profile_id += 100U;
 		}
 	}
-	fastlens::jpeg::write_jpeg_dct_metadata(
-	    metadata, metadata_path, {fastlens::jpeg::JpegMetadataProfile::kReconstructableJpeg});
+	const auto dct_size = fastlens::jpeg::detail::read_container_directory(metadata_path).sections[0].size;
+	rewrite_first_partition(
+	    manifest_path_, serial_manifest_, metadata, read_binary_file(metadata_path).substr(0, dct_size));
 	EXPECT_TRUE(fastlens::jpeg::verify_jpeg_dct_manifest_exact(manifest_path_, source_paths_, 4U).exact());
 }
 
@@ -291,69 +307,6 @@ TEST_F(JpegDctExactVerifierTest, ParallelMergeReportsTheGloballyEarliestMismatch
 	expect_same_result(serial, parallel);
 }
 
-TEST_F(JpegDctExactVerifierTest, ImageMajorV2ReadsEachPhysicalRowgroupThroughOneShardReader) {
-	fastlens::jpeg::JpegDctShardOptions options;
-	options.shard_images                  = 2U;
-	options.shard_images_specified        = true;
-	options.rowgroup_vectors              = 1U;
-	options.rowgroup_vectors_specified    = true;
-	options.rowgroups_per_shard           = 16U;
-	options.rowgroups_per_shard_specified = true;
-	options.physical_layout               = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajor;
-	options.physical_layout_specified     = true;
-	options.threads                       = 1U;
-	options.shard_workers                 = 1U;
-	const auto output_root = temporary_.path() / "image-major-v2";
-	const auto manifest = fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(
-	    source_paths_, output_root, {}, options, {});
-
-	ASSERT_EQ(manifest.version, 2U);
-	const auto serial = fastlens::jpeg::verify_jpeg_dct_manifest_exact(
-	    output_root / "manifest.bin", source_paths_, 1U);
-	const auto parallel = fastlens::jpeg::verify_jpeg_dct_manifest_exact(
-	    output_root / "manifest.bin", source_paths_, 4U);
-	EXPECT_TRUE(serial.exact());
-	EXPECT_EQ(serial.source_images, source_paths_.size());
-	EXPECT_EQ(serial.expected_blocks, serial.actual_blocks);
-	expect_same_result(serial, parallel);
-
-	auto mismatched_paths = source_paths_;
-	std::swap(mismatched_paths.front(), mismatched_paths.back());
-	const auto mismatch = fastlens::jpeg::verify_jpeg_dct_manifest_exact(
-	    output_root / "manifest.bin", mismatched_paths, 4U);
-	EXPECT_FALSE(mismatch.exact());
-	ASSERT_TRUE(mismatch.first_mismatch.present);
-	EXPECT_EQ(mismatch.first_mismatch.global_image_index, 0U);
-}
-
-TEST_F(JpegDctExactVerifierTest, ImageMajorV3HandlesIndependentPaddedVectorRowgroups) {
-	fastlens::jpeg::JpegDctShardOptions options;
-	options.shard_images                  = 2U;
-	options.shard_images_specified        = true;
-	options.rowgroups_per_shard           = 16U;
-	options.rowgroups_per_shard_specified        = true;
-	options.physical_layout                      = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajorVectorRowgroups;
-	options.physical_layout_specified            = true;
-	options.threads                              = 1U;
-	options.shard_workers                        = 2U;
-	options.encoding_workers_per_shard           = 2U;
-	options.encoding_workers_per_shard_specified = true;
-	const auto output_root                       = temporary_.path() / "image-major-v3";
-	const auto manifest =
-	    fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(source_paths_, output_root, {}, options, {});
-
-	ASSERT_EQ(manifest.version, 3U);
-	ASSERT_EQ(manifest.shards.size(), 2U);
-	for (const auto& shard : manifest.shards)
-		EXPECT_GE(shard.rowgroup_count, 2U);
-	const auto serial = fastlens::jpeg::verify_jpeg_dct_manifest_exact(output_root / "manifest.bin", source_paths_, 1U);
-	const auto parallel = fastlens::jpeg::verify_jpeg_dct_manifest_exact(
-	    output_root / "manifest.bin", source_paths_, 4U);
-	EXPECT_TRUE(serial.exact());
-	EXPECT_EQ(serial.source_images, source_paths_.size());
-	EXPECT_EQ(serial.expected_blocks, serial.actual_blocks);
-	expect_same_result(serial, parallel);
-}
 
 TEST_F(JpegDctExactVerifierTest, AnySourceReadFailureFailsTheWholeParallelVerification) {
 	auto missing_source_paths = source_paths_;

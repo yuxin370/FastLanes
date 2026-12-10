@@ -43,61 +43,13 @@ def canonical_sha256(value: Any) -> str:
 
 
 def parse_fastlens_layout(path: Path) -> FastLensLayout:
-    """Read only the geometry/ranges needed to define rowgroup-aligned batches."""
-
-    data = path.read_bytes()
-    offset = 0
-
-    def take(fmt: str) -> tuple[int, ...]:
-        nonlocal offset
-        size = struct.calcsize(fmt)
-        if offset + size > len(data):
-            raise ValueError(f"truncated FASTLENS shard manifest: {path}")
-        values = struct.unpack_from(fmt, data, offset)
-        offset += size
-        return values
-
-    def take_string() -> str:
-        nonlocal offset
-        (size,) = take("<I")
-        if offset + size > len(data):
-            raise ValueError(f"truncated FASTLENS shard manifest string: {path}")
-        value = data[offset : offset + size].decode("utf-8")
-        offset += size
-        return value
-
-    if data[:8] != b"GJDCTSH1":
-        raise ValueError(f"unexpected FASTLENS shard manifest format: {path}")
-    offset = 8
-    version, _reserved, rowgroup_vectors, rowgroups_per_shard, image_count = take("<IHIIQ")
-    (shard_count,) = take("<I")
-    shards: list[ShardRange] = []
-    for _ in range(shard_count):
-        (
-            shard_id,
-            first_image_id,
-            shard_image_count,
-            _real_rows,
-            _padding_rows,
-            _physical_rows,
-            _rowgroup_count,
-            _block_group_count,
-        ) = take("<IQIQQQII")
-        take("<QQ")
-        take_string()
-        take_string()
-        shards.append(ShardRange(int(shard_id), int(first_image_id), int(shard_image_count)))
-    if offset != len(data):
-        raise ValueError(f"FASTLENS shard manifest has trailing bytes: {path}")
-    if not rowgroup_vectors or not shards:
-        raise ValueError(f"FASTLENS shard manifest has invalid geometry: {path}")
-    return FastLensLayout(
-        version=int(version),
-        rowgroup_vectors=int(rowgroup_vectors),
-        rowgroups_per_shard=int(rowgroups_per_shard),
-        image_count=int(image_count),
-        shards=tuple(shards),
-    )
+    """Read release v1 partition geometry for access-pattern selection."""
+    from fastlens.format import parse_manifest
+    m = parse_manifest(path)
+    return FastLensLayout(version=1, rowgroup_vectors=m["rowgroup_vectors"],
+                          rowgroups_per_shard=m["rowgroups_per_shard"], image_count=m["image_count"],
+                          shards=tuple(ShardRange(s["shard_id"], s["first_global_image_index"], s["image_count"])
+                                       for s in m["shards"]))
 
 
 def _chunks(values: Sequence[int], size: int) -> list[list[int]]:

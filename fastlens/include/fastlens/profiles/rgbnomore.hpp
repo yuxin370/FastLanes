@@ -76,7 +76,7 @@ inline RegisteredDirectDctProfile rgbnomore_validation_profile() {
 	return RegisteredDirectDctProfile {
 	    kRgbNoMoreValidationProfileId,
 	    rgbnomore_validation_output_profile(),
-	    compact_v3_runtime_policy(),
+	    block_major_runtime_policy(),
 	};
 }
 
@@ -96,7 +96,7 @@ inline RegisteredDirectDctProfile rgbnomore_swinv2_validation_profile() {
 	return RegisteredDirectDctProfile {
 	    kRgbNoMoreSwinV2ValidationProfileId,
 	    std::move(output),
-	    compact_v3_runtime_policy(),
+	    block_major_runtime_policy(),
 	};
 }
 

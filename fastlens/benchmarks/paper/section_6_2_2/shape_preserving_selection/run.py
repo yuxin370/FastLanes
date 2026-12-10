@@ -21,7 +21,7 @@ def main():
     p.add_argument('--prepared', type=Path, default=DATA / 'paper/selected')
     p.add_argument('--fs-store', type=Path, default=DATA / 'paper/val50000/fs_matched_b8')
     p.add_argument('--native-manifest', type=Path,
-                   default=DATA / 'compressed/imagenet512_val_block_major/manifest.bin')
+                   default=DATA / 'compressed/imagenet512_val_release_v1/manifest.bin')
     p.add_argument('--module-path', type=Path, default=ROOT / 'build/fastlens/torch')
     p.add_argument('--workers', type=int, default=8)
     p.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 1) // 8))
@@ -68,8 +68,7 @@ def main():
                                          '--output', args.prepared / f'D{diagonals}' / method])
             list(pool.map(lambda command: execute(command, args), commands))
         return
-    env = gpu_environment(args.gpu, args.dry_run, OMP_NUM_THREADS=1, MKL_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1,
-                          FASTLENS_BLOCK_MAJOR_ACCESS_DIR=args.native_manifest.parent / 'geometry')
+    env = gpu_environment(args.gpu, args.dry_run, OMP_NUM_THREADS=1, MKL_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1)
     for model, diagonals, method in cases:
         backend = 'ic' if method.startswith('ic_') else method
         root = (args.native_manifest if method == 'fastlens' else args.fs_store if method == 'fs'

@@ -334,17 +334,14 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--torch-binding-dir", type=Path, default=DEFAULT_TORCH_BINDING_DIR)
     parser.add_argument(
         "--preset",
-        choices=("crop-latency", "balanced", "throughput", "random-access"),
-        default="random-access",
-        help="Storage architecture preset; random-access is the production path for globally shuffled batches.",
+        choices=("crop-latency", "balanced", "throughput"),
+        default="balanced",
+        help="Release v1 block-major rowgroup sizing preset.",
     )
     parser.add_argument(
         "--physical-layout",
-        choices=("image-major", "image-major-vector-rowgroups"),
-        help=(
-            "Override the preset layout. image-major-vector-rowgroups writes the tiled "
-            "Image-major layout with one FastLanes vector per rowgroup."
-        ),
+        choices=("spatial-major",), default="spatial-major",
+        help="Release v1 block-major storage.",
     )
     parser.add_argument("--shard-images", type=int)
     parser.add_argument("--rowgroup-vectors", type=int)
@@ -542,8 +539,6 @@ def main() -> None:
     ):
         if value is not None:
             command.extend((flag, str(value)))
-    if args.physical_layout == "image-major-vector-rowgroups":
-        command.extend(("--spatial-order", "tiled-z-32"))
     command.extend(input_args)
     summary: dict[str, Any] = {
         "command": command,

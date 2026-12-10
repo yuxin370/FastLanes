@@ -15,21 +15,21 @@ The runner checks hashes, duplicate IDs, label ranges and train/validation overl
 
 Prepare the official source splits as described in the
 [reference rebuilding guide](../../../paper/REBUILDING_REFERENCES.md). The
-Compact-v3 training preparation entry point is:
+release v1 stores are produced from the prepared 512px JPEGs:
 
 ```bash
-python -m fastlens.benchmarks.baselines.system_rgbnomore.training.prepare_imagenet512_v3_train \
-  --phase all --resize-workers 32 --layout-threads 32 \
-  --shard-decode-threads 4 --shard-workers 16 \
-  --encoding-workers-per-shard 2 --verify-workers 16
-python -m fastlens.benchmarks.baselines.system_rgbnomore.training.prepare_imagenet512_v3_train \
-  --phase manifests
+python -m fastlens convert "$TRAIN_JPEGS" --output "$TRAIN_STORE" --workers auto --verify full
+python -m fastlens convert "$VAL_JPEGS" --output "$VAL_STORE" --workers auto --verify full
+python -m fastlens.benchmarks.baselines.system_rgbnomore.training.generate_imagenet_manifests \
+  --jpeg-root "$TRAIN_JPEGS" --index-csv "$TRAIN_INDEX" \
+  --fastlens-manifest "$TRAIN_STORE/manifest.bin" \
+  --validation-jpeg-root "$VAL_JPEGS" --validation-index-csv "$VAL_INDEX" \
+  --fastlens-validation-manifest "$VAL_STORE/manifest.bin" --output-dir "$MANIFESTS"
 ```
 
-Use `--help` to set source paths for a new installation. Official manifests
-contain 1,281,167 training and 50,000 validation images, with separate native
-stores. Preparation records its effective parallelism. A held-out subset of one
-store is suitable for functional checks, not official ImageNet validation.
+Set the paths to the official training/validation splits and their CSV indices.
+They contain 1,281,167 and 50,000 images respectively. A held-out subset is useful
+for functional checks, not official ImageNet validation.
 
 ## Contract and runtime smoke
 
@@ -37,8 +37,8 @@ store is suitable for functional checks, not official ImageNet validation.
 E2E="$PWD/fastlens/data/system_rgbnomore/e2e_v3"
 TRAIN="$E2E/training_manifests_official_v3/train.json"
 VAL="$E2E/training_manifests_official_v3/val.json"
-FASTLENS_TRAIN="$PWD/fastlens/data/compressed/imagenet512_train_compact_v3/dct/manifest.bin"
-FASTLENS_VAL="$PWD/fastlens/data/compressed/imagenet512_val_compact_v3/manifest.bin"
+FASTLENS_TRAIN="$PWD/fastlens/data/compressed/imagenet512_train_release_v1/dct/manifest.bin"
+FASTLENS_VAL="$PWD/fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin"
 
 CUDA_VISIBLE_DEVICES=0 python \
   -m fastlens.benchmarks.baselines.system_rgbnomore.training.run \
@@ -47,9 +47,8 @@ CUDA_VISIBLE_DEVICES=0 python \
   --execution-mode runtime --phase smoke \
   --train-manifest "$TRAIN" --val-manifest "$VAL" \
   --fastlens-manifest "$FASTLENS_TRAIN" --fastlens-validation-manifest "$FASTLENS_VAL" \
-  --expected-manifest-version 3 \
-  --expected-physical-layout image-major-vector-rowgroups \
-  --expected-spatial-order tiled-z32 \
+  --expected-manifest-version 1 \
+  --expected-physical-layout dct-major/spatial-major-image-minor \
   --expected-image-count 1281167 --expected-validation-image-count 50000 \
   --device cuda:0 --batch-size 64 --workers 4 \
   --warmup-steps 3 --measured-steps 10 --repeats 3 \

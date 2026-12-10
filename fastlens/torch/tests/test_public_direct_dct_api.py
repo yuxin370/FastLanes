@@ -168,8 +168,8 @@ class _NativeReader:
 
 def _profile_info(profile_id: str) -> dict[str, object]:
     runtime = {
-        VALIDATION.id: "compact-v3-planless-limited-o512-c512-v1",
-        SWINV2_VALIDATION.id: "compact-v3-planless-limited-o512-c512-v1",
+        VALIDATION.id: "block-major-planless-limited-o512-c512-v1",
+        SWINV2_VALIDATION.id: "block-major-planless-limited-o512-c512-v1",
         VALIDATION_CENTER_CROP_512.id: "block-major-p4-scheduled-bounded-110-v1",
     }[profile_id]
     return {
@@ -253,7 +253,7 @@ class PublicDirectDctApiTest(unittest.TestCase):
         reader = DirectDctReader("manifest.bin", native_module=_native_module())
         self.assertEqual(
             reader.profile_info(VALIDATION)["runtime_policy_id"],
-            "compact-v3-planless-limited-o512-c512-v1",
+            "block-major-planless-limited-o512-c512-v1",
         )
         self.assertFalse(hasattr(VALIDATION, "runtime_policy_id"))
         with self.assertRaisesRegex(ValueError, "must not be empty"):
@@ -264,7 +264,7 @@ class PublicDirectDctApiTest(unittest.TestCase):
         self.assertEqual(SWINV2_VALIDATION.id, "rgbnomore-swinv2-validation-v1")
         self.assertEqual(
             reader.profile_info(SWINV2_VALIDATION)["runtime_policy_id"],
-            "compact-v3-planless-limited-o512-c512-v1",
+            "block-major-planless-limited-o512-c512-v1",
         )
         with reader.pipeline(SWINV2_VALIDATION) as pipeline:
             pipeline.start([[4, 7]])

@@ -156,14 +156,14 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--fastlens-manifest",
         type=Path,
-        help="FASTLENS training manifest; retained as the stable train-side option name.",
+        help="FASTLENS training manifest.",
     )
     parser.add_argument(
         "--fastlens-validation-manifest",
         type=Path,
         help=(
             "Independent FASTLENS validation manifest. If omitted, validation reuses "
-            "--fastlens-manifest for legacy held-out/canary runs."
+            "--fastlens-manifest for held-out/canary runs."
         ),
     )
     parser.add_argument("--fastlens-torch-module-path", type=Path, default=FASTLANES_ROOT / "build/fastlens/torch")
@@ -173,8 +173,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help=(
             "Allow a training JSON bound to one FASTLENS manifest to be used with an "
-            "explicitly supplied layout-equivalent manifest. Intended for audited "
-            "v2/v3 physical-layout comparisons; image-ID bounds are still checked."
+            "explicitly supplied layout-equivalent manifest; image-ID bounds are still checked."
         ),
     )
     parser.add_argument("--expected-manifest-version", type=int, choices=tuple(sorted(SUPPORTED_LAYOUTS)))
@@ -182,7 +181,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--expected-physical-layout",
         choices=tuple(SUPPORTED_LAYOUTS[version] for version in sorted(SUPPORTED_LAYOUTS)),
     )
-    parser.add_argument("--expected-spatial-order")
     parser.add_argument("--expected-image-count", type=int)
     parser.add_argument("--expected-validation-image-count", type=int)
 
@@ -296,14 +294,12 @@ def _validate_args(args: argparse.Namespace) -> None:
             args.fastlens_manifest,
             expected_manifest_version=args.expected_manifest_version,
             expected_physical_layout=args.expected_physical_layout,
-            expected_spatial_order=args.expected_spatial_order,
             expected_image_count=args.expected_image_count,
         )
         args.fastlens_validation_manifest_preflight = preflight_manifest(
             args.fastlens_validation_manifest,
             expected_manifest_version=args.expected_manifest_version,
             expected_physical_layout=args.expected_physical_layout,
-            expected_spatial_order=args.expected_spatial_order,
             expected_image_count=(
                 args.expected_validation_image_count
                 if args.expected_validation_image_count is not None
@@ -398,7 +394,7 @@ def _runtime_files(rgbnomore_root: Path) -> tuple[list[Path], list[Path]]:
         path
         for path in (
             FASTLANES_ROOT / "fastlens/benchmarks/baselines/system_rgbnomore/shared/common.py",
-            FASTLANES_ROOT / "fastlens/benchmarks/baselines/system_rgbnomore/shared/manifest_contract.py",
+            FASTLANES_ROOT / "fastlens/format.py",
             FASTLANES_ROOT / "fastlens/torch/direct_dct_torch.cpp",
             FASTLANES_ROOT / "fastlens/torch/direct_dct.py",
             FASTLANES_ROOT / "fastlens/diagnostics/direct_dct.py",
@@ -625,7 +621,6 @@ def _build_contract(
             "galp_manifest_expectations": {
                 "version": args.expected_manifest_version,
                 "physical_layout": args.expected_physical_layout,
-                "spatial_order": args.expected_spatial_order,
                 "image_count": args.expected_image_count,
             },
             "galp_payload_fingerprint_cache": fastlens_payload_cache,
@@ -640,7 +635,6 @@ def _build_contract(
             "galp_validation_manifest_expectations": {
                 "version": args.expected_manifest_version,
                 "physical_layout": args.expected_physical_layout,
-                "spatial_order": args.expected_spatial_order,
                 "image_count": (
                     args.expected_validation_image_count
                     if args.expected_validation_image_count is not None
@@ -2816,7 +2810,6 @@ def _hydrate_resume_args(args: argparse.Namespace, contract: dict[str, Any]) -> 
     expectations = contract["pipelines"].get("galp_manifest_expectations", {})
     args.expected_manifest_version = expectations.get("version")
     args.expected_physical_layout = expectations.get("physical_layout")
-    args.expected_spatial_order = expectations.get("spatial_order")
     args.expected_image_count = expectations.get("image_count")
     validation_expectations = contract["pipelines"].get(
         "galp_validation_manifest_expectations", {}

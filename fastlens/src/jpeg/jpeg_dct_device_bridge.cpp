@@ -15,7 +15,7 @@ struct JpegDctDeviceHostBridge::Impl {
 		plan.scratch = scratch.get();
 
 		// The compact transformed path has no decoded-rowgroup cache branch.
-		// Retire a legacy cache when the requested plan cannot consume it.
+		// Retire the decoded-rowgroup cache when the requested plan cannot consume it.
 		const bool cache_compatible = !plan.uses_planless_fixed_transform &&
 		                              (options.layout == JpegDctDeviceLayout::kImageMajorComponentBlockCoeff ||
 		                               options.layout == JpegDctDeviceLayout::kTransformedDctGrid) &&

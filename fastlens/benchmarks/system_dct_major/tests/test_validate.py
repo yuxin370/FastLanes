@@ -503,10 +503,7 @@ class CompleteCsvTest(unittest.TestCase):
         }
         result = {"pipeline": "dct_major_pushdown", "domain": "dct", "repeats": [repeat]}
         storage = {
-            "descriptor_bytes": 10,
             "base_storage_bytes": 1000,
-            "total_storage_bytes_with_descriptor": 1010,
-            "storage_increase_percent": 1.0,
         }
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "results.csv"
@@ -526,7 +523,7 @@ class CompleteCsvTest(unittest.TestCase):
         self.assertEqual(row["decoded_rowgroup_cache_inserts"], "4")
         self.assertEqual(row["dct_resize_weight_cache_hits"], "0")
         self.assertEqual(row["dct_resize_weight_cache_misses"], "0")
-        self.assertEqual(row["total_storage_bytes_with_descriptor"], "1010")
+        self.assertEqual(row["base_storage_bytes"], "1000")
 
 
 class SemanticToleranceTest(unittest.TestCase):

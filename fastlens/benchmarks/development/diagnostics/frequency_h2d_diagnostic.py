@@ -22,7 +22,7 @@ def main():
     import torch
     import _fastlens_direct_dct as native
     torch.set_num_threads(8)
-    source = ROOT / 'fastlens/data/compressed/imagenet512_val_block_major'
+    source = ROOT / 'fastlens/data/compressed/imagenet512_val_release_v1'
     manifest = parse_manifest(source / 'manifest.bin')
     shards = [manifest['shards'][i] for i in (0, 16, 32, 47)]
     ids = [list(range(s['first_global_image_index'], s['first_global_image_index'] + s['image_count']))

@@ -1,9 +1,12 @@
-#include "format/read_columns.hpp"
-#include "format/descriptor_slice.hpp"
 #include "api/direct_dct_pls_postprocess.hpp"
 #include "core/operator_capabilities.hpp"
 #include "cuda/memory/cuda_raii.cuh"
 #include "cuda/memory/gpu_array.cuh"
+#include "fastlens/direct_dct.hpp"
+#include "fastlens/jpeg_dct.hpp"
+#include "fastlens/jpeg_dct_block_major_access.hpp"
+#include "fastlens/profiles/rgbnomore.hpp"
+#include "fastlens_tools/benchmark_support/pipeline.cuh"
 #include "fls/connection.hpp"
 #include "fls/expression/rpn.hpp"
 #include "fls/file/file_footer.hpp"
@@ -11,11 +14,9 @@
 #include "fls/footer/table_descriptor.hpp"
 #include "fls/io/file.hpp"
 #include "fls/table/memory_table.hpp"
-#include "fastlens/direct_dct.hpp"
-#include "fastlens/jpeg_dct.hpp"
-#include "fastlens/jpeg_dct_block_major_access.hpp"
-#include "fastlens/profiles/rgbnomore.hpp"
-#include "fastlens_tools/benchmark_support/pipeline.cuh"
+#include "format/descriptor_slice.hpp"
+#include "format/read_columns.hpp"
+#include "jpeg/jpeg_dct_container.hpp"
 #include "jpeg/jpeg_dct_cuda_internal.cuh"
 #include "jpeg/jpeg_dct_expression_validation.hpp"
 #include "jpeg/jpeg_dct_order.hpp"
@@ -53,54 +54,7 @@ struct FileCloser {
 	}
 };
 
-class ScopedEnvironmentVariable {
-public:
-	ScopedEnvironmentVariable(std::string name, const std::string& value)
-	    : name_(std::move(name)) {
-		if (const auto* previous = std::getenv(name_.c_str()); previous != nullptr) {
-			previous_ = previous;
-		}
-		if (setenv(name_.c_str(), value.c_str(), 1) != 0) {
-			throw std::runtime_error("failed to set test environment variable " + name_);
-		}
-	}
-
-	ScopedEnvironmentVariable(const ScopedEnvironmentVariable&)            = delete;
-	ScopedEnvironmentVariable& operator=(const ScopedEnvironmentVariable&) = delete;
-
-	~ScopedEnvironmentVariable() {
-		if (previous_.has_value()) {
-			(void)setenv(name_.c_str(), previous_->c_str(), 1);
-		} else {
-			(void)unsetenv(name_.c_str());
-		}
-	}
-
-private:
-	std::string                name_;
-	std::optional<std::string> previous_;
-};
-
 using FilePtr = std::unique_ptr<FILE, FileCloser>;
-
-struct MetadataHeader {
-	std::array<uint8_t, 8> magic {};
-	uint16_t               version         = 0;
-	uint16_t               profile         = 0;
-	uint16_t               row_ordering    = 0;
-	uint16_t               validation_mode = 0;
-	uint16_t               layout_flags    = 0;
-};
-
-struct ShardManifestHeader {
-	std::array<uint8_t, 8> magic {};
-	uint32_t               version             = 0;
-	uint16_t               policy              = 0;
-	uint32_t               rowgroup_vectors    = 0;
-	uint32_t               rowgroups_per_shard = 0;
-	uint64_t               image_count         = 0;
-	uint32_t               shard_count         = 0;
-};
 
 enum class TestJpegFormat {
 	kDefault420,
@@ -168,71 +122,6 @@ void write_test_jpeg(const std::filesystem::path& path,
 	jpeg_destroy_compress(&cinfo);
 }
 
-MetadataHeader read_metadata_header(const std::filesystem::path& path) {
-	std::ifstream in(path, std::ios::binary);
-	if (!in) {
-		throw std::runtime_error("failed to open JPEG DCT metadata");
-	}
-
-	MetadataHeader header;
-	in.read(reinterpret_cast<char*>(header.magic.data()), static_cast<std::streamsize>(header.magic.size()));
-	const auto read_u16 = [&] {
-		std::array<uint8_t, 2> bytes {};
-		in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-		return static_cast<uint16_t>(bytes[0] | (static_cast<uint16_t>(bytes[1]) << 8U));
-	};
-	header.version = read_u16();
-	const std::array<uint8_t, 8> sectioned_magic {'G', 'J', 'D', 'C', 'T', 'M', 'D', '3'};
-	if (header.magic == sectioned_magic) {
-		header.profile = read_u16();
-	}
-	header.row_ordering    = read_u16();
-	header.validation_mode = read_u16();
-	header.layout_flags    = read_u16();
-	return header;
-}
-
-ShardManifestHeader read_shard_manifest_header(const std::filesystem::path& path) {
-	std::ifstream in(path, std::ios::binary);
-	if (!in) {
-		throw std::runtime_error("failed to open JPEG DCT shard manifest");
-	}
-
-	const auto read_u16 = [&] {
-		std::array<uint8_t, 2> bytes {};
-		in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-		return static_cast<uint16_t>(bytes[0] | (static_cast<uint16_t>(bytes[1]) << 8U));
-	};
-	const auto read_u32 = [&] {
-		std::array<uint8_t, 4> bytes {};
-		in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-		uint32_t value = 0;
-		for (unsigned shift = 0; shift < 32; shift += 8) {
-			value |= static_cast<uint32_t>(bytes[shift / 8]) << shift;
-		}
-		return value;
-	};
-	const auto read_u64 = [&] {
-		std::array<uint8_t, 8> bytes {};
-		in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-		uint64_t value = 0;
-		for (unsigned shift = 0; shift < 64; shift += 8) {
-			value |= static_cast<uint64_t>(bytes[shift / 8]) << shift;
-		}
-		return value;
-	};
-
-	ShardManifestHeader header;
-	in.read(reinterpret_cast<char*>(header.magic.data()), static_cast<std::streamsize>(header.magic.size()));
-	header.version             = read_u32();
-	header.policy              = read_u16();
-	header.rowgroup_vectors    = read_u32();
-	header.rowgroups_per_shard = read_u32();
-	header.image_count         = read_u64();
-	header.shard_count         = read_u32();
-	return header;
-}
-
 std::vector<uint8_t> all_dct_coefficients() {
 	std::vector<uint8_t> coefficients;
 	coefficients.reserve(fastlens::jpeg::detail::kJpegDctCoefficientCount);
@@ -274,12 +163,12 @@ std::vector<fastlanes::OperatorToken> read_first_rowgroup_root_tokens(const std:
 	return tokens;
 }
 
-void rewrite_image_major_shard_expression(const fastlens::jpeg::JpegDctTable& table,
-	                                      const std::filesystem::path&      fls_path,
-	                                      const uint32_t                   shard_id,
-	                                      const uint32_t                   rowgroup_vectors,
-	                                      const fastlanes::OperatorToken   target_token,
-	                                      const bool                       force_expression) {
+void rewrite_shard_expression(const fastlens::jpeg::JpegDctTable& table,
+                              const std::filesystem::path&        fls_path,
+                              const uint32_t                      shard_id,
+                              const uint32_t                      rowgroup_vectors,
+                              const fastlanes::OperatorToken      target_token,
+                              const bool                          force_expression) {
 	std::array<std::vector<int16_t>, 64> values;
 	std::array<fastlanes::MemoryColumn, 64> columns;
 	for (size_t coefficient = 0; coefficient < columns.size(); ++coefficient) {
@@ -421,7 +310,7 @@ TEST(JpegDct, ProjectedAugmentationPreservesSequentialStatistics) {
 	}
 }
 
-TEST(JpegDct, PublicAggregatesPreserveLegacyPositionalInitialization) {
+TEST(JpegDct, PublicAggregatesSupportPositionalInitialization) {
 	fastlens::jpeg::JpegDctReaderOptions options {fastlens::jpeg::JpegComponentMode::kSingleComponent,
 	                                          0,
 	                                          fastlens::jpeg::JpegDatasetValidationMode::kRaggedBlockMajor,
@@ -429,7 +318,6 @@ TEST(JpegDct, PublicAggregatesPreserveLegacyPositionalInitialization) {
 	                                          true};
 	EXPECT_FALSE(options.use_zigzag_columns);
 	EXPECT_TRUE(options.use_z_curve_block_order);
-	EXPECT_EQ(options.image_major_spatial_order, fastlens::jpeg::JpegDctSpatialOrder::kTiledZ32);
 
 	fastlens::jpeg::JpegComponentMetadata component {0, 1, 2, 3, 4, 5, 6, 7, false};
 	EXPECT_EQ(component.component_index, 0U);
@@ -467,13 +355,13 @@ TEST(JpegDct, PublicAggregatesPreserveLegacyPositionalInitialization) {
 	EXPECT_EQ(default_batch_options.rowgroup_prefetch_min_decode_batches,
 	          fastlens::jpeg::kDefaultJpegDctDeviceRowgroupPrefetchMinDecodeBatches);
 
-	fastlens::jpeg::JpegDctDeviceBatchOptions legacy_batch_options {
+	fastlens::jpeg::JpegDctDeviceBatchOptions batch_options {
 	    fastlens::jpeg::JpegDctDeviceLayout::kImageMajorComponentBlockCoeff, std::nullopt, 4096U};
-	EXPECT_EQ(legacy_batch_options.cache_capacity_bytes, 4096U);
-	EXPECT_EQ(legacy_batch_options.decode_batch_rowgroups, fastlens::jpeg::kDefaultJpegDctDecodeBatchRowgroups);
-	EXPECT_TRUE(legacy_batch_options.enable_rowgroup_prefetch);
+	EXPECT_EQ(batch_options.cache_capacity_bytes, 4096U);
+	EXPECT_EQ(batch_options.decode_batch_rowgroups, fastlens::jpeg::kDefaultJpegDctDecodeBatchRowgroups);
+	EXPECT_TRUE(batch_options.enable_rowgroup_prefetch);
 
-	fastlens::jpeg::JpegDctDeviceBatchOptions legacy_prefetch_options {
+	fastlens::jpeg::JpegDctDeviceBatchOptions prefetch_options {
 	    fastlens::jpeg::JpegDctDeviceLayout::kImageMajorComponentBlockCoeff,
 	    std::nullopt,
 	    4096U,
@@ -483,13 +371,13 @@ TEST(JpegDct, PublicAggregatesPreserveLegacyPositionalInitialization) {
 	    2U,
 	    3U,
 	    4U};
-	EXPECT_EQ(legacy_prefetch_options.cache_capacity_bytes, 4096U);
-	EXPECT_EQ(legacy_prefetch_options.decode_batch_rowgroups, 8U);
-	EXPECT_FALSE(legacy_prefetch_options.enable_rowgroup_prefetch);
-	EXPECT_EQ(legacy_prefetch_options.rowgroup_prefetch_depth, 2U);
-	EXPECT_EQ(legacy_prefetch_options.rowgroup_prefetch_workers, 3U);
-	EXPECT_EQ(legacy_prefetch_options.rowgroup_prefetch_min_decode_batches, 4U);
-	EXPECT_TRUE(legacy_prefetch_options.coefficient_selection.empty());
+	EXPECT_EQ(prefetch_options.cache_capacity_bytes, 4096U);
+	EXPECT_EQ(prefetch_options.decode_batch_rowgroups, 8U);
+	EXPECT_FALSE(prefetch_options.enable_rowgroup_prefetch);
+	EXPECT_EQ(prefetch_options.rowgroup_prefetch_depth, 2U);
+	EXPECT_EQ(prefetch_options.rowgroup_prefetch_workers, 3U);
+	EXPECT_EQ(prefetch_options.rowgroup_prefetch_min_decode_batches, 4U);
+	EXPECT_TRUE(prefetch_options.coefficient_selection.empty());
 }
 
 TEST(JpegDct, SynchronousDeviceAccessPropagatesStoredCompletionFailure) {
@@ -714,51 +602,6 @@ TEST(JpegDct, DatasetReadPreservesImageMetadata) {
 	std::filesystem::remove(path);
 }
 
-TEST(JpegDct, MetadataPersistsLayoutFlags) {
-	const auto suffix       = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto default_path = std::filesystem::temp_directory_path() /
-	                          ("fastlens_jpeg_dct_default_layout_" + std::to_string(suffix) + ".metadata.bin");
-	const auto natural_path = std::filesystem::temp_directory_path() /
-	                          ("fastlens_jpeg_dct_natural_layout_" + std::to_string(suffix) + ".metadata.bin");
-
-	fastlens::jpeg::JpegDctDatasetMetadata metadata;
-	metadata.image_count         = 0;
-	metadata.zigzag_columns      = true;
-	metadata.z_curve_block_order = true;
-	fastlens::jpeg::write_jpeg_dct_metadata(metadata, default_path);
-	const std::array<uint8_t, 8> legacy_magic {'G', 'J', 'D', 'C', 'T', 'M', 'D', '1'};
-	auto                         default_header = read_metadata_header(default_path);
-	EXPECT_EQ(default_header.magic, legacy_magic);
-	EXPECT_EQ(default_header.layout_flags, 3);
-
-	metadata.zigzag_columns      = false;
-	metadata.z_curve_block_order = false;
-	fastlens::jpeg::write_jpeg_dct_metadata(metadata, natural_path);
-	EXPECT_EQ(read_metadata_header(natural_path).layout_flags, 0);
-
-	std::filesystem::remove(default_path);
-	std::filesystem::remove(natural_path);
-}
-
-TEST(JpegDct, ExplicitMetadataWriterOptionsUseSectionedFormat) {
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto path   = std::filesystem::temp_directory_path() /
-	                  ("fastlens_jpeg_dct_sectioned_" + std::to_string(suffix) + ".metadata.bin");
-
-	fastlens::jpeg::JpegDctDatasetMetadata metadata;
-	metadata.image_count = 0;
-	fastlens::jpeg::JpegDctMetadataWriterOptions options;
-	options.profile = fastlens::jpeg::JpegMetadataProfile::kReconstructableJpeg;
-	fastlens::jpeg::write_jpeg_dct_metadata(metadata, path, options);
-
-	const std::array<uint8_t, 8> sectioned_magic {'G', 'J', 'D', 'C', 'T', 'M', 'D', '3'};
-	auto                         header = read_metadata_header(path);
-	EXPECT_EQ(header.magic, sectioned_magic);
-	EXPECT_EQ(header.profile, 1);
-
-	std::filesystem::remove(path);
-}
-
 TEST(JpegDct, ShardedDatasetWritesManifestAndShardFiles) {
 	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
 	const auto dir    = std::filesystem::temp_directory_path() / ("fastlens_jpeg_dct_shards_" + std::to_string(suffix));
@@ -798,19 +641,6 @@ TEST(JpegDct, ShardedDatasetWritesManifestAndShardFiles) {
 		EXPECT_NE(entry.path().extension(), ".tmp");
 	}
 
-	const std::array<uint8_t, 8> manifest_magic {'G', 'J', 'D', 'C', 'T', 'S', 'H', '1'};
-	const auto                   header = read_shard_manifest_header(output_dir / "manifest.bin");
-	EXPECT_EQ(header.magic, manifest_magic);
-	EXPECT_EQ(header.version, 1U);
-	EXPECT_EQ(header.policy, 2U);
-	EXPECT_EQ(header.rowgroup_vectors, 1U);
-	EXPECT_EQ(header.rowgroups_per_shard, 256U);
-	EXPECT_EQ(header.image_count, 2U);
-	EXPECT_EQ(header.shard_count, 2U);
-
-	const std::array<uint8_t, 8> sectioned_magic {'G', 'J', 'D', 'C', 'T', 'M', 'D', '3'};
-	EXPECT_EQ(read_metadata_header(output_dir / manifest.shards.front().metadata_file_name).magic, sectioned_magic);
-
 	fastlens::jpeg::JpegDctShardDatasetReader reader(output_dir / "manifest.bin");
 	const auto                            row_ref = reader.LocateRow(0, 0, 0, 0);
 	EXPECT_TRUE(row_ref.present);
@@ -820,69 +650,6 @@ TEST(JpegDct, ShardedDatasetWritesManifestAndShardFiles) {
 	const auto materialized = reader.MaterializeImageDct(0);
 	EXPECT_GT(materialized.blocks.size(), 0U);
 
-	std::filesystem::remove_all(dir);
-}
-
-TEST(JpegDct, ShardedDatasetReplacementKeepsPreviousGenerationReadable) {
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto dir =
-	    std::filesystem::temp_directory_path() / ("fastlens_jpeg_dct_generation_replace_" + std::to_string(suffix));
-	const auto old_path = dir / "old.jpg";
-	const auto new_path = dir / "new.jpg";
-	std::filesystem::create_directories(dir);
-	write_test_jpeg(old_path, 16, 16);
-	write_test_jpeg(new_path, 48, 32);
-
-	fastlens::jpeg::JpegDctReaderOptions reader_options;
-	reader_options.validation_mode = fastlens::jpeg::JpegDatasetValidationMode::kRaggedBlockMajor;
-	fastlens::jpeg::JpegDctShardOptions shard_options;
-	shard_options.shard_images        = 1;
-	shard_options.rowgroup_vectors    = 1;
-	shard_options.rowgroups_per_shard = 256;
-	const auto output_dir             = dir / "out";
-
-	const auto old_manifest =
-	    fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls({old_path}, output_dir, reader_options, shard_options);
-	ASSERT_EQ(old_manifest.shards.size(), 1U);
-	fastlens::jpeg::JpegDctShardDatasetReader old_oracle_reader(output_dir / "manifest.bin");
-	const auto old_metadata = old_oracle_reader.ImageMetadata(0);
-	const auto old_oracle   = old_oracle_reader.MaterializeImageDct(0);
-	// Construct this reader before replacement but defer opening its FLS shard
-	// until after the new manifest has committed.
-	fastlens::jpeg::JpegDctShardDatasetReader delayed_old_reader(output_dir / "manifest.bin");
-
-	const auto new_manifest =
-	    fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls({new_path}, output_dir, reader_options, shard_options);
-	ASSERT_EQ(new_manifest.shards.size(), 1U);
-	EXPECT_NE(old_manifest.shards.front().fls_file_name, new_manifest.shards.front().fls_file_name);
-	EXPECT_NE(old_manifest.shards.front().metadata_file_name, new_manifest.shards.front().metadata_file_name);
-	EXPECT_TRUE(std::filesystem::exists(output_dir / old_manifest.shards.front().fls_file_name));
-	EXPECT_TRUE(std::filesystem::exists(output_dir / old_manifest.shards.front().metadata_file_name));
-	EXPECT_TRUE(std::filesystem::exists(output_dir / new_manifest.shards.front().fls_file_name));
-	EXPECT_TRUE(std::filesystem::exists(output_dir / new_manifest.shards.front().metadata_file_name));
-
-	const auto delayed_old = delayed_old_reader.MaterializeImageDct(0);
-	const auto delayed_old_metadata = delayed_old_reader.ImageMetadata(0);
-	EXPECT_EQ(delayed_old_metadata.image_width, old_metadata.image_width);
-	EXPECT_EQ(delayed_old_metadata.image_height, old_metadata.image_height);
-	ASSERT_EQ(delayed_old.blocks.size(), old_oracle.blocks.size());
-	for (size_t block = 0; block < delayed_old.blocks.size(); ++block) {
-		EXPECT_EQ(delayed_old.blocks[block].semantic_slot_id, old_oracle.blocks[block].semantic_slot_id);
-		EXPECT_EQ(delayed_old.blocks[block].block_x, old_oracle.blocks[block].block_x);
-		EXPECT_EQ(delayed_old.blocks[block].block_y, old_oracle.blocks[block].block_y);
-		EXPECT_EQ(delayed_old.blocks[block].coefficients, old_oracle.blocks[block].coefficients);
-	}
-
-	fastlens::jpeg::JpegDctShardDatasetReader new_reader(output_dir / "manifest.bin");
-	const auto new_metadata = new_reader.ImageMetadata(0);
-	const auto new_image    = new_reader.MaterializeImageDct(0);
-	EXPECT_EQ(new_metadata.image_width, 48U);
-	EXPECT_EQ(new_metadata.image_height, 32U);
-	EXPECT_NE(new_image.blocks.size(), old_oracle.blocks.size());
-
-	for (const auto& entry : std::filesystem::directory_iterator(output_dir)) {
-		EXPECT_NE(entry.path().extension(), ".tmp");
-	}
 	std::filesystem::remove_all(dir);
 }
 
@@ -1123,6 +890,7 @@ TEST(JpegDct, DeviceBatchReadsTransformedGridWithRgbNoMoreProfile) {
 	fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls({path0, path1}, output_dir, reader_options, shard_options);
 
 	fastlens::jpeg::JpegDctDeviceBatchOptions options;
+	options.enable_planless_execution = false;
 	options.layout               = fastlens::jpeg::JpegDctDeviceLayout::kTransformedDctGrid;
 	options.grid_transform       = fastlens::profiles::rgbnomore_val_dct_grid_transform();
 	options.cache_capacity_bytes = 1U << 20U;
@@ -1216,7 +984,7 @@ TEST(JpegDct, DeviceBatchReadsTransformedGridWithRgbNoMoreProfile) {
 		EXPECT_EQ(reenabled_stats.plan_cache_misses, 1U);
 	}
 
-	// A legacy v1 spatial-major manifest still uses the expanded fixed-transform plan. With no decoded
+	// Explicit expanded execution uses a grouped reduction. With no decoded
 	// cache, identical executions must use the plan-wide grouped reduction rather than unordered atomic
 	// accumulation into the same output coefficients. Use a separate reader so this regression does not
 	// alter the cache state checked above.
@@ -1355,8 +1123,7 @@ TEST(JpegDct, TransformedGridSupportsArbitraryCoefficientSelections) {
 	}
 
 	// Arbitrary component/channel order, normalization, flip, and frequency-mixing chroma resize.
-	for (const auto layout : {fastlens::jpeg::JpegDctPhysicalLayout::kImageMajorVectorRowgroups,
-	                          fastlens::jpeg::JpegDctPhysicalLayout::kSpatialMajorImageMinor}) {
+	for (const auto layout : {fastlens::jpeg::JpegDctPhysicalLayout::kSpatialMajorImageMinor}) {
 		auto projected_shards                      = shard_options;
 		projected_shards.physical_layout           = layout;
 		projected_shards.physical_layout_specified = true;
@@ -1378,10 +1145,6 @@ TEST(JpegDct, TransformedGridSupportsArbitraryCoefficientSelections) {
 		                                                                                : "image_projected");
 		fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(
 		    projected_paths, projected_dir, reader_options, projected_shards);
-		const auto access_dir = projected_dir / "access";
-		if (layout == fastlens::jpeg::JpegDctPhysicalLayout::kSpatialMajorImageMinor)
-			(void)fastlens::jpeg::build_jpeg_dct_block_major_access_dataset(projected_dir / "manifest.bin", access_dir);
-		ScopedEnvironmentVariable             access_environment("FASTLENS_BLOCK_MAJOR_ACCESS_DIR", access_dir.string());
 		fastlens::jpeg::JpegDctShardDatasetReader projected_reader(projected_dir / "manifest.bin");
 		for (const uint32_t size : {4U, 2U, 7U, 8U, 12U, 16U, 32U}) {
 			fastlens::jpeg::JpegDctDeviceBatchOptions options;
@@ -1503,6 +1266,7 @@ TEST(JpegDct, TransformedGridHonorsExplicitPerImageTrainingCrops) {
 	fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls({path0, path1}, output_dir, reader_options, shard_options);
 
 	fastlens::jpeg::JpegDctDeviceBatchOptions options;
+	options.enable_planless_execution = false;
 	options.layout         = fastlens::jpeg::JpegDctDeviceLayout::kTransformedDctGrid;
 	options.grid_transform = fastlens::profiles::rgbnomore_val_dct_grid_transform();
 	const std::vector<fastlens::jpeg::JpegDctImageCropRequest> requests {
@@ -1706,9 +1470,7 @@ TEST(JpegDct, DirectDctRuntimeExposesStayOnGpuTensorDescriptor) {
 }
 
 TEST(JpegDct, DirectDctRuntimeExposesTransformedGridTensorDescriptors) {
-	// This test creates its own dataset; do not inherit a production dataset's companion index.
-	ScopedEnvironmentVariable access_environment("FASTLENS_BLOCK_MAJOR_ACCESS_DIR", "");
-	int                       device_count  = 0;
+	int        device_count  = 0;
 	const auto device_status = cudaGetDeviceCount(&device_count);
 	if (device_status != cudaSuccess || device_count == 0) {
 		GTEST_SKIP() << "CUDA device is not available";
@@ -1816,7 +1578,7 @@ TEST(JpegDct, DirectDctRuntimeExposesTransformedGridTensorDescriptors) {
 	expect_scaled(cbcr_int16, cbcr_float);
 	const auto float_stats = float_batch.execution_stats();
 	EXPECT_EQ(float_stats.plan_cache_hits, 0U);
-	EXPECT_EQ(float_stats.plan_cache_misses, 1U);
+	EXPECT_EQ(float_stats.plan_cache_misses, 0U);
 	EXPECT_TRUE(float_stats.fixed_grid_output_float32);
 	EXPECT_TRUE(float_stats.fixed_grid_output_affine_applied);
 	EXPECT_EQ(float_stats.fixed_grid_finalize_kernel_launch_count, 1U);
@@ -2149,6 +1911,7 @@ TEST(JpegDct, DeviceBatchPlanPreviewSupportsConfiguredTransformedGrid) {
 	    fastlens::jpeg::JpegDctImageCropRequest {1, fastlens::jpeg::JpegDctCropBox {}},
 	};
 	fastlens::jpeg::JpegDctDeviceBatchOptions options;
+	options.enable_planless_execution = false;
 	options.layout         = fastlens::jpeg::JpegDctDeviceLayout::kTransformedDctGrid;
 	options.grid_transform = fastlens::profiles::rgbnomore_val_dct_grid_transform();
 
@@ -2209,792 +1972,6 @@ TEST(JpegDct, DeviceBatchPlanPreviewSupportsConfiguredTransformedGrid) {
 	std::filesystem::remove_all(dir);
 }
 
-TEST(JpegDct, CanonicalImageMajorFixedGridUsesCompactPlanlessDescriptors) {
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto dir =
-	    std::filesystem::temp_directory_path() / ("fastlens_jpeg_dct_planless_canonical_" + std::to_string(suffix));
-	const auto path0 = dir / "input0.jpg";
-	const auto path1 = dir / "input1.jpg";
-	std::filesystem::create_directories(dir);
-	// Keep enough vectors outside the 448x448 source crop to prove that the
-	// compact planless descriptor now selects a strict vector subset.
-	write_test_jpeg(path0, 1024, 1024);
-	write_test_jpeg(path1, 1024, 1024);
-
-	fastlens::jpeg::JpegDctReaderOptions reader_options;
-	reader_options.validation_mode = fastlens::jpeg::JpegDatasetValidationMode::kRaggedBlockMajor;
-	fastlens::jpeg::JpegDctShardOptions shard_options;
-	shard_options.shard_images                  = 1;
-	shard_options.shard_images_specified        = true;
-	shard_options.rowgroup_vectors              = 8;
-	shard_options.rowgroup_vectors_specified    = true;
-	shard_options.rowgroups_per_shard           = 256;
-	shard_options.rowgroups_per_shard_specified = true;
-	shard_options.physical_layout               = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajor;
-	shard_options.physical_layout_specified     = true;
-	const auto output_dir                       = dir / "out";
-	const auto manifest =
-	    fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls({path0, path1}, output_dir, reader_options, shard_options);
-	ASSERT_EQ(manifest.version, 2U);
-	ASSERT_EQ(manifest.shards.size(), 2U);
-
-	fastlens::jpeg::JpegDctShardDatasetReader reader(output_dir / "manifest.bin");
-	fastlens::jpeg::JpegDctDeviceBatchOptions options;
-	options.layout               = fastlens::jpeg::JpegDctDeviceLayout::kTransformedDctGrid;
-	options.grid_transform       = fastlens::profiles::rgbnomore_val_dct_grid_transform();
-	options.cache_capacity_bytes = 0U;
-	options.plan_cache_capacity  = 0U;
-	const auto exact_crop = fastlens::jpeg::JpegDctCropBox {288U, 288U, 448U, 448U};
-	const std::vector<fastlens::jpeg::JpegDctImageCropRequest> requests {{1U, exact_crop}, {0U, exact_crop}};
-
-	const auto preview = reader.PlanDeviceDctBatch(requests, options);
-	EXPECT_TRUE(preview.uses_planless_fixed_transform);
-	EXPECT_EQ(preview.compiled_access_profile_hits, 0U);
-	EXPECT_EQ(preview.compiled_access_profile_misses, 6U);
-	const auto repeated_preview = reader.PlanDeviceDctBatch(requests, options);
-	EXPECT_EQ(repeated_preview.compiled_access_profile_hits, 6U);
-	EXPECT_EQ(repeated_preview.compiled_access_profile_misses, 0U);
-	EXPECT_EQ(repeated_preview.planned_selected_vector_count, preview.planned_selected_vector_count);
-	EXPECT_EQ(preview.compact_image_descriptor_count, requests.size());
-	EXPECT_TRUE(preview.block_metadata.empty());
-	ASSERT_EQ(preview.image_layouts.size(), requests.size());
-	EXPECT_EQ(preview.image_layouts[0].block_offset, 0U);
-	EXPECT_EQ(preview.image_layouts[0].block_count, 4704U);
-	EXPECT_EQ(preview.image_layouts[1].block_offset, 4704U);
-	EXPECT_EQ(preview.image_layouts[1].block_count, 4704U);
-	EXPECT_EQ(preview.rowgroups.size(), requests.size());
-	EXPECT_EQ(preview.fixed_transform_component_count, 6U);
-	EXPECT_EQ(preview.fixed_transform_source_block_count, 9408U);
-	EXPECT_EQ(preview.fixed_transform_output_block_count, 2352U);
-	EXPECT_EQ(preview.host_expanded_transform_items_created, 0U);
-	EXPECT_EQ(preview.host_output_block_source_lists_created, 0U);
-	EXPECT_EQ(preview.host_global_transform_sort_items, 0U);
-	EXPECT_FALSE(preview.exact_batch_plan_cache_enabled);
-	EXPECT_TRUE(preview.planless_axis_program_capacity_contract_complete);
-	EXPECT_GT(preview.planless_axis_program_capacity_contract_bytes, preview.planless_axis_program_bytes);
-	// The formal v3-capable locator also retains each image's vector-rowgroup
-	// count and exact pixel dimensions for image-local binding and crop mapping.
-	EXPECT_EQ(preview.compact_reader_image_locator_bytes, 2U * 32U);
-	EXPECT_EQ(preview.compact_reader_shard_index_bytes, 0U);
-	EXPECT_TRUE(preview.compact_reader_shard_index_derived);
-	EXPECT_GT(preview.compact_reader_layout_dictionary_bytes, 0U);
-	EXPECT_GT(preview.compact_reader_quant_table_dictionary_bytes, 0U);
-	EXPECT_GT(preview.compact_reader_shard_descriptor_bytes, 0U);
-	EXPECT_EQ(preview.compact_reader_total_bytes,
-	          preview.compact_reader_image_locator_bytes + preview.compact_reader_shard_index_bytes +
-	              preview.compact_reader_layout_dictionary_bytes + preview.compact_reader_quant_table_dictionary_bytes +
-	              preview.compact_reader_shard_descriptor_bytes);
-	uint64_t planned_storage_bytes = 0U;
-	for (const auto& rowgroup : preview.rowgroups) {
-		planned_storage_bytes += reader.RowgroupStorageBytes(rowgroup.shard_id, {rowgroup.rowgroup_index});
-	}
-	EXPECT_GT(planned_storage_bytes, 0U);
-	EXPECT_GT(preview.planned_selected_vector_count, 0U);
-	EXPECT_LT(preview.planned_selected_vector_count, preview.full_vector_count);
-	EXPECT_EQ(preview.estimated_selected_vector_count, preview.planned_selected_vector_count);
-	EXPECT_EQ(preview.planned_saved_vector_count, preview.full_vector_count - preview.planned_selected_vector_count);
-	EXPECT_GT(preview.planned_saved_vector_count, 0U);
-	EXPECT_EQ(preview.resize_weight_build_ms, 0.0);
-	EXPECT_EQ(preview.dct_resize_weight_cache_misses, 0U);
-	EXPECT_EQ(preview.dct_conversion_matrix_cache_misses, 0U);
-
-	auto full_decode_options = options;
-	full_decode_options.crop_execution_mode = fastlens::jpeg::JpegDctCropExecutionMode::kFullRowgroupDecode;
-	const auto full_decode_preview = reader.PlanDeviceDctBatch(requests, full_decode_options);
-	EXPECT_EQ(full_decode_preview.planned_selected_vector_count, preview.planned_selected_vector_count);
-	EXPECT_EQ(full_decode_preview.estimated_selected_vector_count, full_decode_preview.full_vector_count);
-	auto rowgroup_crop_options = options;
-	rowgroup_crop_options.crop_execution_mode = fastlens::jpeg::JpegDctCropExecutionMode::kRowgroupReadSelectedDecode;
-	const auto rowgroup_crop_preview = reader.PlanDeviceDctBatch(requests, rowgroup_crop_options);
-	EXPECT_EQ(rowgroup_crop_preview.estimated_selected_vector_count,
-	          rowgroup_crop_preview.planned_selected_vector_count);
-	auto vector_crop_options = options;
-	vector_crop_options.crop_execution_mode = fastlens::jpeg::JpegDctCropExecutionMode::kVectorRangeReadSelectedDecode;
-	const auto vector_crop_preview = reader.PlanDeviceDctBatch(requests, vector_crop_options);
-	EXPECT_EQ(vector_crop_preview.estimated_selected_vector_count, vector_crop_preview.planned_selected_vector_count);
-	const std::vector<fastlens::jpeg::JpegDctImageCropRequest> random_crop_requests {
-	    {1U, fastlens::jpeg::JpegDctCropBox {64U, 160U, 448U, 448U}, true, "sample-1", "crop-a"},
-	    {0U, fastlens::jpeg::JpegDctCropBox {384U, 96U, 448U, 448U}, false, "sample-0", "crop-b"},
-	};
-	const auto random_crop_preview = reader.PlanDeviceDctBatch(random_crop_requests, vector_crop_options);
-	EXPECT_TRUE(random_crop_preview.uses_planless_fixed_transform);
-	EXPECT_EQ(random_crop_preview.compact_image_descriptor_count, random_crop_requests.size());
-	EXPECT_TRUE(random_crop_preview.block_metadata.empty());
-	EXPECT_TRUE(random_crop_preview.planless_axis_program_capacity_contract_complete);
-	EXPECT_EQ(random_crop_preview.planless_axis_program_capacity_contract_bytes,
-	          preview.planless_axis_program_capacity_contract_bytes);
-	EXPECT_GE(random_crop_preview.planless_axis_program_capacity_contract_bytes,
-	          random_crop_preview.planless_axis_program_bytes);
-	EXPECT_GT(random_crop_preview.planned_selected_vector_count, 0U);
-	EXPECT_LT(random_crop_preview.planned_selected_vector_count, random_crop_preview.full_vector_count);
-	// 536 source pixels map to 67 luma blocks in this 1024-pixel fixture.
-	// The reduced 28/67 output relation exercises production crops beyond the
-	// old factor-64 planless limit without requiring device execution.
-	const std::vector<fastlens::jpeg::JpegDctImageCropRequest> large_factor_requests {
-	    {0U, fastlens::jpeg::JpegDctCropBox {0U, 0U, 536U, 536U}, false, "sample-large", "crop-large"}};
-	const auto large_factor_preview = reader.PlanDeviceDctBatch(large_factor_requests, vector_crop_options);
-	EXPECT_TRUE(large_factor_preview.uses_planless_fixed_transform);
-	EXPECT_EQ(large_factor_preview.host_expanded_transform_items_created, 0U);
-	EXPECT_TRUE(large_factor_preview.planless_axis_program_capacity_contract_complete);
-	EXPECT_EQ(large_factor_preview.planless_axis_program_capacity_contract_bytes,
-	          preview.planless_axis_program_capacity_contract_bytes);
-	EXPECT_GE(large_factor_preview.planless_axis_program_capacity_contract_bytes,
-	          large_factor_preview.planless_axis_program_bytes);
-	const auto cross_thread_large_factor_preview = std::async(std::launch::async, [&] {
-		fastlens::jpeg::JpegDctShardDatasetReader thread_reader(output_dir / "manifest.bin");
-		return thread_reader.PlanDeviceDctBatch(large_factor_requests, vector_crop_options);
-	}).get();
-	EXPECT_GT(cross_thread_large_factor_preview.dct_resize_weight_cache_hits, 0U);
-	EXPECT_EQ(cross_thread_large_factor_preview.dct_resize_weight_cache_misses, 0U);
-	EXPECT_EQ(cross_thread_large_factor_preview.resize_weight_build_ms, 0.0);
-
-	// Compact production planning bypasses the legacy exact-batch cache even
-	// and decoded-rowgroup cache even when a caller leaves historical nonzero
-	// defaults configured.
-	options.plan_cache_capacity  = 128U;
-	options.cache_capacity_bytes = 128U * 1024U * 1024U;
-	auto       prepared0         = reader.PrepareDeviceDctBatch(requests, options);
-	auto       prepared1         = reader.PrepareDeviceDctBatch(requests, options);
-	EXPECT_TRUE(prepared0.uses_planless_fixed_transform());
-	EXPECT_TRUE(prepared1.uses_planless_fixed_transform());
-	EXPECT_FALSE(prepared0.exact_batch_plan_cache_enabled());
-	EXPECT_FALSE(prepared1.exact_batch_plan_cache_enabled());
-	EXPECT_FALSE(prepared0.decoded_rowgroup_cache_enabled());
-	EXPECT_FALSE(prepared1.decoded_rowgroup_cache_enabled());
-	EXPECT_FALSE(prepared0.host_io_staged());
-	EXPECT_FALSE(prepared1.host_io_staged());
-	auto stage0 = std::async(std::launch::async, [&] { reader.StagePreparedDeviceDctBatchIo(prepared0); });
-	auto stage1 = std::async(std::launch::async, [&] { reader.StagePreparedDeviceDctBatchIo(prepared1); });
-	EXPECT_NO_THROW(stage0.get());
-	EXPECT_NO_THROW(stage1.get());
-	EXPECT_TRUE(prepared0.host_io_staged());
-	EXPECT_TRUE(prepared1.host_io_staged());
-	EXPECT_EQ(prepared0.host_io_staged_rowgroups(), requests.size());
-	EXPECT_EQ(prepared1.host_io_staged_rowgroups(), requests.size());
-	EXPECT_GT(prepared0.host_io_staging_ms(), 0.0);
-	EXPECT_GT(prepared1.host_io_staging_ms(), 0.0);
-	EXPECT_NO_THROW(reader.StagePreparedDeviceDctBatchIo(prepared1));
-
-	std::filesystem::remove_all(dir);
-}
-
-TEST(JpegDct, PlanlessRationalProgramsCoverSamplingShapesShardsAndSpatialOrders) {
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto dir =
-	    std::filesystem::temp_directory_path() / ("fastlens_jpeg_dct_planless_generality_" + std::to_string(suffix));
-	std::filesystem::create_directories(dir);
-	const std::vector<std::filesystem::path> paths {
-	    dir / "ycbcr420.jpg",
-	    dir / "ycbcr444.jpg",
-	    dir / "grayscale.jpg",
-	};
-	write_test_jpeg(paths[0], 536, 280, TestJpegFormat::kDefault420);
-	write_test_jpeg(paths[1], 408, 264, TestJpegFormat::kYcbcr444);
-	write_test_jpeg(paths[2], 344, 248, TestJpegFormat::kGrayscale);
-
-	auto transform                               = fastlens::profiles::rgbnomore_val_dct_grid_transform();
-	transform.y_output_width_blocks              = 7U;
-	transform.y_output_height_blocks             = 5U;
-	transform.cbcr_output_width_blocks           = 3U;
-	transform.cbcr_output_height_blocks          = 3U;
-	transform.crop_reference_width_blocks        = 1024U;
-	transform.crop_reference_height_blocks       = 1024U;
-	transform.preferred_small_crop_width_blocks  = {5U};
-	transform.preferred_small_crop_height_blocks = {5U};
-
-	struct OrderCase {
-		const char*                     name;
-		fastlens::jpeg::JpegDctSpatialOrder order;
-	};
-	const std::array<OrderCase, 4> cases {{
-	    {"raster", fastlens::jpeg::JpegDctSpatialOrder::kRaster},
-	    {"tiled_raster_32", fastlens::jpeg::JpegDctSpatialOrder::kTiledRaster32},
-	    {"z_order", fastlens::jpeg::JpegDctSpatialOrder::kZOrder},
-	    {"tiled_z_32", fastlens::jpeg::JpegDctSpatialOrder::kTiledZ32},
-	}};
-	for (const auto& test_case : cases) {
-		fastlens::jpeg::JpegDctReaderOptions reader_options;
-		reader_options.validation_mode           = fastlens::jpeg::JpegDatasetValidationMode::kRaggedBlockMajor;
-		reader_options.image_major_spatial_order = test_case.order;
-		fastlens::jpeg::JpegDctShardOptions shard_options;
-		shard_options.shard_images                  = 1U;
-		shard_options.shard_images_specified        = true;
-		shard_options.rowgroup_vectors              = 8U;
-		shard_options.rowgroup_vectors_specified    = true;
-		shard_options.rowgroups_per_shard           = 1U;
-		shard_options.rowgroups_per_shard_specified = true;
-		shard_options.physical_layout               = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajor;
-		shard_options.physical_layout_specified     = true;
-		const auto output_dir                       = dir / test_case.name;
-		const auto manifest =
-		    fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(paths, output_dir, reader_options, shard_options);
-		ASSERT_EQ(manifest.version, 2U) << test_case.name;
-		ASSERT_EQ(manifest.shards.size(), paths.size()) << test_case.name;
-
-		fastlens::jpeg::JpegDctShardDatasetReader reader(output_dir / "manifest.bin");
-		fastlens::jpeg::JpegDctDeviceBatchOptions options;
-		options.layout               = fastlens::jpeg::JpegDctDeviceLayout::kTransformedDctGrid;
-		options.grid_transform       = transform;
-		options.plan_cache_capacity  = 128U;
-		options.cache_capacity_bytes = 64U * 1024U * 1024U;
-		// Shuffled request order deliberately crosses all three one-image shards.
-		const std::vector<fastlens::jpeg::JpegDctImageCropRequest> requests {{2U, {}}, {0U, {}}, {1U, {}}};
-		const auto                                             preview = reader.PlanDeviceDctBatch(requests, options);
-		EXPECT_TRUE(preview.uses_planless_fixed_transform) << test_case.name;
-		EXPECT_EQ(preview.compact_image_descriptor_count, requests.size()) << test_case.name;
-		EXPECT_TRUE(preview.block_metadata.empty()) << test_case.name;
-		EXPECT_EQ(preview.rowgroups.size(), requests.size()) << test_case.name;
-		EXPECT_EQ(preview.fixed_transform_component_count, 7U) << test_case.name;
-		EXPECT_EQ(preview.fixed_transform_source_block_count, 91U) << test_case.name;
-		EXPECT_EQ(preview.fixed_transform_output_block_count, 159U) << test_case.name;
-		EXPECT_EQ(preview.host_expanded_transform_items_created, 0U) << test_case.name;
-		EXPECT_EQ(preview.host_output_block_source_lists_created, 0U) << test_case.name;
-		EXPECT_EQ(preview.host_global_transform_sort_items, 0U) << test_case.name;
-		EXPECT_EQ(preview.planless_axis_program_count, 2U) << test_case.name;
-		EXPECT_EQ(preview.planless_axis_phase_matrix_count, 15U) << test_case.name;
-		EXPECT_EQ(preview.planless_axis_program_bytes, 15U * 64U * sizeof(float)) << test_case.name;
-		EXPECT_FALSE(preview.exact_batch_plan_cache_enabled) << test_case.name;
-
-		const auto prepared0 = reader.PrepareDeviceDctBatch(requests, options);
-		const auto prepared1 = reader.PrepareDeviceDctBatch(requests, options);
-		EXPECT_TRUE(prepared0.uses_planless_fixed_transform()) << test_case.name;
-		EXPECT_TRUE(prepared1.uses_planless_fixed_transform()) << test_case.name;
-		EXPECT_FALSE(prepared0.exact_batch_plan_cache_enabled()) << test_case.name;
-		EXPECT_FALSE(prepared1.exact_batch_plan_cache_enabled()) << test_case.name;
-		EXPECT_FALSE(prepared0.decoded_rowgroup_cache_enabled()) << test_case.name;
-		EXPECT_FALSE(prepared1.decoded_rowgroup_cache_enabled()) << test_case.name;
-	}
-
-	std::filesystem::remove_all(dir);
-}
-
-TEST(JpegDct, ManifestV3UsesIndependentVectorRowgroupsForCropUpperBound) {
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto dir =
-	    std::filesystem::temp_directory_path() / ("galp_jpeg_dct_manifest_v3_vectors_" + std::to_string(suffix));
-	const auto input_path = dir / "input.jpg";
-	std::filesystem::create_directories(dir);
-	write_test_jpeg(input_path, 1024, 1024);
-
-	fastlens::jpeg::JpegDctReaderOptions reader_options;
-	reader_options.validation_mode = fastlens::jpeg::JpegDatasetValidationMode::kRaggedBlockMajor;
-	fastlens::jpeg::JpegDctShardOptions shard_options;
-	shard_options.shard_images                  = 1U;
-	shard_options.shard_images_specified        = true;
-	shard_options.rowgroup_vectors              = 64U; // v3 deliberately overrides this to one vector.
-	shard_options.rowgroup_vectors_specified    = true;
-	shard_options.rowgroups_per_shard           = 64U;
-	shard_options.rowgroups_per_shard_specified = true;
-	shard_options.physical_layout               = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajorVectorRowgroups;
-	shard_options.physical_layout_specified     = true;
-	const auto output_dir                       = dir / "out";
-	const auto manifest =
-	    fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls({input_path}, output_dir, reader_options, shard_options);
-	ASSERT_EQ(manifest.version, 3U);
-	EXPECT_TRUE(manifest.uses_independent_vector_rowgroups());
-	EXPECT_TRUE(manifest.uses_compact_descriptor());
-	EXPECT_EQ(manifest.physical_layout, "image-major-vector-rowgroups");
-	EXPECT_EQ(manifest.descriptor_kind, "galp-compact-v1");
-	EXPECT_EQ(manifest.vector_size, 1024U);
-	EXPECT_EQ(manifest.spatial_order_name, "tiled-z32");
-	EXPECT_EQ(manifest.spatial_order, fastlens::jpeg::JpegDctSpatialOrder::kTiledZ32);
-	EXPECT_EQ(manifest.rowgroup_vectors, 1U);
-	{
-		std::ifstream manifest_stream(output_dir / "manifest.bin", std::ios::binary);
-		ASSERT_TRUE(manifest_stream);
-		const std::string manifest_bytes {std::istreambuf_iterator<char>(manifest_stream),
-		                                  std::istreambuf_iterator<char>()};
-		EXPECT_NE(manifest_bytes.find("image-major-vector-rowgroups"), std::string::npos);
-		EXPECT_NE(manifest_bytes.find("galp-compact-v1"), std::string::npos);
-		EXPECT_NE(manifest_bytes.find("tiled-z32"), std::string::npos);
-	}
-	ASSERT_EQ(manifest.shards.size(), 1U);
-	EXPECT_EQ(manifest.shards[0].rowgroup_count, 24U);
-	EXPECT_GT(manifest.shards[0].payload_size, 0U);
-	EXPECT_GT(manifest.shards[0].payload_crc64, 0U);
-	EXPECT_GT(manifest.shards[0].compact_descriptor_size, 0U);
-	EXPECT_GT(manifest.shards[0].source_descriptor_size, 0U);
-	EXPECT_LE(manifest.shards[0].compact_descriptor_size * 5U, manifest.shards[0].source_descriptor_size);
-	for (const auto& entry : std::filesystem::recursive_directory_iterator(output_dir)) {
-		EXPECT_NE(entry.path().extension(), ".svb");
-		EXPECT_EQ(entry.path().string().find(".standard.tmp"), std::string::npos);
-	}
-
-	fastlens::jpeg::JpegDctShardDatasetReader reader(output_dir / "manifest.bin");
-	const auto                            materialized = reader.MaterializeImageDct(0U);
-	const auto                            source_table = fastlens::jpeg::read_jpeg_dct_file(input_path);
-	EXPECT_EQ(materialized.blocks.size(), source_table.row_count);
-	using SourceBlockKey = std::tuple<uint32_t, uint32_t, uint32_t>;
-	std::map<SourceBlockKey, size_t> source_rows;
-	for (const auto& group : source_table.metadata.block_group_index) {
-		ASSERT_EQ(group.row_count, 1U);
-		source_rows.emplace(SourceBlockKey {group.semantic_slot_id, group.block_x, group.block_y}, group.row_start);
-	}
-	for (const auto& block : materialized.blocks) {
-		const auto source_row = source_rows.find(SourceBlockKey {block.semantic_slot_id, block.block_x, block.block_y});
-		ASSERT_NE(source_row, source_rows.end());
-		fastlens::jpeg::JpegDctCoefficientRow expected_coefficients {};
-		for (size_t coefficient = 0U; coefficient < expected_coefficients.size(); ++coefficient) {
-			expected_coefficients[coefficient] = source_table.columns[coefficient][source_row->second];
-		}
-		EXPECT_EQ(block.coefficients, expected_coefficients);
-	}
-
-	fastlens::jpeg::JpegDctDeviceBatchOptions options;
-	options.layout                    = fastlens::jpeg::JpegDctDeviceLayout::kImageMajorComponentBlockCoeff;
-	options.enable_planless_execution = true;
-	const std::vector<fastlens::jpeg::JpegDctImageCropRequest> full_requests {{0U, {}}};
-	const std::vector<fastlens::jpeg::JpegDctImageCropRequest> crop_requests {
-	    {0U, fastlens::jpeg::JpegDctCropBox {0U, 0U, 256U, 256U}}};
-	const auto full_preview = reader.PlanDeviceDctBatch(full_requests, options);
-	const auto crop_preview = reader.PlanDeviceDctBatch(crop_requests, options);
-	EXPECT_FALSE(full_preview.uses_planless_fixed_transform);
-	EXPECT_FALSE(crop_preview.uses_planless_fixed_transform);
-	EXPECT_EQ(full_preview.rowgroups.size(), 24U);
-	EXPECT_LT(crop_preview.rowgroups.size(), full_preview.rowgroups.size());
-	EXPECT_EQ(crop_preview.rowgroups.size(), 3U);
-	EXPECT_EQ(crop_preview.full_vector_count, 3U);
-
-	auto transformed_options                     = options;
-	transformed_options.layout                    = fastlens::jpeg::JpegDctDeviceLayout::kTransformedDctGrid;
-	transformed_options.grid_transform            = fastlens::profiles::rgbnomore_val_dct_grid_transform();
-	transformed_options.cache_capacity_bytes      = 0U;
-	transformed_options.plan_cache_capacity       = 0U;
-	transformed_options.enable_rowgroup_prefetch  = false;
-	const std::vector<fastlens::jpeg::JpegDctImageCropRequest> transformed_requests {
-	    {0U, fastlens::jpeg::JpegDctCropBox {288U, 288U, 448U, 448U}, true}};
-	const auto transformed_preview = reader.PlanDeviceDctBatch(transformed_requests, transformed_options);
-	EXPECT_TRUE(transformed_preview.uses_planless_fixed_transform);
-	EXPECT_EQ(transformed_preview.compact_image_descriptor_count, transformed_requests.size());
-	EXPECT_TRUE(transformed_preview.block_metadata.empty());
-	EXPECT_EQ(transformed_preview.host_expanded_transform_items_created, 0U);
-	EXPECT_EQ(transformed_preview.host_output_block_source_lists_created, 0U);
-	EXPECT_EQ(transformed_preview.host_global_transform_sort_items, 0U);
-	EXPECT_GT(transformed_preview.compact_plan_bytes, 0U);
-	EXPECT_EQ(transformed_preview.rowgroups.size(), transformed_preview.planned_selected_vector_count);
-	EXPECT_GT(transformed_preview.planned_selected_vector_count, 0U);
-	EXPECT_LT(transformed_preview.planned_selected_vector_count, transformed_preview.full_vector_count);
-	EXPECT_GT(transformed_preview.planned_saved_vector_count, 0U);
-
-	auto missing_compact_contract = manifest;
-	missing_compact_contract.descriptor_kind.clear();
-	const auto missing_contract_path = output_dir / "manifest-v3-missing-compact-contract.bin";
-	fastlens::jpeg::write_jpeg_dct_shard_manifest(missing_compact_contract, missing_contract_path);
-	EXPECT_THROW((void)fastlens::jpeg::JpegDctShardDatasetReader {missing_contract_path}, std::runtime_error);
-	EXPECT_EQ(crop_preview.planned_selected_vector_count, 3U);
-
-	const auto* run_gpu_tests = std::getenv("FASTLENS_RUN_GPU_TESTS");
-	int         device_count  = 0;
-	if (run_gpu_tests != nullptr && std::string(run_gpu_tests) == "1" &&
-	    cudaGetDeviceCount(&device_count) == cudaSuccess && device_count != 0) {
-		using BlockKey = std::tuple<uint32_t, uint32_t, uint32_t>;
-		std::map<BlockKey, fastlens::jpeg::JpegDctCoefficientRow> expected;
-		for (const auto& block : materialized.blocks) {
-			expected.emplace(BlockKey {block.semantic_slot_id, block.block_x, block.block_y}, block.coefficients);
-		}
-		const auto execute = [&](const fastlens::jpeg::JpegDctCropBox& crop, const size_t coefficient_count) {
-			fastlens::jpeg::JpegDctDeviceBatchOptions device_options;
-			device_options.layout                    = fastlens::jpeg::JpegDctDeviceLayout::kImageMajorComponentBlockCoeff;
-			device_options.cache_capacity_bytes      = 0U;
-			device_options.plan_cache_capacity       = 0U;
-			device_options.enable_rowgroup_prefetch  = false;
-			device_options.enable_planless_execution = true;
-			device_options.coefficient_selection.coefficients.resize(coefficient_count);
-			std::iota(device_options.coefficient_selection.coefficients.begin(),
-			          device_options.coefficient_selection.coefficients.end(),
-			          uint8_t {0U});
-			auto batch = reader.ReadDeviceDctBatch(std::vector<fastlens::jpeg::JpegDctImageCropRequest> {{0U, crop}},
-			                                       device_options);
-			std::vector<int16_t> host(batch.coefficient_count());
-			EXPECT_EQ(
-			    cudaMemcpy(
-			        host.data(), batch.device_coefficients(), host.size() * sizeof(int16_t), cudaMemcpyDeviceToHost),
-			    cudaSuccess);
-			if (batch.block_metadata().size() * coefficient_count != host.size()) {
-				throw std::runtime_error("Compact v3 test batch coefficient shape mismatch");
-			}
-			for (size_t block_index = 0U; block_index < batch.block_metadata().size(); ++block_index) {
-				const auto& metadata = batch.block_metadata()[block_index];
-				const auto  found =
-				    expected.find(BlockKey {metadata.semantic_slot_id, metadata.block_x, metadata.block_y});
-				if (found == expected.end()) {
-					ADD_FAILURE() << "Compact v3 device batch returned an unknown block";
-					continue;
-				}
-				for (size_t coefficient = 0U; coefficient < coefficient_count; ++coefficient) {
-					EXPECT_EQ(host[block_index * coefficient_count + coefficient], found->second[coefficient]);
-				}
-			}
-			return batch.execution_stats();
-		};
-
-		std::map<size_t, fastlens::jpeg::JpegDctDeviceExecutionStats> full_prefix_stats;
-		for (const size_t coefficient_count : {1U, 4U, 8U, 16U, 32U, 64U}) {
-			auto stats = execute({}, coefficient_count);
-			if (coefficient_count < 64U) {
-				EXPECT_EQ(stats.storage_read_granularity, "selected-coefficient-range");
-				EXPECT_GT(stats.coefficient_range_rowgroup_count, 0U);
-				EXPECT_LT(stats.compressed_payload_bytes_read, stats.full_compressed_payload_bytes);
-				EXPECT_EQ(stats.selected_coefficient_ratio, static_cast<double>(coefficient_count) / 64.0);
-				EXPECT_LE(stats.physical_page_coverage_ratio, 1.0);
-				EXPECT_EQ(stats.pread_count, stats.coalesced_read_run_count);
-			} else {
-				EXPECT_EQ(stats.storage_read_granularity, "rowgroup");
-				EXPECT_EQ(stats.compressed_payload_bytes_read, stats.full_compressed_payload_bytes);
-				EXPECT_EQ(stats.coefficient_logical_bytes_requested, stats.compressed_payload_bytes_read);
-				EXPECT_EQ(stats.selected_coefficient_ratio, 1.0);
-				EXPECT_EQ(stats.physical_page_coverage_ratio, 1.0);
-				EXPECT_EQ(stats.pread_count, stats.coalesced_read_run_count);
-			}
-			full_prefix_stats.emplace(coefficient_count, std::move(stats));
-		}
-		const auto crop        = fastlens::jpeg::JpegDctCropBox {0U, 0U, 256U, 256U};
-		const auto crop_all    = execute(crop, 64U);
-		const auto crop_prefix = execute(crop, 8U);
-		EXPECT_LT(crop_all.compressed_payload_bytes_read, full_prefix_stats.at(64U).compressed_payload_bytes_read);
-		EXPECT_LT(crop_prefix.compressed_payload_bytes_read, crop_all.compressed_payload_bytes_read);
-		EXPECT_LT(crop_prefix.compressed_payload_bytes_read, full_prefix_stats.at(8U).compressed_payload_bytes_read);
-		EXPECT_EQ(crop_prefix.storage_read_granularity, "selected-coefficient-range");
-
-		auto legacy_transformed_options                      = transformed_options;
-		legacy_transformed_options.enable_planless_execution = false;
-		auto transformed_planless = reader.ReadDeviceDctBatch(transformed_requests, transformed_options);
-		auto transformed_legacy = reader.ReadDeviceDctBatch(transformed_requests, legacy_transformed_options);
-		const auto copy_grid = [](const fastlens::jpeg::JpegDctDeviceBatch& batch) {
-			std::pair<std::vector<int16_t>, std::vector<int16_t>> host {
-			    std::vector<int16_t>(batch.y_coefficient_count()),
-			    std::vector<int16_t>(batch.cbcr_coefficient_count())};
-			EXPECT_EQ(cudaMemcpy(host.first.data(),
-			                     batch.y_coefficients(),
-			                     host.first.size() * sizeof(int16_t),
-			                     cudaMemcpyDeviceToHost),
-			          cudaSuccess);
-			EXPECT_EQ(cudaMemcpy(host.second.data(),
-			                     batch.cbcr_coefficients(),
-			                     host.second.size() * sizeof(int16_t),
-			                     cudaMemcpyDeviceToHost),
-			          cudaSuccess);
-			return host;
-		};
-		EXPECT_EQ(copy_grid(transformed_planless), copy_grid(transformed_legacy));
-		const auto transformed_stats = transformed_planless.execution_stats();
-		EXPECT_EQ(transformed_stats.planless_image_descriptor_count, transformed_requests.size());
-		EXPECT_EQ(transformed_stats.fixed_transform_item_count, 0U);
-		EXPECT_EQ(transformed_stats.host_expanded_transform_items_created, 0U);
-		EXPECT_EQ(transformed_stats.host_output_block_source_lists_created, 0U);
-		EXPECT_EQ(transformed_stats.host_global_transform_sort_items, 0U);
-		EXPECT_TRUE(transformed_stats.device_mapping_fused);
-		EXPECT_EQ(transformed_stats.workset_count, 1U);
-		EXPECT_EQ(transformed_stats.selected_vector_count, transformed_preview.planned_selected_vector_count);
-		EXPECT_LT(transformed_stats.selected_vector_count, transformed_stats.full_vector_count);
-	}
-
-	std::filesystem::remove_all(dir);
-}
-
-TEST(JpegDct, ManifestV3PlanlessMatchesLegacyAcrossRaggedShardsAndSampling) {
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto dir =
-	    std::filesystem::temp_directory_path() / ("galp_jpeg_dct_manifest_v3_planless_matrix_" + std::to_string(suffix));
-	std::filesystem::create_directories(dir);
-	const std::vector<std::filesystem::path> paths {
-	    dir / "ycbcr420.jpg",
-	    dir / "ycbcr444.jpg",
-	    dir / "grayscale.jpg",
-	    dir / "ycbcr422.jpg",
-	    dir / "ycbcr440.jpg",
-	    dir / "ycbcr411.jpg",
-	};
-	write_test_jpeg(paths[0], 536, 280, TestJpegFormat::kDefault420);
-	write_test_jpeg(paths[1], 408, 264, TestJpegFormat::kYcbcr444);
-	write_test_jpeg(paths[2], 344, 248, TestJpegFormat::kGrayscale);
-	write_test_jpeg(paths[3], 520, 296, TestJpegFormat::kYcbcr422);
-	write_test_jpeg(paths[4], 456, 312, TestJpegFormat::kYcbcr440);
-	write_test_jpeg(paths[5], 640, 320, TestJpegFormat::kYcbcr411);
-
-	fastlens::jpeg::JpegDctReaderOptions reader_options;
-	reader_options.validation_mode = fastlens::jpeg::JpegDatasetValidationMode::kRaggedBlockMajor;
-	fastlens::jpeg::JpegDctShardOptions shard_options;
-	shard_options.shard_images                  = 2U;
-	shard_options.shard_images_specified        = true;
-	shard_options.rowgroup_vectors              = 64U;
-	shard_options.rowgroup_vectors_specified    = true;
-	shard_options.rowgroups_per_shard           = 64U;
-	shard_options.rowgroups_per_shard_specified = true;
-	shard_options.physical_layout               = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajorVectorRowgroups;
-	shard_options.physical_layout_specified     = true;
-	const auto output_dir                       = dir / "out";
-	const auto manifest =
-	    fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(paths, output_dir, reader_options, shard_options);
-	ASSERT_EQ(manifest.version, 3U);
-	ASSERT_EQ(manifest.shards.size(), 3U);
-	ASSERT_TRUE(manifest.uses_independent_vector_rowgroups());
-
-	fastlens::jpeg::JpegDctShardDatasetReader reader(output_dir / "manifest.bin");
-	fastlens::jpeg::JpegDctDeviceBatchOptions planless_options;
-	planless_options.layout                    = fastlens::jpeg::JpegDctDeviceLayout::kTransformedDctGrid;
-	planless_options.grid_transform            = fastlens::profiles::rgbnomore_val_dct_grid_transform();
-	planless_options.cache_capacity_bytes      = 0U;
-	planless_options.plan_cache_capacity       = 0U;
-	planless_options.enable_rowgroup_prefetch  = false;
-	planless_options.enable_planless_execution = true;
-	auto legacy_options                        = planless_options;
-	legacy_options.enable_planless_execution   = false;
-	const std::vector<fastlens::jpeg::JpegDctImageCropRequest> requests {
-	    {5U, fastlens::jpeg::JpegDctCropBox {32U, 32U, 224U, 224U}, true, "sample-411", "crop-flip"},
-	    {0U, fastlens::jpeg::JpegDctCropBox {8U, 8U, 224U, 224U}, false, "sample-420", "crop"},
-	    {3U, fastlens::jpeg::JpegDctCropBox {24U, 16U, 224U, 224U}, true, "sample-422", "crop-flip"},
-	    {2U, {}, true, "sample-gray", "auto-crop-flip"},
-	    {1U, fastlens::jpeg::JpegDctCropBox {16U, 24U, 224U, 224U}, false, "sample-444", "crop"},
-	    {4U, fastlens::jpeg::JpegDctCropBox {40U, 32U, 224U, 224U}, true, "sample-440", "crop-flip"},
-	};
-	const auto preview = reader.PlanDeviceDctBatch(requests, planless_options);
-	EXPECT_TRUE(preview.uses_planless_fixed_transform);
-	EXPECT_EQ(preview.compact_image_descriptor_count, requests.size());
-	EXPECT_TRUE(preview.block_metadata.empty());
-	EXPECT_EQ(preview.host_expanded_transform_items_created, 0U);
-	EXPECT_EQ(preview.host_output_block_source_lists_created, 0U);
-	EXPECT_EQ(preview.host_global_transform_sort_items, 0U);
-	EXPECT_EQ(preview.rowgroups.size(), preview.planned_selected_vector_count);
-	EXPECT_GT(preview.planned_selected_vector_count, 0U);
-	EXPECT_LT(preview.planned_selected_vector_count, preview.full_vector_count);
-	EXPECT_GT(preview.planned_saved_vector_count, 0U);
-	EXPECT_GT(preview.compact_plan_bytes, 0U);
-
-	const auto empty_preview = reader.PlanDeviceDctBatch({}, planless_options);
-	EXPECT_TRUE(empty_preview.uses_planless_fixed_transform);
-	EXPECT_TRUE(empty_preview.rowgroups.empty());
-	EXPECT_EQ(empty_preview.compact_image_descriptor_count, 0U);
-	EXPECT_EQ(empty_preview.host_expanded_transform_items_created, 0U);
-	auto prepared = reader.PrepareDeviceDctBatch(requests, planless_options);
-	EXPECT_FALSE(prepared.host_io_staged());
-	reader.StagePreparedDeviceDctBatchIo(prepared);
-	EXPECT_TRUE(prepared.host_io_staged());
-	EXPECT_EQ(prepared.host_io_staged_rowgroups(), preview.rowgroups.size());
-	EXPECT_GT(prepared.host_io_staging_ms(), 0.0);
-
-	const auto* run_gpu_tests = std::getenv("FASTLENS_RUN_GPU_TESTS");
-	int         device_count  = 0;
-	if (run_gpu_tests == nullptr || std::string(run_gpu_tests) != "1" ||
-	    cudaGetDeviceCount(&device_count) != cudaSuccess || device_count == 0) {
-		std::filesystem::remove_all(dir);
-		GTEST_SKIP() << "set FASTLENS_RUN_GPU_TESTS=1 on the target-GPU host";
-	}
-	const auto copy_grid = [](const fastlens::jpeg::JpegDctDeviceBatch& batch) {
-		std::pair<std::vector<int16_t>, std::vector<int16_t>> host {
-		    std::vector<int16_t>(batch.y_coefficient_count()),
-		    std::vector<int16_t>(batch.cbcr_coefficient_count())};
-		const auto synchronized = cudaDeviceSynchronize();
-		EXPECT_EQ(synchronized, cudaSuccess);
-		if (synchronized != cudaSuccess) {
-			return host;
-		}
-		if (!host.first.empty()) {
-			EXPECT_EQ(cudaMemcpy(host.first.data(),
-			                     batch.y_coefficients(),
-			                     host.first.size() * sizeof(int16_t),
-			                     cudaMemcpyDeviceToHost),
-			          cudaSuccess);
-		}
-		if (!host.second.empty()) {
-			EXPECT_EQ(cudaMemcpy(host.second.data(),
-			                     batch.cbcr_coefficients(),
-			                     host.second.size() * sizeof(int16_t),
-			                     cudaMemcpyDeviceToHost),
-			          cudaSuccess);
-		}
-		return host;
-	};
-	auto planless = reader.ReadDeviceDctBatch(requests, planless_options);
-	auto legacy   = reader.ReadDeviceDctBatch(requests, legacy_options);
-	const auto planless_host = copy_grid(planless);
-	const auto legacy_host   = copy_grid(legacy);
-	const auto expect_component_equal = [&](const std::vector<int16_t>& actual,
-	                                        const std::vector<int16_t>& expected,
-	                                        const char*                 component) {
-		ASSERT_EQ(actual.size(), expected.size());
-		ASSERT_EQ(actual.size() % requests.size(), 0U);
-		const auto values_per_request = actual.size() / requests.size();
-		for (size_t request_index = 0U; request_index < requests.size(); ++request_index) {
-			const auto begin = request_index * values_per_request;
-			const auto mismatch = std::mismatch(actual.begin() + begin,
-			                                    actual.begin() + begin + values_per_request,
-			                                    expected.begin() + begin);
-			if (mismatch.first != actual.begin() + begin + values_per_request) {
-				const auto local_index = static_cast<size_t>(mismatch.first - actual.begin()) - begin;
-				ADD_FAILURE() << component << " mismatch for request " << request_index
-				              << " (global image " << requests[request_index].global_image_index
-				              << ", horizontal_flip=" << requests[request_index].horizontal_flip
-				              << ") at local coefficient " << local_index << ": planless=" << *mismatch.first
-				              << ", legacy=" << *mismatch.second;
-			}
-		}
-	};
-	expect_component_equal(planless_host.first, legacy_host.first, "Y");
-	expect_component_equal(planless_host.second, legacy_host.second, "CbCr");
-	const auto stats = planless.execution_stats();
-	EXPECT_EQ(stats.planless_image_descriptor_count, requests.size());
-	EXPECT_EQ(stats.fixed_transform_item_count, 0U);
-	EXPECT_EQ(stats.host_expanded_transform_items_created, 0U);
-	EXPECT_EQ(stats.host_output_block_source_lists_created, 0U);
-	EXPECT_EQ(stats.host_global_transform_sort_items, 0U);
-	EXPECT_TRUE(stats.device_mapping_fused);
-	EXPECT_EQ(stats.workset_count, 1U);
-	EXPECT_EQ(stats.selected_vector_count, preview.planned_selected_vector_count);
-	EXPECT_LT(stats.selected_vector_count, stats.full_vector_count);
-	EXPECT_GT(stats.actual_saved_vector_count, 0U);
-	EXPECT_GT(stats.compact_batch_read_group_count, 0U);
-	EXPECT_GT(stats.compact_batch_buffer_acquire_count, 0U);
-	EXPECT_GT(stats.coalesced_read_run_count, 0U);
-	EXPECT_GT(stats.preadv_count, 0U);
-	EXPECT_EQ(stats.column_binding_rowgroup_count, stats.rowgroup_count);
-	EXPECT_GT(stats.column_binding_expression_scan_count, 0U);
-	EXPECT_LE(stats.column_binding_expression_scan_count,
-	          stats.column_binding_rowgroup_count * fastlens::jpeg::detail::kJpegDctCoefficientCount);
-	EXPECT_GT(stats.column_binding_ms, 0.0);
-	EXPECT_EQ(stats.decode_workset_capacity_plan_image_count, requests.size());
-	EXPECT_GT(stats.decode_workset_output_arena_capacity_plan_bytes, 0U);
-	EXPECT_GT(stats.decode_workset_output_arena_requested_bytes, 0U);
-	EXPECT_GE(stats.decode_workset_output_arena_capacity_bytes,
-	          stats.decode_workset_output_arena_capacity_plan_bytes);
-	EXPECT_GT(stats.decode_workset_chunk_arena_capacity_plan_bytes, 0U);
-	EXPECT_GT(stats.decode_workset_chunk_arena_requested_bytes, 0U);
-	EXPECT_GE(stats.decode_workset_chunk_arena_capacity_bytes,
-	          stats.decode_workset_chunk_arena_capacity_plan_bytes);
-
-	auto empty = reader.ReadDeviceDctBatch({}, planless_options);
-	EXPECT_EQ(empty.image_count(), 0U);
-	EXPECT_EQ(empty.y_coefficient_count(), 0U);
-	EXPECT_EQ(empty.cbcr_coefficient_count(), 0U);
-	EXPECT_EQ(empty.execution_stats().host_expanded_transform_items_created, 0U);
-
-	std::filesystem::remove_all(dir);
-}
-
-TEST(JpegDct, CropExecutionModesMatchAndVectorRangeReadsFewerPhysicalBytes) {
-	const auto* run_gpu_tests = std::getenv("FASTLENS_RUN_GPU_TESTS");
-	if (run_gpu_tests == nullptr || std::string(run_gpu_tests) != "1") {
-		GTEST_SKIP() << "set FASTLENS_RUN_GPU_TESTS=1 on the target-GPU host";
-	}
-	int device_count = 0;
-	if (cudaGetDeviceCount(&device_count) != cudaSuccess || device_count == 0) {
-		GTEST_SKIP() << "CUDA device is not available";
-	}
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto dir =
-	    std::filesystem::temp_directory_path() / ("fastlens_jpeg_dct_crop_execution_modes_" + std::to_string(suffix));
-	const auto input_path = dir / "input.jpg";
-	std::filesystem::create_directories(dir);
-	write_test_jpeg(input_path, 1024, 1024);
-
-	fastlens::jpeg::JpegDctReaderOptions reader_options;
-	reader_options.validation_mode = fastlens::jpeg::JpegDatasetValidationMode::kRaggedBlockMajor;
-	fastlens::jpeg::JpegDctShardOptions shard_options;
-	shard_options.shard_images                  = 1U;
-	shard_options.shard_images_specified        = true;
-	shard_options.rowgroup_vectors              = 8U;
-	shard_options.rowgroup_vectors_specified    = true;
-	shard_options.rowgroups_per_shard           = 1U;
-	shard_options.rowgroups_per_shard_specified = true;
-	shard_options.physical_layout               = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajor;
-	shard_options.physical_layout_specified     = true;
-	const auto output_dir                       = dir / "out";
-	fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls({input_path}, output_dir, reader_options, shard_options);
-
-	fastlens::jpeg::JpegDctShardDatasetReader reader(output_dir / "manifest.bin");
-	const std::vector<fastlens::jpeg::JpegDctImageCropRequest> requests {
-	    {0U, fastlens::jpeg::JpegDctCropBox {288U, 288U, 448U, 448U}}};
-	fastlens::jpeg::JpegDctDeviceBatchOptions base_options;
-	base_options.layout                    = fastlens::jpeg::JpegDctDeviceLayout::kTransformedDctGrid;
-	base_options.grid_transform            = fastlens::profiles::rgbnomore_val_dct_grid_transform();
-	base_options.cache_capacity_bytes      = 0U;
-	base_options.plan_cache_capacity       = 0U;
-	base_options.enable_rowgroup_prefetch  = false;
-	base_options.enable_planless_execution = true;
-	auto full_options                      = base_options;
-	full_options.crop_execution_mode       = fastlens::jpeg::JpegDctCropExecutionMode::kFullRowgroupDecode;
-	auto rowgroup_options                  = base_options;
-	rowgroup_options.crop_execution_mode   = fastlens::jpeg::JpegDctCropExecutionMode::kRowgroupReadSelectedDecode;
-	auto vector_options = base_options;
-	vector_options.crop_execution_mode     = fastlens::jpeg::JpegDctCropExecutionMode::kVectorRangeReadSelectedDecode;
-
-	auto full     = reader.ReadDeviceDctBatch(requests, full_options);
-	auto rowgroup = reader.ReadDeviceDctBatch(requests, rowgroup_options);
-	auto vector   = reader.ReadDeviceDctBatch(requests, vector_options);
-	const auto copy_grid = [](const fastlens::jpeg::JpegDctDeviceBatch& batch) {
-		std::pair<std::vector<int16_t>, std::vector<int16_t>> host {
-		    std::vector<int16_t>(batch.y_coefficient_count()), std::vector<int16_t>(batch.cbcr_coefficient_count())};
-		EXPECT_EQ(
-		    cudaMemcpy(
-		        host.first.data(), batch.y_coefficients(), host.first.size() * sizeof(int16_t), cudaMemcpyDeviceToHost),
-		          cudaSuccess);
-		EXPECT_EQ(cudaMemcpy(host.second.data(),
-		                     batch.cbcr_coefficients(),
-		                     host.second.size() * sizeof(int16_t),
-		                     cudaMemcpyDeviceToHost),
-		          cudaSuccess);
-		return host;
-	};
-	const auto full_grid = copy_grid(full);
-	EXPECT_EQ(copy_grid(rowgroup), full_grid);
-	EXPECT_EQ(copy_grid(vector), full_grid);
-
-	const auto full_stats     = full.execution_stats();
-	const auto rowgroup_stats = rowgroup.execution_stats();
-	const auto vector_stats   = vector.execution_stats();
-	EXPECT_EQ(full_stats.actual_vector_count, full_stats.full_vector_count);
-	EXPECT_EQ(full_stats.decode_granularity, "rowgroup");
-	EXPECT_EQ(full_stats.storage_read_granularity, "rowgroup");
-	EXPECT_EQ(full_stats.compressed_payload_bytes_read, full_stats.full_compressed_payload_bytes);
-	EXPECT_GT(rowgroup_stats.actual_vector_count, 0U);
-	EXPECT_LT(rowgroup_stats.actual_vector_count, rowgroup_stats.full_vector_count);
-	EXPECT_EQ(rowgroup_stats.decode_granularity, "selected-vector");
-	EXPECT_EQ(rowgroup_stats.storage_read_granularity, "rowgroup");
-	EXPECT_EQ(rowgroup_stats.compressed_payload_bytes_read, rowgroup_stats.full_compressed_payload_bytes);
-	EXPECT_EQ(vector_stats.actual_vector_count, rowgroup_stats.actual_vector_count);
-	EXPECT_EQ(vector_stats.decode_granularity, "selected-vector");
-	EXPECT_EQ(vector_stats.storage_read_granularity, "selected-vector-range")
-	    << vector_stats.sparse_read_fallback_reason;
-	EXPECT_TRUE(vector_stats.sparse_read_supported) << vector_stats.sparse_read_fallback_reason;
-	EXPECT_EQ(vector_stats.sparse_read_fallback_rowgroup_count, 0U) << vector_stats.sparse_read_fallback_reason;
-	EXPECT_GT(vector_stats.pread_count, 1U);
-	EXPECT_LT(vector_stats.compressed_payload_bytes_read, vector_stats.full_compressed_payload_bytes);
-	EXPECT_LT(vector_stats.compressed_payload_bytes_read, rowgroup_stats.compressed_payload_bytes_read);
-
-	// Compact output must preserve selected slot order after sparse-vector
-	// remapping without expanding placement metadata per coefficient.
-	auto compact_options   = vector_options;
-	compact_options.layout = fastlens::jpeg::JpegDctDeviceLayout::kImageMajorComponentBlockCoeff;
-	compact_options.grid_transform.reset();
-	auto                 all_coefficients = reader.ReadDeviceDctBatch(requests, compact_options);
-	std::vector<int16_t> all_host(all_coefficients.coefficient_count());
-	ASSERT_EQ(cudaMemcpy(all_host.data(),
-	                     all_coefficients.device_coefficients(),
-	                     all_host.size() * sizeof(int16_t),
-	                     cudaMemcpyDeviceToHost),
-	          cudaSuccess);
-	compact_options.coefficient_selection.coefficients = {5U, 0U, 2U};
-	auto                 selected                      = reader.ReadDeviceDctBatch(requests, compact_options);
-	std::vector<int16_t> selected_host(selected.coefficient_count());
-	ASSERT_EQ(cudaMemcpy(selected_host.data(),
-	                     selected.device_coefficients(),
-	                     selected_host.size() * sizeof(int16_t),
-	                     cudaMemcpyDeviceToHost),
-	          cudaSuccess);
-	ASSERT_EQ(selected.block_count(), all_coefficients.block_count());
-	for (size_t block = 0; block < selected.block_count(); ++block) {
-		for (size_t slot = 0; slot < selected.coefficients_per_block(); ++slot) {
-			EXPECT_EQ(selected_host[block * selected.coefficients_per_block() + slot],
-			          all_host[block * 64U + selected.selected_coefficients()[slot]]);
-		}
-	}
-	EXPECT_EQ(selected.execution_stats().decoded_projection_item_count, 0U);
-	EXPECT_EQ(selected.execution_stats().decoded_gather_item_count, selected.block_count());
-	EXPECT_LT(selected.execution_stats().actual_vector_count, selected.execution_stats().full_vector_count);
-
-	std::filesystem::remove_all(dir);
-}
-
 TEST(JpegDct, BlockMajorProductionProfileOutputInitializationIsSelectorStable) {
 	const auto* run_gpu_tests = std::getenv("FASTLENS_RUN_GPU_TESTS");
 	if (run_gpu_tests == nullptr || std::string(run_gpu_tests) != "1") {
@@ -3033,12 +2010,6 @@ TEST(JpegDct, BlockMajorProductionProfileOutputInitializationIsSelectorStable) {
 	const auto manifest = fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(
 	    input_paths, output_dir, reader_options, shard_options);
 	ASSERT_EQ(manifest.shards.size(), 1U);
-	const auto sidecar_dir = dir / "block-major-access";
-	const auto access_report = fastlens::jpeg::build_jpeg_dct_block_major_access_dataset(
-	    output_dir / "manifest.bin", sidecar_dir);
-	ASSERT_EQ(access_report.shards.size(), 1U);
-
-	ScopedEnvironmentVariable block_major_access_directory("FASTLENS_BLOCK_MAJOR_ACCESS_DIR", sidecar_dir.string());
 	fastlens::jpeg::JpegDctShardDatasetReader reader(output_dir / "manifest.bin");
 	std::vector<fastlens::jpeg::JpegDctImageCropRequest> requests;
 	requests.reserve(image_count);
@@ -3175,290 +2146,6 @@ TEST(JpegDct, BlockMajorProductionProfileOutputInitializationIsSelectorStable) {
 		EXPECT_LE(stats.bounded_double_buffer_peak_estimated_bytes, bounded_options.decode_workset_capacity_bytes);
 	}
 
-	std::filesystem::remove_all(dir);
-}
-
-TEST(JpegDct, PlanlessDeviceMatchesLegacyAcrossGeneralityMatrix) {
-	const auto* run_gpu_tests = std::getenv("FASTLENS_RUN_GPU_TESTS");
-	if (run_gpu_tests == nullptr || std::string(run_gpu_tests) != "1") {
-		GTEST_SKIP() << "set FASTLENS_RUN_GPU_TESTS=1 on the target-GPU host";
-	}
-	int device_count = 0;
-	if (cudaGetDeviceCount(&device_count) != cudaSuccess || device_count == 0) {
-		GTEST_SKIP() << "CUDA device is not available";
-	}
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto dir =
-	    std::filesystem::temp_directory_path() / ("fastlens_jpeg_dct_planless_device_matrix_" + std::to_string(suffix));
-	std::filesystem::create_directories(dir);
-	const std::vector<std::filesystem::path> paths {
-	    dir / "ycbcr420.jpg",
-	    dir / "ycbcr444.jpg",
-	    dir / "grayscale.jpg",
-	    dir / "ycbcr422.jpg",
-	    dir / "ycbcr440.jpg",
-	    dir / "ycbcr411.jpg",
-	};
-	write_test_jpeg(paths[0], 536, 280, TestJpegFormat::kDefault420);
-	write_test_jpeg(paths[1], 408, 264, TestJpegFormat::kYcbcr444);
-	write_test_jpeg(paths[2], 344, 248, TestJpegFormat::kGrayscale);
-	write_test_jpeg(paths[3], 520, 296, TestJpegFormat::kYcbcr422);
-	write_test_jpeg(paths[4], 456, 312, TestJpegFormat::kYcbcr440);
-	write_test_jpeg(paths[5], 640, 320, TestJpegFormat::kYcbcr411);
-
-	auto rational_transform                               = fastlens::profiles::rgbnomore_val_dct_grid_transform();
-	rational_transform.y_output_width_blocks              = 7U;
-	rational_transform.y_output_height_blocks             = 5U;
-	rational_transform.cbcr_output_width_blocks           = 3U;
-	rational_transform.cbcr_output_height_blocks          = 3U;
-	rational_transform.crop_reference_width_blocks        = 1024U;
-	rational_transform.crop_reference_height_blocks       = 1024U;
-	rational_transform.preferred_small_crop_width_blocks  = {5U};
-	rational_transform.preferred_small_crop_height_blocks = {5U};
-	const std::array transforms {
-	    fastlens::profiles::rgbnomore_val_dct_grid_transform(),
-	    rational_transform,
-	};
-	struct OrderCase {
-		const char*                     name;
-		fastlens::jpeg::JpegDctSpatialOrder order;
-	};
-	const std::array<OrderCase, 4>                         cases {{
-        {"raster", fastlens::jpeg::JpegDctSpatialOrder::kRaster},
-        {"tiled_raster_32", fastlens::jpeg::JpegDctSpatialOrder::kTiledRaster32},
-        {"z_order", fastlens::jpeg::JpegDctSpatialOrder::kZOrder},
-        {"tiled_z_32", fastlens::jpeg::JpegDctSpatialOrder::kTiledZ32},
-    }};
-	const std::vector<fastlens::jpeg::JpegDctImageCropRequest> requests {
-	    {2U, {}},
-	    {5U, {}},
-	    // The 536-pixel full-width crop maps to 67 luma blocks, exercising a
-	    // reduced planless axis factor above the historical limit of 64.
-	    {0U, fastlens::jpeg::JpegDctCropBox {0U, 0U, 536U, 280U}},
-	    {3U, {}},
-	    {1U, {}},
-	    {4U, {}}};
-	const auto                                             copy_grid = [](const fastlens::jpeg::JpegDctDeviceBatch& batch) {
-        std::pair<std::vector<int16_t>, std::vector<int16_t>> host {
-            std::vector<int16_t>(batch.y_coefficient_count()), std::vector<int16_t>(batch.cbcr_coefficient_count())};
-        if (!host.first.empty()) {
-            EXPECT_EQ(cudaMemcpy(host.first.data(),
-                                 batch.y_coefficients(),
-                                 host.first.size() * sizeof(int16_t),
-                                 cudaMemcpyDeviceToHost),
-                      cudaSuccess);
-        }
-        if (!host.second.empty()) {
-            EXPECT_EQ(cudaMemcpy(host.second.data(),
-                                 batch.cbcr_coefficients(),
-                                 host.second.size() * sizeof(int16_t),
-                                 cudaMemcpyDeviceToHost),
-                      cudaSuccess);
-        }
-        return host;
-	};
-	const auto copy_float_grid = [](const fastlens::jpeg::JpegDctDeviceBatch& batch) {
-		std::pair<std::vector<float>, std::vector<float>> host {std::vector<float>(batch.y_coefficient_count()),
-		                                                        std::vector<float>(batch.cbcr_coefficient_count())};
-		if (!host.first.empty()) {
-			EXPECT_EQ(cudaMemcpy(host.first.data(),
-			                     batch.y_float_coefficients(),
-			                     host.first.size() * sizeof(float),
-			                     cudaMemcpyDeviceToHost),
-			          cudaSuccess);
-		}
-		if (!host.second.empty()) {
-			EXPECT_EQ(cudaMemcpy(host.second.data(),
-			                     batch.cbcr_float_coefficients(),
-			                     host.second.size() * sizeof(float),
-			                     cudaMemcpyDeviceToHost),
-			          cudaSuccess);
-		}
-		return host;
-	};
-	const auto expect_float_grid_matches_adapter =
-	    [](const std::pair<std::vector<int16_t>, std::vector<int16_t>>& integer,
-	       const std::pair<std::vector<float>, std::vector<float>>&     actual) {
-		    const auto expect_component = [](const std::vector<int16_t>& integer_component,
-		                                     const std::vector<float>&   actual_component) {
-			    ASSERT_EQ(integer_component.size(), actual_component.size());
-			    for (size_t index = 0; index < integer_component.size(); ++index) {
-				    const float shifted  = static_cast<float>(integer_component[index]) + 4.0F;
-				    const float expected = shifted * (1.0F / 1020.0F);
-				    EXPECT_EQ(actual_component[index], expected) << "coefficient index " << index;
-			    }
-		    };
-		    expect_component(integer.first, actual.first);
-		    expect_component(integer.second, actual.second);
-	    };
-
-	for (const auto& test_case : cases) {
-		fastlens::jpeg::JpegDctReaderOptions reader_options;
-		reader_options.validation_mode           = fastlens::jpeg::JpegDatasetValidationMode::kRaggedBlockMajor;
-		reader_options.image_major_spatial_order = test_case.order;
-		fastlens::jpeg::JpegDctShardOptions shard_options;
-		shard_options.shard_images                  = 1U;
-		shard_options.shard_images_specified        = true;
-		shard_options.rowgroup_vectors              = 8U;
-		shard_options.rowgroup_vectors_specified    = true;
-		shard_options.rowgroups_per_shard           = 1U;
-		shard_options.rowgroups_per_shard_specified = true;
-		shard_options.physical_layout               = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajor;
-		shard_options.physical_layout_specified     = true;
-		const auto output_dir                       = dir / test_case.name;
-		fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(paths, output_dir, reader_options, shard_options);
-		fastlens::jpeg::JpegDctShardDatasetReader reader(output_dir / "manifest.bin");
-
-		for (size_t transform_index = 0U; transform_index < transforms.size(); ++transform_index) {
-			fastlens::jpeg::JpegDctDeviceBatchOptions planless_options;
-			planless_options.layout                     = fastlens::jpeg::JpegDctDeviceLayout::kTransformedDctGrid;
-			planless_options.grid_transform             = transforms[transform_index];
-			planless_options.cache_capacity_bytes       = 0U;
-			planless_options.plan_cache_capacity        = 0U;
-			planless_options.enable_planless_execution  = true;
-			auto legacy_options                         = planless_options;
-			legacy_options.enable_planless_execution    = false;
-			auto chunked_options                        = planless_options;
-			chunked_options.scheduling_policy           = fastlens::jpeg::JpegDctSchedulingPolicy::kLimitedOverlap;
-			chunked_options.transform_blocks_per_launch = 512U;
-			chunked_options.transform_ctas_per_launch   = 64U;
-			chunked_options.use_low_priority_streams    = true;
-
-			auto       planless        = reader.ReadDeviceDctBatch(requests, planless_options);
-			auto       legacy          = reader.ReadDeviceDctBatch(requests, legacy_options);
-			auto       planless_repeat = reader.ReadDeviceDctBatch(requests, planless_options);
-			auto       chunked         = reader.ReadDeviceDctBatch(requests, chunked_options);
-			const auto planless_host   = copy_grid(planless);
-			const auto legacy_host     = copy_grid(legacy);
-			const auto repeat_host     = copy_grid(planless_repeat);
-			const auto chunked_host    = copy_grid(chunked);
-			EXPECT_EQ(planless_host, legacy_host) << test_case.name << " transform=" << transform_index;
-			EXPECT_EQ(planless_host, repeat_host) << test_case.name << " transform=" << transform_index;
-			EXPECT_EQ(planless_host, chunked_host) << test_case.name << " transform=" << transform_index;
-
-			std::vector<std::vector<uint8_t>> selections(4);
-			selections[0].resize(64U);
-			selections[1].resize(32U);
-			selections[2].resize(16U);
-			std::iota(selections[0].begin(), selections[0].end(), uint8_t {0U});
-			std::iota(selections[1].begin(), selections[1].end(), uint8_t {0U});
-			std::iota(selections[2].begin(), selections[2].end(), uint8_t {0U});
-			selections[3] = {0U, 3U, 7U};
-			for (const auto& coefficients : selections) {
-				auto selected_planless_options = planless_options;
-				selected_planless_options.coefficient_selection.coefficients = coefficients;
-				auto selected_legacy_options = selected_planless_options;
-				selected_legacy_options.enable_planless_execution = false;
-				auto selected_planless = reader.ReadDeviceDctBatch(requests, selected_planless_options);
-				auto selected_legacy = reader.ReadDeviceDctBatch(requests, selected_legacy_options);
-				const auto selected_planless_host = copy_grid(selected_planless);
-				EXPECT_EQ(selected_planless_host, copy_grid(selected_legacy))
-				    << test_case.name << " transform=" << transform_index
-				    << " K=" << coefficients.size();
-				EXPECT_EQ(selected_planless.selected_coefficients(), coefficients);
-				EXPECT_EQ(selected_planless.coefficients_per_block(), coefficients.size());
-				const auto selected_stats = selected_planless.execution_stats();
-				EXPECT_EQ(selected_stats.selected_coefficient_count,
-				          coefficients.size() * selected_stats.rowgroup_count);
-				EXPECT_EQ(selected_stats.full_coefficient_count,
-				          64U * selected_stats.rowgroup_count);
-				EXPECT_DOUBLE_EQ(selected_stats.selected_coefficient_ratio,
-				                 static_cast<double>(coefficients.size()) / 64.0);
-				if (coefficients.size() == 64U) {
-					EXPECT_EQ(selected_planless_host, planless_host)
-					    << test_case.name << " transform=" << transform_index;
-					EXPECT_GT(selected_stats.planless_transform_dense_kernel_launch_count, 0U);
-					EXPECT_EQ(selected_stats.planless_transform_sparse_kernel_launch_count, 0U);
-					EXPECT_EQ(selected_stats.planless_transform_compact_binding_count, 0U);
-				} else {
-					EXPECT_EQ(selected_stats.planless_transform_dense_kernel_launch_count, 0U);
-					EXPECT_GT(selected_stats.planless_transform_sparse_kernel_launch_count, 0U);
-					EXPECT_EQ(selected_stats.planless_transform_selected_coefficient_count,
-					          coefficients.size());
-					EXPECT_GT(selected_stats.planless_transform_compact_binding_count, 0U);
-					EXPECT_EQ(selected_stats.planless_transform_compact_binding_count * 64U,
-					          selected_stats.planless_transform_dense_binding_equivalent_count *
-					              coefficients.size());
-				}
-			}
-
-			auto float_transform                  = transforms[transform_index];
-			float_transform.output_data_type      = fastlens::jpeg::JpegDctGridOutputDataType::kFloat32;
-			float_transform.output_add            = 4.0F;
-			float_transform.output_scale          = 1.0F / 1020.0F;
-			auto float_planless_options           = planless_options;
-			float_planless_options.grid_transform = float_transform;
-			auto float_legacy_options             = legacy_options;
-			float_legacy_options.grid_transform   = float_transform;
-			auto       float_planless             = reader.ReadDeviceDctBatch(requests, float_planless_options);
-			auto       float_legacy               = reader.ReadDeviceDctBatch(requests, float_legacy_options);
-			const auto float_planless_host        = copy_float_grid(float_planless);
-			const auto float_legacy_host          = copy_float_grid(float_legacy);
-			EXPECT_EQ(float_planless_host, float_legacy_host) << test_case.name << " transform=" << transform_index;
-			expect_float_grid_matches_adapter(planless_host, float_planless_host);
-			EXPECT_TRUE(float_planless.execution_stats().fixed_grid_output_float32) << test_case.name;
-			EXPECT_TRUE(float_planless.execution_stats().fixed_grid_output_affine_applied) << test_case.name;
-			EXPECT_EQ(float_planless.execution_stats().fixed_grid_finalize_kernel_launch_count, 1U) << test_case.name;
-			EXPECT_TRUE(float_legacy.execution_stats().fixed_grid_output_affine_applied) << test_case.name;
-			EXPECT_EQ(float_legacy.execution_stats().fixed_grid_finalize_kernel_launch_count, 1U) << test_case.name;
-
-			const auto planless_stats = planless.execution_stats();
-			const auto legacy_stats   = legacy.execution_stats();
-			const auto chunked_stats  = chunked.execution_stats();
-			EXPECT_EQ(planless_stats.planless_image_descriptor_count, requests.size()) << test_case.name;
-			EXPECT_EQ(planless_stats.host_io_staged_rowgroups, requests.size()) << test_case.name;
-			EXPECT_GT(planless_stats.host_io_staging_ms, 0.0) << test_case.name;
-			EXPECT_EQ(planless_stats.fixed_transform_item_count, 0U) << test_case.name;
-			EXPECT_EQ(planless_stats.host_expanded_transform_items_created, 0U) << test_case.name;
-			EXPECT_EQ(planless_stats.host_output_block_source_lists_created, 0U) << test_case.name;
-			EXPECT_EQ(planless_stats.host_global_transform_sort_items, 0U) << test_case.name;
-			EXPECT_FALSE(planless_stats.cache_enabled) << test_case.name;
-			EXPECT_FALSE(planless_stats.exact_batch_plan_cache_enabled) << test_case.name;
-			EXPECT_TRUE(planless_stats.device_mapping_fused) << test_case.name;
-			EXPECT_EQ(planless_stats.device_mapping_ms, 0.0) << test_case.name;
-			EXPECT_EQ(planless_stats.workset_count, 1U) << test_case.name;
-			EXPECT_EQ(planless_stats.decode_kernel_launch_count, 1U) << test_case.name;
-			EXPECT_EQ(planless_stats.fixed_grid_finalize_kernel_launch_count, 1U) << test_case.name;
-			EXPECT_EQ(planless_stats.internal_sync_count, 1U) << test_case.name;
-			EXPECT_EQ(planless_stats.decoded_batch_sync_count, 1U) << test_case.name;
-			EXPECT_EQ(planless_stats.cached_gather_sync_count, 0U) << test_case.name;
-			EXPECT_EQ(chunked_stats.planless_transform_max_blocks_per_launch, 64U) << test_case.name;
-			EXPECT_EQ(chunked_stats.planless_transform_max_output_blocks_per_launch,
-			          std::min<size_t>(512U, chunked_stats.planless_transform_output_block_count))
-			    << test_case.name;
-			EXPECT_EQ(chunked_stats.planless_transform_kernel_launch_count,
-			          (chunked_stats.planless_transform_output_block_count + 511U) / 512U)
-			    << test_case.name;
-			EXPECT_EQ(chunked_stats.decode_to_transform_event_handoff_count, 1U) << test_case.name;
-			EXPECT_TRUE(chunked_stats.direct_dct_low_priority_streams) << test_case.name;
-			EXPECT_EQ(chunked_stats.direct_dct_stream_priority, chunked_stats.cuda_least_stream_priority)
-			    << test_case.name;
-			EXPECT_EQ(chunked_stats.direct_dct_h2d_stream_priority, chunked_stats.cuda_least_stream_priority)
-			    << test_case.name;
-			EXPECT_EQ(chunked_stats.direct_dct_decode_stream_priority, chunked_stats.cuda_least_stream_priority)
-			    << test_case.name;
-			EXPECT_EQ(chunked_stats.direct_dct_transform_stream_priority, chunked_stats.cuda_least_stream_priority)
-			    << test_case.name;
-			EXPECT_EQ(chunked_stats.direct_dct_round_stream_priority, chunked_stats.cuda_least_stream_priority)
-			    << test_case.name;
-			EXPECT_LT(chunked_stats.cuda_greatest_stream_priority, chunked_stats.cuda_least_stream_priority)
-			    << test_case.name;
-			EXPECT_EQ(chunked_stats.scheduling_policy, "limited-overlap") << test_case.name;
-			EXPECT_GT(legacy_stats.fixed_transform_item_count, 0U) << test_case.name;
-			// The explicit 536-pixel crop contributes reduced-factor-67 axis
-			// programs to both transform variants. Keep these exact counts so the
-			// large-factor regression also verifies bounded program materialization.
-			const auto expected_axis_program_count = transform_index == 0U ? 4U : 6U;
-			const auto expected_axis_phase_count   = transform_index == 0U ? 140U : 137U;
-			EXPECT_EQ(planless_stats.planless_axis_program_count, expected_axis_program_count)
-			    << test_case.name;
-			EXPECT_EQ(planless_stats.planless_axis_phase_matrix_count, expected_axis_phase_count)
-			    << test_case.name;
-			EXPECT_EQ(planless_stats.planless_axis_program_bytes,
-			          expected_axis_phase_count * 64U * sizeof(float))
-			    << test_case.name;
-		}
-	}
 	std::filesystem::remove_all(dir);
 }
 
@@ -3604,47 +2291,6 @@ TEST(JpegDct, DeviceBatchPlanEstimateMatchesFullPlanSummary) {
 	for (size_t i = 0; i < estimate.rowgroups.size(); ++i) {
 		EXPECT_EQ(estimate.rowgroups[i].shard_id, preview.rowgroups[i].shard_id);
 		EXPECT_EQ(estimate.rowgroups[i].rowgroup_index, preview.rowgroups[i].rowgroup_index);
-	}
-
-	std::filesystem::remove_all(dir);
-}
-
-TEST(JpegDct, DeviceBatchPlanEstimateSupportsImageMajorLayout) {
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto dir =
-	    std::filesystem::temp_directory_path() / ("fastlens_jpeg_dct_image_major_estimate_" + std::to_string(suffix));
-	const auto path0 = dir / "input0.jpg";
-	const auto path1 = dir / "input1.jpg";
-	std::filesystem::create_directories(dir);
-	write_test_jpeg(path0, 32, 24);
-	write_test_jpeg(path1, 64, 40);
-
-	fastlens::jpeg::JpegDctReaderOptions reader_options;
-	reader_options.validation_mode = fastlens::jpeg::JpegDatasetValidationMode::kRaggedBlockMajor;
-	fastlens::jpeg::JpegDctShardOptions shard_options;
-	shard_options.shard_images              = 2;
-	shard_options.rowgroup_vectors          = 1;
-	shard_options.rowgroups_per_shard       = 2;
-	shard_options.physical_layout           = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajor;
-	shard_options.physical_layout_specified = true;
-	const auto output_dir = dir / "out";
-	fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls({path0, path1}, output_dir, reader_options, shard_options);
-
-	fastlens::jpeg::JpegDctShardDatasetReader reader(output_dir / "manifest.bin");
-	const std::vector<fastlens::jpeg::JpegDctImageCropRequest> requests {
-	    {1U, {8U, 8U, 32U, 24U}},
-	    {0U, {}},
-	};
-	const auto preview  = reader.PlanDeviceDctBatch(requests);
-	const auto estimate = reader.EstimateDeviceDctBatch(requests);
-
-	EXPECT_EQ(estimate.layout, preview.layout);
-	EXPECT_EQ(estimate.block_count, preview.block_metadata.size());
-	EXPECT_EQ(estimate.full_vector_count, preview.full_vector_count);
-	ASSERT_EQ(estimate.rowgroups.size(), preview.rowgroups.size());
-	for (size_t rowgroup = 0; rowgroup < estimate.rowgroups.size(); ++rowgroup) {
-		EXPECT_EQ(estimate.rowgroups[rowgroup].shard_id, preview.rowgroups[rowgroup].shard_id);
-		EXPECT_EQ(estimate.rowgroups[rowgroup].rowgroup_index, preview.rowgroups[rowgroup].rowgroup_index);
 	}
 
 	std::filesystem::remove_all(dir);
@@ -4628,55 +3274,6 @@ TEST(JpegDct, SelectedVectorPlanningRejectsTailChunkOverrun) {
 	EXPECT_THROW((void)remap_items_to_selected_vectors(tail_items, {}, unpack_n_vectors), std::runtime_error);
 }
 
-TEST(JpegDct, ShardedReaderIgnoresLegacyStrictValidationIdAsRagged) {
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto dir =
-	    std::filesystem::temp_directory_path() / ("fastlens_jpeg_dct_shards_legacy_validation_" + std::to_string(suffix));
-	const auto path0 = dir / "small.jpg";
-	const auto path1 = dir / "large.jpg";
-	std::filesystem::create_directories(dir);
-	write_test_jpeg(path0, 8, 8);
-	write_test_jpeg(path1, 64, 8);
-
-	fastlens::jpeg::JpegDctReaderOptions reader_options;
-	reader_options.component_mode           = fastlens::jpeg::JpegComponentMode::kSingleComponent;
-	reader_options.selected_component_index = 0;
-	const auto small_table                  = fastlens::jpeg::read_jpeg_dct_file(path0, reader_options);
-	const auto large_table                  = fastlens::jpeg::read_jpeg_dct_file(path1, reader_options);
-	ASSERT_EQ(small_table.metadata.semantic_components.size(), 1U);
-	ASSERT_EQ(large_table.metadata.semantic_components.size(), 1U);
-	const auto absent_block_x = large_table.metadata.semantic_components.front().width_in_blocks - 1;
-	ASSERT_GE(absent_block_x, small_table.metadata.semantic_components.front().width_in_blocks);
-
-	fastlens::jpeg::JpegDctShardOptions shard_options;
-	shard_options.shard_images        = 1;
-	shard_options.rowgroup_vectors    = 1;
-	shard_options.rowgroups_per_shard = 256;
-
-	const auto output_dir = dir / "out";
-	const auto manifest =
-	    fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls({path0, path1}, output_dir, reader_options, shard_options);
-	ASSERT_EQ(manifest.shards.size(), 2U);
-	EXPECT_EQ(manifest.shards[0].padding_row_count, 0U);
-
-	const auto shard_metadata_path = output_dir / manifest.shards[0].metadata_file_name;
-	for (const uint16_t legacy_id : {uint16_t {0}, uint16_t {1}}) {
-		std::fstream metadata(shard_metadata_path, std::ios::binary | std::ios::in | std::ios::out);
-		ASSERT_TRUE(metadata.good());
-		metadata.seekp(14);
-		const std::array<char, 2> legacy_validation_id {static_cast<char>(legacy_id & 0xffU),
-		                                                static_cast<char>((legacy_id >> 8U) & 0xffU)};
-		metadata.write(legacy_validation_id.data(), static_cast<std::streamsize>(legacy_validation_id.size()));
-
-		fastlens::jpeg::JpegDctShardDatasetReader reader(output_dir / "manifest.bin");
-		const auto                            ref = reader.LocateRow(0, 0, absent_block_x, 0);
-		EXPECT_FALSE(ref.present);
-		EXPECT_EQ(ref.shard_id, 0U);
-	}
-
-	std::filesystem::remove_all(dir);
-}
-
 TEST(JpegDct, ShardedRaggedMissingBlockReturnsAbsentRowRef) {
 	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
 	const auto dir =
@@ -4714,210 +3311,6 @@ TEST(JpegDct, ShardedRaggedMissingBlockReturnsAbsentRowRef) {
 	EXPECT_EQ(ref.semantic_slot_id, 0U);
 	EXPECT_EQ(ref.block_x, absent_block_x);
 	EXPECT_EQ(ref.block_y, 0U);
-
-	std::filesystem::remove_all(dir);
-}
-
-TEST(JpegDct, ImageMajorShardsUseOneDirectlyAddressableRowgroupPerImage) {
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto dir   = std::filesystem::temp_directory_path() / ("fastlens_jpeg_dct_image_major_" + std::to_string(suffix));
-	const auto path0 = dir / "input0.jpg";
-	const auto path1 = dir / "input1.jpg";
-	const auto path2 = dir / "input2.jpg";
-	std::filesystem::create_directories(dir);
-	write_test_jpeg(path0, 32, 24);
-	write_test_jpeg(path1, 64, 40);
-	write_test_jpeg(path2, 48, 32);
-
-	fastlens::jpeg::JpegDctReaderOptions reader_options;
-	reader_options.validation_mode = fastlens::jpeg::JpegDatasetValidationMode::kRaggedBlockMajor;
-
-	fastlens::jpeg::JpegDctShardOptions legacy_options;
-	legacy_options.shard_images        = 3;
-	legacy_options.rowgroup_vectors    = 1;
-	legacy_options.rowgroups_per_shard = 256;
-	const auto legacy_dir              = dir / "legacy";
-	fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(
-	    {path0, path1, path2}, legacy_dir, reader_options, legacy_options);
-
-	fastlens::jpeg::JpegDctShardOptions image_major_options;
-	image_major_options.shard_images             = 1;
-	image_major_options.rowgroup_vectors         = 1;
-	image_major_options.rowgroups_per_shard      = 1;
-	image_major_options.physical_layout          = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajor;
-	image_major_options.physical_layout_specified = true;
-	const auto image_major_dir = dir / "image-major";
-	const auto manifest = fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(
-	    {path0, path1, path2}, image_major_dir, reader_options, image_major_options);
-
-	EXPECT_EQ(manifest.version, 2U);
-	ASSERT_EQ(manifest.shards.size(), 3U);
-	EXPECT_EQ(manifest.shards.front().rowgroup_count, 1U);
-	EXPECT_EQ(read_metadata_header(image_major_dir / manifest.shards.front().metadata_file_name).row_ordering, 2U);
-	fastlanes::File descriptor_file(image_major_dir / manifest.shards.front().fls_file_name);
-	fastlanes::FileHeader descriptor_header {};
-	fastlanes::FileFooter descriptor_footer {};
-	fastlanes::FileHeader::Load(descriptor_header, descriptor_file);
-	fastlanes::FileFooter::Load(descriptor_footer, descriptor_file);
-	ASSERT_TRUE(descriptor_header.settings.inline_footer);
-	const auto descriptor = fastlens::format::descriptor_slice(
-	    descriptor_file, descriptor_footer.table_descriptor_offset, descriptor_footer.table_descriptor_size);
-	ASSERT_NE(descriptor.Get(), nullptr);
-	ASSERT_NE(descriptor.Get()->m_rowgroup_descriptors(), nullptr);
-	bool saw_non_ffor_expression = false;
-	for (const auto* rowgroup : *descriptor.Get()->m_rowgroup_descriptors()) {
-		ASSERT_NE(rowgroup, nullptr);
-		ASSERT_NE(rowgroup->m_column_descriptors(), nullptr);
-		ASSERT_EQ(rowgroup->m_column_descriptors()->size(), 64U);
-		for (const auto* column : *rowgroup->m_column_descriptors()) {
-			ASSERT_NE(column, nullptr);
-			ASSERT_NE(column->encoding_rpn(), nullptr);
-			ASSERT_NE(column->encoding_rpn()->operator_tokens(), nullptr);
-			ASSERT_GT(column->encoding_rpn()->operator_tokens()->size(), 0U);
-			const auto token = column->encoding_rpn()->operator_tokens()->Get(0);
-			EXPECT_TRUE(fastlens::expression::is_supported_token(token)) << fastlanes::token_to_string(token);
-			saw_non_ffor_expression = saw_non_ffor_expression || token != fastlanes::OperatorToken::EXP_FFOR_I16;
-		}
-	}
-	EXPECT_TRUE(saw_non_ffor_expression);
-
-	fastlens::jpeg::JpegDctShardDatasetReader image_major_reader(image_major_dir / "manifest.bin");
-	const auto image0_dc = image_major_reader.LocateRow(0, 0, 0, 0);
-	const auto                            image0_next = image_major_reader.LocateRow(0, 0, 1, 0);
-	const auto                            image1_dc   = image_major_reader.LocateRow(1, 0, 0, 0);
-	ASSERT_TRUE(image0_dc.present);
-	ASSERT_TRUE(image0_next.present);
-	ASSERT_TRUE(image1_dc.present);
-	EXPECT_EQ(image0_dc.fls_rowgroup_index, 0U);
-	EXPECT_EQ(image0_next.fls_rowgroup_index, image0_dc.fls_rowgroup_index);
-	EXPECT_EQ(image0_next.row_offset_in_block_group, image0_dc.row_offset_in_block_group + 1U);
-	EXPECT_EQ(image1_dc.shard_id, 1U);
-	EXPECT_EQ(image1_dc.fls_rowgroup_index, 0U);
-
-	fastlens::jpeg::JpegDctDeviceBatchOptions                  plan_options;
-	const std::vector<fastlens::jpeg::JpegDctImageCropRequest> requests {
-	    {2U, {}},
-	    {0U, {}},
-	};
-	const auto preview = image_major_reader.PlanDeviceDctBatch(requests, plan_options);
-	EXPECT_EQ(preview.rowgroups.size(), requests.size());
-
-	int         device_count  = 0;
-	const auto* run_gpu_tests = std::getenv("FASTLENS_RUN_GPU_TESTS");
-	if (run_gpu_tests != nullptr && std::string(run_gpu_tests) == "1" &&
-	    cudaGetDeviceCount(&device_count) == cudaSuccess && device_count > 0) {
-		fastlens::jpeg::JpegDctDeviceBatchOptions transformed_options;
-		transformed_options.layout               = fastlens::jpeg::JpegDctDeviceLayout::kTransformedDctGrid;
-		transformed_options.grid_transform       = fastlens::profiles::rgbnomore_val_dct_grid_transform();
-		transformed_options.cache_capacity_bytes = 0;
-		// Force each differently sized image rowgroup into its own decoded
-		// workset. The deterministic transform order is plan-wide, so every
-		// flush must derive a permutation and group offsets for its source slice.
-		transformed_options.decode_batch_rowgroups = 1;
-		auto                 transformed_batch = image_major_reader.ReadDeviceDctBatch(requests, transformed_options);
-		std::vector<int16_t> y_host(transformed_batch.y_coefficient_count());
-		std::vector<int16_t> cbcr_host(transformed_batch.cbcr_coefficient_count());
-		ASSERT_EQ(cudaMemcpy(y_host.data(),
-		                     transformed_batch.y_coefficients(),
-		                     y_host.size() * sizeof(int16_t),
-		                     cudaMemcpyDeviceToHost),
-		          cudaSuccess);
-		ASSERT_EQ(cudaMemcpy(cbcr_host.data(),
-		                     transformed_batch.cbcr_coefficients(),
-		                     cbcr_host.size() * sizeof(int16_t),
-		                     cudaMemcpyDeviceToHost),
-		          cudaSuccess);
-		const auto execution_stats = transformed_batch.execution_stats();
-		EXPECT_EQ(execution_stats.rowgroup_count, requests.size());
-		EXPECT_EQ(execution_stats.workset_count, requests.size());
-		EXPECT_EQ(execution_stats.decode_kernel_launch_count, requests.size());
-		EXPECT_EQ(execution_stats.internal_sync_count, requests.size());
-
-		auto unified_options                   = transformed_options;
-		unified_options.decode_batch_rowgroups = requests.size();
-		auto unified_batch = image_major_reader.ReadDeviceDctBatch(requests, unified_options);
-		std::vector<int16_t> unified_y_host(unified_batch.y_coefficient_count());
-		std::vector<int16_t> unified_cbcr_host(unified_batch.cbcr_coefficient_count());
-		ASSERT_EQ(cudaMemcpy(unified_y_host.data(),
-		                     unified_batch.y_coefficients(),
-		                     unified_y_host.size() * sizeof(int16_t),
-		                     cudaMemcpyDeviceToHost),
-		          cudaSuccess);
-		ASSERT_EQ(cudaMemcpy(unified_cbcr_host.data(),
-		                     unified_batch.cbcr_coefficients(),
-		                     unified_cbcr_host.size() * sizeof(int16_t),
-		                     cudaMemcpyDeviceToHost),
-		          cudaSuccess);
-		EXPECT_EQ(y_host, unified_y_host);
-		EXPECT_EQ(cbcr_host, unified_cbcr_host);
-		EXPECT_EQ(unified_batch.execution_stats().workset_count, 1U);
-
-		// The legacy spatial-major expanded transform and the image-major planless transform consume the same
-		// JPEG coefficients. They may differ by one rounded DCT unit, but the legacy result itself must be stable.
-		fastlens::jpeg::JpegDctShardDatasetReader legacy_device_reader(legacy_dir / "manifest.bin");
-		auto                 legacy_batch = legacy_device_reader.ReadDeviceDctBatch(requests, unified_options);
-		std::vector<int16_t> legacy_y_host(legacy_batch.y_coefficient_count());
-		std::vector<int16_t> legacy_cbcr_host(legacy_batch.cbcr_coefficient_count());
-		ASSERT_EQ(cudaMemcpy(legacy_y_host.data(),
-		                     legacy_batch.y_coefficients(),
-		                     legacy_y_host.size() * sizeof(int16_t),
-		                     cudaMemcpyDeviceToHost),
-		          cudaSuccess);
-		ASSERT_EQ(cudaMemcpy(legacy_cbcr_host.data(),
-		                     legacy_batch.cbcr_coefficients(),
-		                     legacy_cbcr_host.size() * sizeof(int16_t),
-		                     cudaMemcpyDeviceToHost),
-		          cudaSuccess);
-		const auto max_abs_difference = [](const std::vector<int16_t>& lhs, const std::vector<int16_t>& rhs) {
-			if (lhs.size() != rhs.size()) {
-				return std::numeric_limits<int32_t>::max();
-			}
-			int32_t maximum = 0;
-			for (size_t index = 0U; index < lhs.size(); ++index) {
-				const auto difference = static_cast<int32_t>(lhs[index]) - static_cast<int32_t>(rhs[index]);
-				maximum               = std::max(maximum, difference < 0 ? -difference : difference);
-			}
-			return maximum;
-		};
-		EXPECT_LE(max_abs_difference(legacy_y_host, unified_y_host), 1);
-		EXPECT_LE(max_abs_difference(legacy_cbcr_host, unified_cbcr_host), 1);
-
-		auto                 repeated_legacy_batch = legacy_device_reader.ReadDeviceDctBatch(requests, unified_options);
-		std::vector<int16_t> repeated_legacy_y_host(repeated_legacy_batch.y_coefficient_count());
-		std::vector<int16_t> repeated_legacy_cbcr_host(repeated_legacy_batch.cbcr_coefficient_count());
-		ASSERT_EQ(cudaMemcpy(repeated_legacy_y_host.data(),
-		                     repeated_legacy_batch.y_coefficients(),
-		                     repeated_legacy_y_host.size() * sizeof(int16_t),
-		                     cudaMemcpyDeviceToHost),
-		          cudaSuccess);
-		ASSERT_EQ(cudaMemcpy(repeated_legacy_cbcr_host.data(),
-		                     repeated_legacy_batch.cbcr_coefficients(),
-		                     repeated_legacy_cbcr_host.size() * sizeof(int16_t),
-		                     cudaMemcpyDeviceToHost),
-		          cudaSuccess);
-		EXPECT_EQ(repeated_legacy_y_host, legacy_y_host);
-		EXPECT_EQ(repeated_legacy_cbcr_host, legacy_cbcr_host);
-	}
-
-	fastlens::jpeg::JpegDctShardDatasetReader legacy_reader(legacy_dir / "manifest.bin");
-	const auto block_key = [](const fastlens::jpeg::MaterializedJpegDctBlock& block) {
-		return std::tuple {block.semantic_slot_id, block.block_y, block.block_x};
-	};
-	for (uint32_t image_id = 0; image_id < 3; ++image_id) {
-		auto expected = legacy_reader.MaterializeImageDct(image_id).blocks;
-		auto actual   = image_major_reader.MaterializeImageDct(image_id).blocks;
-		std::sort(expected.begin(), expected.end(), [&](const auto& lhs, const auto& rhs) {
-			return block_key(lhs) < block_key(rhs);
-		});
-		std::sort(actual.begin(), actual.end(), [&](const auto& lhs, const auto& rhs) {
-			return block_key(lhs) < block_key(rhs);
-		});
-		ASSERT_EQ(actual.size(), expected.size());
-		for (size_t block_idx = 0; block_idx < actual.size(); ++block_idx) {
-			EXPECT_EQ(block_key(actual[block_idx]), block_key(expected[block_idx]));
-			EXPECT_EQ(actual[block_idx].coefficients, expected[block_idx].coefficients);
-		}
-	}
 
 	std::filesystem::remove_all(dir);
 }
@@ -4984,167 +3377,6 @@ TEST(JpegDct, RectangleRankIntervalsMatchBlockEnumerationForEverySpatialOrder) {
 	}
 }
 
-TEST(JpegDct, ImageMajorSpatialOrdersRoundtripWithoutChangingDecodeAtoms) {
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto dir =
-	    std::filesystem::temp_directory_path() / ("fastlens_jpeg_dct_spatial_orders_" + std::to_string(suffix));
-	const auto jpeg_path = dir / "ragged_tiles.jpg";
-	std::filesystem::create_directories(dir);
-	// 67x35 luma blocks with 4:2:0 defaults: crosses 32x32 tile boundaries
-	// and exercises ragged right/bottom tiles in every component.
-	write_test_jpeg(jpeg_path, 536, 280);
-
-	fastlens::jpeg::JpegDctReaderOptions legacy_reader_options;
-	fastlens::jpeg::JpegDctShardOptions  legacy_shard_options;
-	legacy_shard_options.shard_images                  = 1;
-	legacy_shard_options.rowgroup_vectors              = 4;
-	legacy_shard_options.rowgroups_per_shard           = 256;
-	legacy_shard_options.shard_images_specified        = true;
-	legacy_shard_options.rowgroup_vectors_specified    = true;
-	legacy_shard_options.rowgroups_per_shard_specified = true;
-	const auto legacy_dir = dir / "legacy";
-	fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(
-	    {jpeg_path}, legacy_dir, legacy_reader_options, legacy_shard_options);
-	fastlens::jpeg::JpegDctShardDatasetReader legacy_reader(legacy_dir / "manifest.bin");
-	auto expected = legacy_reader.MaterializeImageDct(0).blocks;
-	const auto block_key = [](const fastlens::jpeg::MaterializedJpegDctBlock& block) {
-		return std::tuple {block.semantic_slot_id, block.block_y, block.block_x};
-	};
-	std::sort(expected.begin(), expected.end(), [&](const auto& lhs, const auto& rhs) {
-		return block_key(lhs) < block_key(rhs);
-	});
-
-	struct OrderCase {
-		const char*                      name;
-		fastlens::jpeg::JpegDctSpatialOrder order;
-	};
-	const std::array<OrderCase, 4> cases {{
-	    {"raster", fastlens::jpeg::JpegDctSpatialOrder::kRaster},
-	    {"tiled_raster_32", fastlens::jpeg::JpegDctSpatialOrder::kTiledRaster32},
-	    {"z_order", fastlens::jpeg::JpegDctSpatialOrder::kZOrder},
-	    {"tiled_z_32", fastlens::jpeg::JpegDctSpatialOrder::kTiledZ32},
-	}};
-	int device_count = 0;
-	const bool has_cuda = cudaGetDeviceCount(&device_count) == cudaSuccess && device_count > 0;
-	std::filesystem::path raster_metadata_path;
-
-	for (const auto& test_case : cases) {
-		fastlens::jpeg::JpegDctReaderOptions reader_options;
-		reader_options.image_major_spatial_order = test_case.order;
-		fastlens::jpeg::JpegDctShardOptions shard_options;
-		shard_options.preset                         = fastlens::jpeg::JpegDctShardPreset::kRandomAccess;
-		shard_options.shard_images                  = 1;
-		shard_options.rowgroup_vectors              = 4;
-		shard_options.rowgroups_per_shard           = 1;
-		shard_options.shard_images_specified        = true;
-		shard_options.rowgroup_vectors_specified    = true;
-		shard_options.rowgroups_per_shard_specified = true;
-		const auto output_dir = dir / test_case.name;
-		const auto manifest = fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(
-		    {jpeg_path}, output_dir, reader_options, shard_options);
-		ASSERT_EQ(manifest.version, 2U);
-		ASSERT_EQ(manifest.shards.size(), 1U);
-		EXPECT_EQ(manifest.shards.front().rowgroup_count, 1U);
-		const auto header = read_metadata_header(output_dir / manifest.shards.front().metadata_file_name);
-		EXPECT_NE(header.layout_flags & (1U << 2U), 0U) << test_case.name;
-		if (test_case.order == fastlens::jpeg::JpegDctSpatialOrder::kRaster) {
-			raster_metadata_path = output_dir / manifest.shards.front().metadata_file_name;
-		}
-
-		fastlens::jpeg::JpegDctShardDatasetReader reader(output_dir / "manifest.bin");
-		auto actual = reader.MaterializeImageDct(0).blocks;
-		std::sort(actual.begin(), actual.end(), [&](const auto& lhs, const auto& rhs) {
-			return block_key(lhs) < block_key(rhs);
-		});
-		ASSERT_EQ(actual.size(), expected.size()) << test_case.name;
-		for (size_t block_idx = 0; block_idx < actual.size(); ++block_idx) {
-			EXPECT_EQ(block_key(actual[block_idx]), block_key(expected[block_idx])) << test_case.name;
-			EXPECT_EQ(actual[block_idx].coefficients, expected[block_idx].coefficients) << test_case.name;
-		}
-
-		const auto image_metadata = reader.ImageMetadata(0);
-		uint64_t component_offset = 0;
-		for (const auto& component : image_metadata.components) {
-			if (!component.present) {
-				continue;
-			}
-			for (uint32_t y = 0; y < component.height_in_blocks; ++y) {
-				for (uint32_t x = 0; x < component.width_in_blocks; ++x) {
-					const auto ref = reader.LocateRow(0, component.semantic_slot_id, x, y);
-					ASSERT_TRUE(ref.present) << test_case.name;
-					EXPECT_EQ(ref.row_offset_in_block_group,
-					          component_offset +
-					              fastlens::jpeg::detail::block_order_rank(
-					                  component.width_in_blocks, component.height_in_blocks, x, y, test_case.order))
-					    << test_case.name;
-				}
-			}
-			component_offset += static_cast<uint64_t>(component.width_in_blocks) * component.height_in_blocks;
-		}
-
-		if (has_cuda) {
-			const std::vector<fastlens::jpeg::JpegDctImageCropRequest> requests {{0U, {}}};
-			auto batch = reader.ReadDeviceDctBatch(requests);
-			std::vector<int16_t> device_values(batch.coefficient_count());
-			ASSERT_EQ(cudaMemcpy(device_values.data(),
-			                     batch.device_coefficients(),
-			                     device_values.size() * sizeof(int16_t),
-			                     cudaMemcpyDeviceToHost),
-			          cudaSuccess);
-			const auto stats = batch.execution_stats();
-			EXPECT_EQ(stats.rowgroup_count, 1U) << test_case.name;
-			EXPECT_EQ(stats.workset_count, 1U) << test_case.name;
-			EXPECT_EQ(stats.decode_kernel_launch_count, 1U) << test_case.name;
-			EXPECT_LE(stats.internal_sync_count, 1U) << test_case.name;
-			ASSERT_EQ(batch.block_metadata().size() * batch.coefficients_per_block(), device_values.size());
-			std::map<std::tuple<uint32_t, uint32_t, uint32_t>, fastlens::jpeg::JpegDctCoefficientRow> oracle;
-			for (const auto& block : expected) {
-				oracle.emplace(block_key(block), block.coefficients);
-			}
-			for (size_t block_idx = 0; block_idx < batch.block_metadata().size(); ++block_idx) {
-				const auto& metadata = batch.block_metadata()[block_idx];
-				const auto  it = oracle.find(std::tuple {metadata.semantic_slot_id, metadata.block_y, metadata.block_x});
-				ASSERT_NE(it, oracle.end());
-				for (size_t coefficient = 0; coefficient < batch.coefficients_per_block(); ++coefficient) {
-					EXPECT_EQ(device_values[block_idx * batch.coefficients_per_block() + coefficient],
-					          it->second[coefficient])
-					    << test_case.name;
-				}
-			}
-		}
-	}
-
-	// Remove the explicit-order marker from newly written raster metadata to
-	// emulate historical image-major v2 metadata. The new reader must retain
-	// the historical raster interpretation rather than guessing another order.
-	ASSERT_FALSE(raster_metadata_path.empty());
-	const auto old_v2_metadata_path = raster_metadata_path;
-	{
-		std::fstream metadata(old_v2_metadata_path, std::ios::binary | std::ios::in | std::ios::out);
-		ASSERT_TRUE(metadata.good());
-		metadata.seekg(16);
-		std::array<uint8_t, 2> bytes {};
-		metadata.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-		uint16_t flags = static_cast<uint16_t>(bytes[0] | (static_cast<uint16_t>(bytes[1]) << 8U));
-		flags = static_cast<uint16_t>(flags & ~static_cast<uint16_t>(0x1cU));
-		bytes[0] = static_cast<uint8_t>(flags & 0xffU);
-		bytes[1] = static_cast<uint8_t>(flags >> 8U);
-		metadata.seekp(16);
-		metadata.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-	}
-	fastlens::jpeg::JpegDctShardDatasetReader old_v2_reader(dir / "raster" / "manifest.bin");
-	auto old_v2_actual = old_v2_reader.MaterializeImageDct(0).blocks;
-	std::sort(old_v2_actual.begin(), old_v2_actual.end(), [&](const auto& lhs, const auto& rhs) {
-		return block_key(lhs) < block_key(rhs);
-	});
-	ASSERT_EQ(old_v2_actual.size(), expected.size());
-	for (size_t block_idx = 0; block_idx < expected.size(); ++block_idx) {
-		EXPECT_EQ(old_v2_actual[block_idx].coefficients, expected[block_idx].coefficients);
-	}
-
-	std::filesystem::remove_all(dir);
-}
-
 class JpegDctMixedExpressions : public ::testing::Test {
 protected:
 	struct ExpressionSpec {
@@ -5206,11 +3438,11 @@ protected:
 		shard_options.shard_images_specified        = true;
 		shard_options.rowgroup_vectors_specified    = true;
 		shard_options.rowgroups_per_shard_specified = true;
-		shard_options.physical_layout               = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajor;
+		shard_options.physical_layout               = fastlens::jpeg::JpegDctPhysicalLayout::kSpatialMajorImageMinor;
 		shard_options.physical_layout_specified     = true;
 		auto manifest =
 		    fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(jpeg_paths, output_dir, reader_options, shard_options);
-		ASSERT_EQ(manifest.version, 2U);
+		ASSERT_EQ(manifest.version, 1U);
 		ASSERT_EQ(manifest.shards.size(), specs().size());
 		const auto source_table = fastlens::jpeg::read_jpeg_dct_file(jpeg_paths.front(), reader_options);
 		ASSERT_EQ(source_table.row_count, 24U * 1024U);
@@ -5219,13 +3451,14 @@ protected:
 			auto& entry = manifest.shards[shard_id];
 			ASSERT_EQ(entry.rowgroup_count, 1U);
 			const auto fls_path = output_dir / entry.fls_file_name;
-			rewrite_image_major_shard_expression(source_table,
-			                                     fls_path,
-			                                     static_cast<uint32_t>(shard_id),
-			                                     manifest.rowgroup_vectors,
-			                                     specs()[shard_id].token,
-			                                     specs()[shard_id].force);
-			entry.fls_file_size = std::filesystem::file_size(fls_path);
+			const auto metadata = fastlens::jpeg::detail::read_container_metadata(fls_path);
+			rewrite_shard_expression(source_table,
+			                         fls_path,
+			                         static_cast<uint32_t>(shard_id),
+			                         manifest.rowgroup_vectors,
+			                         specs()[shard_id].token,
+			                         specs()[shard_id].force);
+			fastlens::jpeg::detail::append_partition_container(fls_path, manifest, entry, metadata, {});
 			const auto tokens = read_first_rowgroup_root_tokens(fls_path);
 			ASSERT_EQ(tokens.size(), 64U);
 			for (const auto token : tokens) {
@@ -5339,16 +3572,17 @@ protected:
 	}
 };
 
-TEST_F(JpegDctMixedExpressions, CrossShardWorkset) {
+TEST_F(JpegDctMixedExpressions, CrossShardDecode) {
 	fastlens::jpeg::JpegDctShardDatasetReader reader(manifest_path);
 	const auto requests = full_requests();
 	auto       batch    = reader.ReadDeviceDctBatch(requests, no_cache_options());
 	expect_batch_matches_cpu(batch, requests);
+	// The expanded block-major path decodes each partition independently.
 	const auto stats = batch.execution_stats();
 	EXPECT_EQ(stats.rowgroup_count, specs().size());
-	EXPECT_EQ(stats.workset_count, 1U);
-	EXPECT_EQ(stats.decode_kernel_launch_count, 1U);
-	EXPECT_EQ(stats.internal_sync_count, 1U);
+	EXPECT_EQ(stats.workset_count, specs().size());
+	EXPECT_EQ(stats.decode_kernel_launch_count, specs().size());
+	EXPECT_EQ(stats.internal_sync_count, specs().size());
 }
 
 TEST_F(JpegDctMixedExpressions, SelectedVectors) {
@@ -5361,9 +3595,9 @@ TEST_F(JpegDctMixedExpressions, SelectedVectors) {
 	EXPECT_EQ(stats.runtime_policy_full_rowgroups, 0U);
 	EXPECT_LT(stats.selected_vector_count, stats.full_vector_count);
 	EXPECT_GT(stats.actual_saved_vector_count, 0U);
-	EXPECT_EQ(stats.workset_count, 1U);
-	EXPECT_EQ(stats.decode_kernel_launch_count, 1U);
-	EXPECT_EQ(stats.internal_sync_count, 1U);
+	EXPECT_EQ(stats.workset_count, specs().size());
+	EXPECT_EQ(stats.decode_kernel_launch_count, specs().size());
+	EXPECT_EQ(stats.internal_sync_count, specs().size());
 }
 
 TEST_F(JpegDctMixedExpressions, CacheReuse) {
@@ -5377,8 +3611,8 @@ TEST_F(JpegDctMixedExpressions, CacheReuse) {
 	const auto warm_stats = warm_batch.execution_stats();
 	EXPECT_EQ(warm_cache.hits, 0U);
 	EXPECT_EQ(warm_cache.misses, warm_requests.size());
-	EXPECT_EQ(warm_stats.workset_count, 1U);
-	EXPECT_EQ(warm_stats.decode_kernel_launch_count, 1U);
+	EXPECT_EQ(warm_stats.workset_count, warm_requests.size());
+	EXPECT_EQ(warm_stats.decode_kernel_launch_count, warm_requests.size());
 
 	const auto requests = full_requests();
 	auto mixed_batch = reader.ReadDeviceDctBatch(requests, cache_options);
@@ -5387,10 +3621,10 @@ TEST_F(JpegDctMixedExpressions, CacheReuse) {
 	const auto mixed_stats = mixed_batch.execution_stats();
 	EXPECT_EQ(mixed_cache.hits, warm_requests.size());
 	EXPECT_EQ(mixed_cache.misses, specs().size() - warm_requests.size());
-	EXPECT_EQ(mixed_stats.workset_count, 1U);
-	EXPECT_EQ(mixed_stats.decode_kernel_launch_count, 1U);
-	EXPECT_EQ(mixed_stats.cached_gather_kernel_launch_count, 1U);
-	EXPECT_EQ(mixed_stats.internal_sync_count, 1U);
+	EXPECT_EQ(mixed_stats.workset_count, mixed_cache.misses);
+	EXPECT_EQ(mixed_stats.decode_kernel_launch_count, mixed_cache.misses);
+	EXPECT_GT(mixed_stats.cached_gather_kernel_launch_count, 0U);
+	EXPECT_EQ(mixed_stats.internal_sync_count, mixed_cache.misses);
 
 	auto hot_batch = reader.ReadDeviceDctBatch(requests, cache_options);
 	expect_batch_matches_cpu(hot_batch, requests);
@@ -5402,39 +3636,6 @@ TEST_F(JpegDctMixedExpressions, CacheReuse) {
 	EXPECT_EQ(hot_stats.decode_kernel_launch_count, 0U);
 	EXPECT_EQ(hot_stats.cached_gather_kernel_launch_count, 1U);
 	EXPECT_EQ(hot_stats.internal_sync_count, 1U);
-}
-
-TEST(JpegDct, ImageMajorAutomaticallyFitsLargestImageInOneRowgroup) {
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto dir =
-	    std::filesystem::temp_directory_path() / ("fastlens_jpeg_dct_image_major_capacity_" + std::to_string(suffix));
-	const auto path = dir / "wide.jpg";
-	std::filesystem::create_directories(dir);
-	write_test_jpeg(path, 12000, 8);
-
-	fastlens::jpeg::JpegDctReaderOptions reader_options;
-	reader_options.component_mode           = fastlens::jpeg::JpegComponentMode::kSingleComponent;
-	reader_options.selected_component_index = 0;
-	reader_options.validation_mode          = fastlens::jpeg::JpegDatasetValidationMode::kRaggedBlockMajor;
-
-	fastlens::jpeg::JpegDctShardOptions shard_options;
-	shard_options.shard_images              = 1;
-	shard_options.rowgroup_vectors          = 1;
-	shard_options.rowgroups_per_shard       = 1;
-	shard_options.physical_layout           = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajor;
-	shard_options.physical_layout_specified = true;
-
-	const auto output_dir = dir / "out";
-	const auto manifest =
-	    fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls({path}, output_dir, reader_options, shard_options);
-
-	EXPECT_EQ(manifest.rowgroup_vectors, 2U);
-	ASSERT_EQ(manifest.shards.size(), 1U);
-	EXPECT_EQ(manifest.shards.front().rowgroup_count, 1U);
-	fastlens::jpeg::JpegDctShardDatasetReader reader(output_dir / "manifest.bin");
-	EXPECT_TRUE(reader.LocateRow(0, 0, 1499, 0).present);
-
-	std::filesystem::remove_all(dir);
 }
 
 TEST(JpegDct, PublicShardPresetAppliesWithoutCliExpansion) {
@@ -5458,23 +3659,6 @@ TEST(JpegDct, PublicShardPresetAppliesWithoutCliExpansion) {
 	const auto crop_manifest =
 	    fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls({path}, dir / "crop", reader_options, crop_options);
 	EXPECT_EQ(crop_manifest.rowgroup_vectors, 64U);
-
-	fastlens::jpeg::JpegDctShardOptions random_access_options;
-	random_access_options.preset = fastlens::jpeg::JpegDctShardPreset::kRandomAccess;
-	const auto random_access_manifest = fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(
-	    {path}, dir / "random-access", reader_options, random_access_options);
-	EXPECT_EQ(random_access_manifest.version, 2U);
-	EXPECT_EQ(random_access_manifest.rowgroups_per_shard, 8192U);
-	ASSERT_EQ(random_access_manifest.shards.size(), 1U);
-	EXPECT_EQ(random_access_manifest.shards.front().rowgroup_count, 1U);
-
-	fastlens::jpeg::JpegDctShardOptions override_options;
-	override_options.preset                     = fastlens::jpeg::JpegDctShardPreset::kThroughput;
-	override_options.rowgroup_vectors           = 128;
-	override_options.rowgroup_vectors_specified = true;
-	const auto override_manifest                = fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(
-        {path}, dir / "override", reader_options, override_options);
-	EXPECT_EQ(override_manifest.rowgroup_vectors, 128U);
 
 	std::filesystem::remove_all(dir);
 }

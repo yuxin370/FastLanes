@@ -11,7 +11,7 @@ different pipeline phases:
 - `--verify-workers`: coefficient-exact verifier workers, partitioned at
   manifest shard boundaries.
 
-`--threads N` remains a compatibility option. Used alone, it maps to both
+`--threads N` sets both
 layout and shard-decode threads. Combining it with a different explicit
 `--layout-threads` or `--shard-decode-threads` value is an error; values are
 never silently normalized.
@@ -23,16 +23,13 @@ thread counts do not multiply. The writer enforces both
 `shard_workers * max(shard_decode_threads, encoding_workers_per_shard) <= 256`
 before publishing output. The exact verifier has a separate hard maximum of
 32 workers. All phases join their workers and propagate failures before the
-transactional generation is published.
+store is published.
 
-Shard assignment and output commit remain deterministic. Changing any of the
-parallel controls must not change a shard FLS or metadata byte. The manifest
-itself contains its transactional generation directory name, so manifests
-from separate successful runs can differ even when every referenced artifact
-is byte-identical.
+Partition assignment and output are deterministic for the same ordered source
+JPEGs and writer options. Partition paths are `partitions/NNNNNN.container`;
+the manifest binds them to the canonical source-path order. Thread counts do
+not change the data format.
 
-The full ImageNet preparation wrapper defaults layout/decode to 32/4 and exact
-verification to 16. The current 100-JPEG canary favors 16 shard workers with
-2 encoding workers per shard over the tested 24x1, 24x2, and 32x1 variants,
-but a fresh canary under the intended machine load remains required before a
-new full-data run.
+Choose the total thread budget for the available CPU and memory capacity.
+The [Converter guide](../../docs/guides/CONVERSION.md#verification-and-parallelism)
+describes the public preparation defaults and memory tradeoffs.

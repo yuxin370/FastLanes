@@ -94,7 +94,7 @@ def organize_batch(y, cbcr):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--new-data", type=Path, required=True)
+    p.add_argument("--data", type=Path, required=True)
     p.add_argument("--count", type=int, default=50000)
     p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--model-threads", type=int, default=8)
@@ -108,7 +108,7 @@ def main():
     p.add_argument("--input-geometry", choices=["precomputed", "source512"], default="precomputed")
     p.add_argument("--crop-execution-mode", default="auto",
                    choices=["auto", "full-source-decode", "full-rowgroup-decode", "vector-range-read-selected-decode"])
-    p.add_argument("--native-runtime", choices=["legacy", "b6"], default="legacy")
+    p.add_argument("--native-runtime", choices=["standard", "b6"], default="standard")
     p.add_argument("--shards-per-activation", type=int, choices=[1, 2, 4], default=1)
     p.add_argument("--physical-prefix", action="store_true", help="calibration: use the first count stored images")
     p.add_argument("--warmup-batches", type=int, default=20)
@@ -125,11 +125,10 @@ def main():
     torch.set_num_threads(args.model_threads)
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
-    sys.path.insert(0, str(B.REPO / "build/fastlens/torch"))
+    sys.path.insert(0, str(Path(os.environ.get("FASTLENS_BUILD_DIR", B.REPO / "build")) / "fastlens/torch"))
     import _fastlens_direct_dct as native
 
-    root = args.new_data.resolve()
-    os.environ["FASTLENS_BLOCK_MAJOR_ACCESS_DIR"] = str(root / "geometry")
+    root = args.data.resolve()
     manifest = parse_manifest(root / "manifest.bin")
     if manifest["physical_layout"] != "dct-major/spatial-major-image-minor":
         raise ValueError("requires true spatial-major/image-minor storage")
@@ -181,7 +180,7 @@ def main():
     reader = native.DirectDctReader(str(root / "manifest.bin"))
     init_seconds = time.perf_counter() - started
     if not reader.initialization_stats["block_major_metadata_lazy"]:
-        raise RuntimeError("native block-major sidecars not active")
+        raise RuntimeError("native block-major metadata loading is not active")
 
     options = native_options(args.pushdown == "on", args.output_layout == "projected")
     if online:

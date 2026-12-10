@@ -66,7 +66,7 @@ def core_controls(output, env, preparation, timing_only=False):
             paths = [Path(s['fls_path']) for s in parse_manifest(source / 'manifest.bin')['shards']
                      if s['first_global_image_index'] < count]
             command = [sys.executable, 'fastlens/benchmarks/paper/shared/cnn_control.py', '--crop-size', '448',
-                       '--source-coefficients', '64', '--new-data', str(source),
+                       '--source-coefficients', '64', '--data', str(source),
                        '--input-geometry', 'source512', '--pushdown', 'off',
                        '--crop-execution-mode', 'vector-range-read-selected-decode',
                        '--output-layout', layout, '--native-runtime', 'b6',
@@ -141,8 +141,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--gpu', choices=('4090', 'H100'), nargs='+', default=('4090', 'H100'))
-    parser.add_argument('--experiments', choices=('core', 'locality', 'frequency'), nargs='+',
-                        default=('core', 'locality', 'frequency'))
+    parser.add_argument('--experiments', choices=('core', 'frequency'), nargs='+',
+                        default=('core', 'frequency'))
     parser.add_argument('--timing-only', action='store_true',
                         help='repeat core warmup and paired timing; retain the existing correctness and resource runs')
     parser.add_argument('--preparation', type=Path, help='prepared compression-control JSON, required for core')
@@ -167,7 +167,7 @@ def main():
             if experiment == 'core':
                 core_controls(output, env, preparation, timing_only=args.timing_only)
             else:
-                script = 'fastlens/benchmarks/paper/section_6_5_1/block_major_locality/locality_microbench.py' if experiment == 'locality' else 'fastlens/benchmarks/paper/section_6_4/projection_and_staging/projection_microbench.py'
+                script = 'fastlens/benchmarks/paper/section_6_4/projection_and_staging/projection_microbench.py'
                 output.mkdir(parents=True, exist_ok=False)
                 extra = ['--coefficients', *map(str, args.projection_coefficients)] if experiment == 'frequency' else []
                 run([sys.executable, script, '--gpu', gpu, '--output', str(output), *extra],

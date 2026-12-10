@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+from fastlens.format import MANIFEST, ENTRY, read_directory, read_region
 import concurrent.futures as cf
 import json
 import os
@@ -51,9 +53,9 @@ def available_cpus():
     return cores
 
 
-def encode_shard(pool, entries, base, workers, threads, layout):
+def encode_shard(pool, entries, base, workers, threads, partition_id, first_image, source_digest):
     start = time.perf_counter()
-    process = subprocess.Popen([str(BRIDGE), "encode-block" if layout == "block-major" else "encode", str(base), str(len(entries)), str(threads), str(B.GRID)],
+    process = subprocess.Popen([str(BRIDGE), "encode-block", str(base), str(len(entries)), str(threads), str(B.GRID), str(partition_id), str(first_image), source_digest],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     chunks = [entries[i:i+4] for i in range(0, len(entries), 4)]
     pending = {}
@@ -61,7 +63,7 @@ def encode_shard(pool, entries, base, workers, threads, layout):
     generation_seconds = source_bytes = 0
     try:
         for index in range(len(chunks)):
-            while submitted < min(len(chunks), index + 2):
+            while submitted < min(len(chunks), index + max(2, workers)):
                 pending[submitted] = pool.submit(produce, chunks[submitted])
                 submitted += 1
             data, elapsed, size = pending.pop(index).result()
@@ -82,7 +84,7 @@ def encode_shard(pool, entries, base, workers, threads, layout):
     stats.update(wall_seconds=time.perf_counter()-start, generation_worker_seconds=generation_seconds,
                  source_bytes=source_bytes, workers=workers, encoding_threads=threads,
                  images_per_second=len(entries)/(time.perf_counter()-start))
-    stats["metadata_bytes"] = base.with_suffix(".meta.bin").stat().st_size
+    stats["metadata_bytes"] = read_directory(base.with_suffix(".container"))[2][1]
     base.with_suffix(".json").write_text(json.dumps(stats, indent=2))
     base.with_suffix(".failed.json").unlink(missing_ok=True)
     return stats
@@ -95,7 +97,7 @@ def main():
     parser.add_argument("--encoding-threads", type=int, default=8)
     parser.add_argument("--shard-workers", type=int, default=1)
     parser.add_argument("--shard-images", type=int, default=512)
-    parser.add_argument("--layout", choices=["compact", "block-major"], default="compact")
+    parser.add_argument("--layout", choices=["block-major"], default="block-major")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     workers = args.workers or max(1, available_cpus()-args.encoding_threads*args.shard_workers)
@@ -119,6 +121,8 @@ def main():
     if (root / "samples.json").exists() and json.loads((root / "samples.json").read_text()) != entries:
         raise ValueError("resume sample IDs/order differ from existing data version")
     (root / "samples.json").write_text(json.dumps(entries, indent=2))
+    (root / "partitions").mkdir(exist_ok=True)
+    source_digest = hashlib.sha256("".join(str(Path(e["path"]).resolve()) + "\n" for e in entries).encode()).hexdigest()
     start = time.perf_counter()
     stats, bases = [], []
     reused = 0
@@ -132,7 +136,7 @@ def main():
             submitted = 0
             for shard, first in enumerate(shards):
                 while submitted < min(len(shards), shard + args.shard_workers):
-                    base = root / f"shard_{submitted:06d}"
+                    base = root / "partitions" / f"{submitted:06d}"
                     begin = shards[submitted]
                     group = entries[begin:begin+args.shard_images]
                     if base.with_suffix(".json").exists():
@@ -141,20 +145,30 @@ def main():
                             raise ValueError("resume shard sample count differs")
                         if (result.get("physical_layout") == "dct-major/spatial-major-image-minor") != (args.layout == "block-major"):
                             raise ValueError("resume physical layout differs")
-                        if not base.with_suffix(".fls").is_file() or not base.with_suffix(".meta.bin").is_file():
+                        if not base.with_suffix(".container").is_file():
                             raise ValueError("completed shard files are missing")
                         reused += len(group)
                         done = cf.Future()
                         done.set_result(result)
                         pending[submitted] = done
                     else:
-                        pending[submitted] = dispatch.submit(encode_shard, pool, group, base, workers, args.encoding_threads, args.layout)
+                        pending[submitted] = dispatch.submit(encode_shard, pool, group, base, workers, args.encoding_threads, submitted, begin, source_digest)
                     submitted += 1
                 result = pending.pop(shard).result()
                 stats.append(result)
-                bases.append(f"shard_{shard:06d}")
+                bases.append(root / "partitions" / f"{shard:06d}.container")
                 # Commit only the completed contiguous prefix; completion order is not image order.
-                subprocess.run([str(BRIDGE), "merge-block" if args.layout == "block-major" else "merge", str(root), *bases], check=True)
+                manifest = bytearray(MANIFEST.pack(b"FLXMAN01", len(bases), sum(s["images"] for s in stats), bytes.fromhex(source_digest)))
+                first_image = 0
+                for pid, member in enumerate(bases):
+                    geometry = read_directory(member)[3]
+                    head = read_region(member, geometry[0], 216)
+                    if head[32:64] != bytes.fromhex(source_digest):
+                        raise ValueError("partition source order differs from requested inputs")
+                    manifest.extend(ENTRY.pack(pid, first_image, stats[pid]["images"], member.stat().st_size, geometry[1]))
+                    first_image += stats[pid]["images"]
+                (root / "manifest.bin.tmp").write_bytes(manifest)
+                (root / "manifest.bin.tmp").replace(root / "manifest.bin")
                 print(json.dumps(dict(shard=shard, completed_images=sum(s["images"] for s in stats), **result)), flush=True)
     labels = dict(format="galp_rgbnomore_label_map_v1", image_count=len(entries),
                   index_file=str(B.DEFAULT_INDEX_CSV), input_dir=str(B.DEFAULT_DATA_ROOT / "val"),
@@ -175,7 +189,7 @@ def main():
                   shard_workers=args.shard_workers,
                   parent_peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                   child_peak_rss_kib=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
-                  total_disk_bytes=sum(p.stat().st_size for p in root.iterdir() if p.is_file()),
+                  total_disk_bytes=sum(p.stat().st_size for p in root.rglob("*") if p.is_file()),
                   shards=stats)
     (root / "generation.json").write_text(json.dumps(result, indent=2))
     print(json.dumps({k:v for k,v in result.items() if k != "shards"}, indent=2))

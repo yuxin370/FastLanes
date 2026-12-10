@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Run the FLS metadata analyzer over canonical shard_NNNNNN.fls files."""
+"""Analyze DCT FLS descriptors and embedded sections in release v1 containers."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import re
 import subprocess
 from pathlib import Path
 from typing import Any
 
 
-SHARD_PATTERN = re.compile(r"shard_[0-9]{6}\.fls")
+from fastlens.format import parse_manifest
 
 
 def main() -> int:
@@ -24,9 +23,8 @@ def main() -> int:
         default=Path("build/fastlens/tools/metadata/fastlens_fls_metadata_tool"),
     )
     args = parser.parse_args()
-    shards = sorted(path for path in args.input_dir.iterdir() if SHARD_PATTERN.fullmatch(path.name))
-    if not shards:
-        parser.error("input directory contains no canonical shard_NNNNNN.fls files")
+    manifest = parse_manifest(args.input_dir / "manifest.bin")
+    shards = [Path(shard["fls_path"]) for shard in manifest["shards"]]
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     commands: list[dict[str, Any]] = []
@@ -80,13 +78,13 @@ def main() -> int:
             "expression_results": sum_path("table_descriptor", "counts", "expression_results"),
             "segment_descriptors": sum_path("table_descriptor", "counts", "segment_descriptors"),
             "compact_v2_projected_bytes": projected_bytes,
-            "descriptor_fraction_of_fls": descriptor_bytes / file_bytes,
+            "descriptor_fraction_of_container": descriptor_bytes / file_bytes,
             "compact_v2_projected_descriptor_reduction": 1.0 - projected_bytes / descriptor_bytes,
             "compact_v2_projected_file_reduction": (descriptor_bytes - projected_bytes) / file_bytes,
         },
-        "sidecar_meta_bin_bytes": sum(
-            path.stat().st_size for path in args.input_dir.glob("shard_*.meta.bin") if path.is_file()
-        ),
+        "jpeg_configuration_bytes": sum(s["metadata_file_size"] for s in manifest["shards"]),
+        "geometry_bytes": sum(s["geometry_file_size"] for s in manifest["shards"]),
+        "block_group_fls_bytes": sum(s["block_group_file_size"] for s in manifest["shards"]),
         "per_shard": analyses,
     }
     (args.output_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")

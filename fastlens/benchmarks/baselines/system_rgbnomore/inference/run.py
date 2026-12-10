@@ -46,8 +46,8 @@ DEFAULT_DATA_ROOT = DEFAULT_E2E_V3_ROOT / "imagenet_512"
 DEFAULT_INDEX_CSV = DEFAULT_E2E_DATA_ROOT / "indexbase_val.csv"
 DEFAULT_CHECKPOINT_DIR = DEFAULT_E2E_DATA_ROOT / "checkpoints"
 DEFAULT_COMPRESSED_ROOT = REPO_ROOT / "fastlens/data/compressed"
-DEFAULT_FASTLENS_MANIFEST = DEFAULT_COMPRESSED_ROOT / "imagenet512_val_compact_v3/manifest.bin"
-DEFAULT_FASTLENS_LABEL_MAP = DEFAULT_COMPRESSED_ROOT / "imagenet512_val_compact_v3/labels.json"
+DEFAULT_FASTLENS_MANIFEST = DEFAULT_COMPRESSED_ROOT / "imagenet512_val_release_v1/manifest.bin"
+DEFAULT_FASTLENS_LABEL_MAP = DEFAULT_COMPRESSED_ROOT / "imagenet512_val_release_v1/labels.json"
 DEFAULT_BINDING_DIR = REPO_ROOT / "build/fastlens/torch"
 DEFAULT_BENCHMARK_PYTHON = (Path(sys.executable))
 
@@ -271,10 +271,8 @@ def _build_contract(args: argparse.Namespace, output_dir: Path) -> tuple[dict[st
     device = normalize_device(args.device)
     device_id = int(device.split(":", 1)[1]) if device.startswith("cuda:") else 0
     fastlens_manifest_fingerprint = fingerprint_file(fastlens_manifest)
-    manifest_header = fastlens_manifest.read_bytes()[:12]
-    if len(manifest_header) != 12 or manifest_header[:8] != b"GJDCTSH1":
-        raise ValueError(f"unexpected FASTLENS shard manifest format: {fastlens_manifest}")
-    fastlens_manifest_version = int.from_bytes(manifest_header[8:12], "little")
+    from fastlens.format import read_manifest
+    fastlens_manifest_version = read_manifest(fastlens_manifest)["version"]
     fastlens_payload_fingerprints: list[dict[str, Any]] = []
     fastlens_vector_bundle_fingerprints: list[dict[str, Any]] = []
     fastlens_payload_cache: Path | None = None
@@ -422,8 +420,6 @@ def _build_contract(args: argparse.Namespace, output_dir: Path) -> tuple[dict[st
             "policy": model_gate_contract["policy"],
             "galp": {
                 **model_gate_contract["targets"],
-                "image_major_manifest_minimum_version": 2,
-                "manifest_v2_rowgroups_per_image": 1,
                 "worksets_per_batch": 1,
                 "internal_syncs_per_batch": 0,
                 "async_planless_completion_batches_per_batch": 1,

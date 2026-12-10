@@ -1,5 +1,6 @@
-# Image-major encoding comparison
+# Historical Image-major encoding comparison
 
+The old writers and comparison runners have been removed in release v1.
 These measurements retain the one-image-per-rowgroup encoding (manifest v2).
 The tiled encoding (manifest v3) reduces selected payload for some crops, but
 did not improve throughput in these tests. This is a comparison of the current
@@ -29,7 +30,7 @@ for the paper's Block-major versus tiled Image-major measurements.
 
 ## End-to-end pipeline
 
-The [acceptance tool](../../../tools/jpeg_dct/compact_v3_acceptance.py) ran five
+The pre-release acceptance tool ran five
 fresh processes per variant in alternating A/B order. Each process measured two
 256-batch traversals, without warmup, using the ViT-Ti DCT model in FP32 and
 `ResizedCenterCrop_DCT(32,28)`. The CSV's `cold` means the first traversal;
@@ -46,20 +47,9 @@ and variability acceptance gates failed (per-variant throughput CV 7–13%).
 The noisy pipeline run alone cannot establish the size of a stable regression.
 It is not a native crop-pushdown measurement: native payload ratios were 1.0.
 
-After preparing matched contracts and validation records as described by the
-[acceptance tool guide](../../../tools/README.md), run:
-
-```bash
-python fastlens/tools/jpeg_dct/compact_v3_acceptance.py run-ab \
-  --contract-a "$CONTRACT_A" --contract-b "$CONTRACT_B" \
-  --validation-a "$VALIDATION_A" --validation-b "$VALIDATION_B" \
-  --output-dir "$HOME/tmp/image-major-pipeline" --legs 10
-```
-
 ## Native crop requests
 
-[crop_compare.py](crop_compare.py) preserves the original measurement loop with
-input/output paths exposed as arguments. It measures synchronous native int16
+The original measurement loop measured synchronous native int16
 DCT read/decode/gather to GPU, without a model, resize or dequantization. Each
 fresh process performs one full warmup traversal and one measured traversal.
 Five trials reverse A/B order and rotate the requests. Files are warmed into the
@@ -87,15 +77,3 @@ matched an independent CPU coordinate selection from full-image v2 coefficients
 exactly. Source-to-DCT correctness is covered by the pipeline validation above.
 
 With the two native datasets and the shared pipeline sample manifest available:
-
-```bash
-OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 OPENBLAS_NUM_THREADS=8 \
-python fastlens/benchmarks/development/image_major_comparison/crop_compare.py \
-  --manifest-a "$IMAGE_ROWGROUP_MANIFEST" \
-  --manifest-b "$TILED_MANIFEST" \
-  --sample-manifest "$SAMPLE_MANIFEST" \
-  --output-dir "$HOME/tmp/image-major-crops"
-```
-
-Select an idle NVIDIA GPU with `CUDA_VISIBLE_DEVICES`. The output directory must
-be new; outputs include validation, individual trials and `summary.json`.

@@ -63,7 +63,7 @@ class OnlineCropTest(unittest.TestCase):
         if not torch.cuda.is_available():
             self.skipTest("CUDA device is not available")
         repo = Path(__file__).resolve().parents[4]
-        root = repo / "fastlens/data/compressed/imagenet512_val_block_major"
+        root = repo / "fastlens/data/compressed/imagenet512_val_release_v1"
         if not (root / "manifest.bin").exists():
             self.skipTest("source512 ImageNet fixture is not available")
         torch.set_num_threads(1)  # evaluate route J's worker setting
@@ -77,44 +77,43 @@ class OnlineCropTest(unittest.TestCase):
         # Three prefix regressions and the sample whose Top-1 changed. Read one
         # image at a time, without activating a whole shard or loading a model.
         reference = SourceReference(self.upstream, 112)
-        with patch.dict(os.environ, FASTLENS_BLOCK_MAJOR_ACCESS_DIR=str(root / "geometry")):
-            reader = native.DirectDctReader(str(root / "manifest.bin"))
-            for image_id in (0, 1, 2, 22858):
-                with self.subTest(image_id=image_id):
-                    position = next(i for i, s in enumerate(entries) if s["galp_image_id"] == image_id)
-                    q, tables = read_source_jpeg(entries[position]["path"])
-                    expected = torch.stack(reference(q, tables)).round().clamp(-32768, 32767)
-                    options = apply_b6_runtime(source_options(dict(
-                        layout="transformed_dct_grid", enable_planless_execution=True,
-                        cache_capacity_mib=0, plan_cache_capacity=0,
-                        grid_transform=dict(y_output_width_blocks=112, y_output_height_blocks=112,
-                                            cbcr_output_width_blocks=112, cbcr_output_height_blocks=112,
-                                            clamp_min=-32768, clamp_max=32767, output_dtype="float32",
-                                            dequantize=True)), "vector-range-read-selected-decode"))
-                    batch = reader.read_prefetched(reader.prefetch_batch(
-                        [position], transforms=[dict(crop=CROP, horizontal_flip=False)], **options))
-                    actual = torch.cat((batch.y[0], batch.cbcr[0])).flatten(-2).cpu()
-                    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
-                    del batch
-                    # Exercise direct projection independently of grid materialization.
-                    # Interleave components and select multiple frequencies so
-                    # projected stores exercise both phase and channel ordering.
-                    options["grid_transform"]["output_channels"] = [
-                        [0, 8, .5, 4.], [1, 0, -1., 2.], [0, 63, 2., 8.], [2, 17, -2., 4.]]
-                    batch = reader.read_prefetched(reader.prefetch_batch(
-                        [position], transforms=[dict(crop=CROP, horizontal_flip=False)], **options))
-                    projected = torch.stack(((expected[0, ..., 8] - .5) / 4.,
-                                             (expected[1, ..., 0] + 1.) / 2.,
-                                             (expected[0, ..., 63] - 2.) / 8.,
-                                             (expected[2, ..., 17] + 2.) / 4.))
-                    torch.testing.assert_close(batch.projected[0].cpu(), projected, atol=0, rtol=0)
-                    del batch
+        reader = native.DirectDctReader(str(root / "manifest.bin"))
+        for image_id in (0, 1, 2, 22858):
+            with self.subTest(image_id=image_id):
+                position = next(i for i, s in enumerate(entries) if s["galp_image_id"] == image_id)
+                q, tables = read_source_jpeg(entries[position]["path"])
+                expected = torch.stack(reference(q, tables)).round().clamp(-32768, 32767)
+                options = apply_b6_runtime(source_options(dict(
+                    layout="transformed_dct_grid", enable_planless_execution=True,
+                    cache_capacity_mib=0, plan_cache_capacity=0,
+                    grid_transform=dict(y_output_width_blocks=112, y_output_height_blocks=112,
+                                        cbcr_output_width_blocks=112, cbcr_output_height_blocks=112,
+                                        clamp_min=-32768, clamp_max=32767, output_dtype="float32",
+                                        dequantize=True)), "vector-range-read-selected-decode"))
+                batch = reader.read_prefetched(reader.prefetch_batch(
+                    [position], transforms=[dict(crop=CROP, horizontal_flip=False)], **options))
+                actual = torch.cat((batch.y[0], batch.cbcr[0])).flatten(-2).cpu()
+                torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+                del batch
+                # Exercise direct projection independently of grid materialization.
+                # Interleave components and select multiple frequencies so
+                # projected stores exercise both phase and channel ordering.
+                options["grid_transform"]["output_channels"] = [
+                    [0, 8, .5, 4.], [1, 0, -1., 2.], [0, 63, 2., 8.], [2, 17, -2., 4.]]
+                batch = reader.read_prefetched(reader.prefetch_batch(
+                    [position], transforms=[dict(crop=CROP, horizontal_flip=False)], **options))
+                projected = torch.stack(((expected[0, ..., 8] - .5) / 4.,
+                                         (expected[1, ..., 0] + 1.) / 2.,
+                                         (expected[0, ..., 63] - 2.) / 8.,
+                                         (expected[2, ..., 17] + 2.) / 4.))
+                torch.testing.assert_close(batch.projected[0].cpu(), projected, atol=0, rtol=0)
+                del batch
 
     def test_bounded_pipeline_delivers_projected_ranges_on_consumer_stream(self):
         if not torch.cuda.is_available():
             self.skipTest("CUDA device is not available")
         repo = Path(__file__).resolve().parents[4]
-        root = repo / "fastlens/data/compressed/imagenet512_val_block_major"
+        root = repo / "fastlens/data/compressed/imagenet512_val_release_v1"
         if not (root / "manifest.bin").exists():
             self.skipTest("source512 ImageNet fixture is not available")
         sys.path.insert(0, str(repo / "build/fastlens/torch"))
@@ -128,25 +127,24 @@ class OnlineCropTest(unittest.TestCase):
         # Nonconsecutive/duplicate images and a tail exercise delivery ownership.
         ids = [2, 0, 2]
         transforms = [dict(crop=CROP, horizontal_flip=(i == 1)) for i in range(len(ids))]
-        with patch.dict(os.environ, FASTLENS_BLOCK_MAJOR_ACCESS_DIR=str(root / "geometry")):
-            reader = native.DirectDctReader(str(root / "manifest.bin"))
-            reference = reader.read_prefetched(reader.prefetch_batch(ids, transforms=transforms, **options))
-            expected = reference.projected.cpu()
-            del reference
-            with closing(reader.pipeline_batch_options(**options, output_batch_images=2)) as pipeline:
-                pipeline.reset([ids] * 3, transforms_by_batch=[transforms] * 3)
-                stream = torch.cuda.Stream()
-                for _ in range(3):
-                    batch = next(pipeline)
-                    with torch.cuda.stream(stream):
-                        first = batch.projected_range(0, 2).clone()
-                        tail = batch.projected_range(2, 1).clone()
-                    stream.synchronize()
-                    torch.testing.assert_close(torch.cat((first, tail)).cpu(), expected, atol=0, rtol=0)
-                    with self.assertRaises(IndexError):
-                        batch.projected_range(2, 2)
-                    del batch, first, tail
-                self.assertLessEqual(pipeline._native_state_for_test["peak_live_output_slots"], 2)
+        reader = native.DirectDctReader(str(root / "manifest.bin"))
+        reference = reader.read_prefetched(reader.prefetch_batch(ids, transforms=transforms, **options))
+        expected = reference.projected.cpu()
+        del reference
+        with closing(reader.pipeline_batch_options(**options, output_batch_images=2)) as pipeline:
+            pipeline.reset([ids] * 3, transforms_by_batch=[transforms] * 3)
+            stream = torch.cuda.Stream()
+            for _ in range(3):
+                batch = next(pipeline)
+                with torch.cuda.stream(stream):
+                    first = batch.projected_range(0, 2).clone()
+                    tail = batch.projected_range(2, 1).clone()
+                stream.synchronize()
+                torch.testing.assert_close(torch.cat((first, tail)).cpu(), expected, atol=0, rtol=0)
+                with self.assertRaises(IndexError):
+                    batch.projected_range(2, 2)
+                del batch, first, tail
+            self.assertLessEqual(pipeline._native_state_for_test["peak_live_output_slots"], 2)
 
     def test_multi_shard_activation_preserves_noncontiguous_ids_and_tail(self):
         from fastlens.benchmarks.dct_models.evaluate_shards import activation_groups

@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from fastlens import annotations, cli
+from fastlens.format import read_directory
 
 
 class NativeCliFixture(unittest.TestCase):
@@ -77,19 +78,8 @@ class NativeCliTests(NativeCliFixture):
         self.assertEqual(cli.main(['inspect', str(self.output)]), 0)
         self.assertEqual(self.verify().returncode, 0)
         parsed = describe_store(self.output)
-        self.assertEqual(parsed['manifest_header']['22'], 4)
+        self.assertEqual(parsed['manifest_header']['12'], 4)
 
-    def test_image_major_writer_matches_documented_binary_fields(self):
-        from fastlens.tests.test_binary_spec import describe_store
-        output = self.root / 'image-major'
-        result = subprocess.run([sys.executable, '-B', '-m',
-                                 'fastlens.benchmarks.baselines.system_rgbnomore.dataset.prepare_dataset',
-                                 '--tool', str(self.tools[cli.TOOL_NAMES[0]]), '--input-dir', str(self.source),
-                                 '--out-dir', str(output), '--physical-layout', 'image-major-vector-rowgroups',
-                                 '--limit', '1', '--expected-image-size', '32', '--expected-image-count', '1',
-                                 '--validate-sample-images', '0'], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(describe_store(output)['manifest_header']['22'], 1)
 
     def test_payload_crc_survives_relocation_and_detects_accidental_damage(self):
         self.assertEqual(self.convert(extra=('--record-payload-crc',)), 0)
@@ -106,7 +96,7 @@ class NativeCliTests(NativeCliFixture):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(args), 0)
         self.assertEqual(cli.inspect_standard_store(moved, self.tools[cli.TOOL_NAMES[1]])['core_storage_bytes'], base)
-        payload = moved / 'partitions/000000.fls'
+        payload = moved / 'partitions/000000.container'
         original = payload.read_bytes()
         damaged = bytearray(original)
         damaged[24] ^= 1
@@ -183,14 +173,12 @@ class NativeCliTests(NativeCliFixture):
         self.assertEqual(info["shard_count"], 2)
         self.assertEqual(info["manifest_version"], 1)
         self.assertTrue(info["index"]["compatible"])
-        self.assertEqual({path.name for path in moved.iterdir()}, {"manifest.bin", "partitions", "geometry", "conversion"})
+        self.assertEqual({path.name for path in moved.iterdir()}, {"manifest.bin", "partitions", "conversion"})
         self.assertEqual({path.name for path in (moved / "partitions").iterdir()},
-                         {"000000.fls", "000000.images.bin", "000001.fls", "000001.images.bin"})
-        for field, pattern in (("coefficient", "*.fls"), ("metadata", "*.images.bin")):
-            paths = list(moved.rglob(pattern))
-            self.assertEqual(info[f"{field}_file_count"], len(paths))
-            self.assertEqual(info[f"{field}_bytes"], sum(path.stat().st_size for path in paths))
-        self.assertEqual(info["index_file_count"], 3)
+                         {"000000.container", "000000.container", "000001.container", "000001.container"})
+        paths = list(moved.rglob("*.container"))
+        self.assertEqual(info["container_file_count"], len(paths))
+        self.assertEqual(info["container_bytes"], sum(path.stat().st_size for path in paths))
         report = json.loads((moved / cli.REPORT_NAME).read_text())
         self.assertEqual(external.read_bytes(), (moved / cli.REPORT_NAME).read_bytes())
         self.assertEqual(report["original_jpeg_bytes"], sum(path.stat().st_size for path in self.paths))
@@ -272,22 +260,22 @@ class NativeCliTests(NativeCliFixture):
         wrong = self.root / "wrong.txt"
         wrong.write_text("\n".join(str(path) for path in reversed(self.paths)) + "\n")
         self.assertNotEqual(self.verify(wrong).returncode, 0)
-        fls = next(self.output.rglob("*.fls"))
+        fls = next(self.output.rglob("*.container"))
         fls.write_bytes(b"corrupt")
         self.assertNotEqual(self.verify().returncode, 0)
 
     def test_index_and_verification_failure_never_publish(self):
         original = cli.run_native
-        for failing in ("Store layout", "Geometry index", "Exact DCT verification"):
+        for failing in ("Exact DCT verification",):
             def fail(command, log, phase):
                 if phase == failing:
                     if phase == "Exact DCT verification":
                         # Corrupt the actual native dataset before calling the verifier.
-                        next(log.parent.rglob("*.fls")).write_bytes(b"broken")
+                        next(log.parent.rglob("*.container")).write_bytes(b"broken")
                     else:
                         if phase == "Store layout":
                             original(command, log, phase)
-                            self.assertTrue((log.parent / "partitions/000000.fls").exists())
+                            self.assertTrue((log.parent / "partitions/000000.container").exists())
                         raise cli.ConversionError("injected index failure")
                 original(command, log, phase)
             with self.subTest(phase=failing), patch.object(cli, "run_native", side_effect=fail), self.assertRaises(cli.ConversionError):
@@ -295,30 +283,21 @@ class NativeCliTests(NativeCliFixture):
             self.assertFalse(self.output.exists())
             self.assertEqual(list(self.root.glob(".*fastlens-staging-*")), [])
 
-    def test_inspect_missing_and_incompatible_index(self):
+    def test_inspect_missing_and_corrupt_container(self):
         self.convert()
-        index = self.output / "geometry"
-        for path in (index / "index.bin", index / "000000.bin"):
-            original = path.read_bytes()
-            for corrupted in (None, original[:-1] + bytes([original[-1] ^ 1])):
-                with self.subTest(path=path.name, missing=corrupted is None):
-                    if corrupted is None:
-                        path.unlink()
-                    else:
-                        path.write_bytes(corrupted)
-                    with self.assertRaisesRegex(cli.ConversionError, "inspection failed"):
-                        cli.native_inspect(self.output, self.tools[cli.TOOL_NAMES[1]])
-                    # This mode constructs the native Reader, unlike the
-                    # streaming full verifier which does not use the index.
-                    result = subprocess.run([
-                        str(self.tools[cli.TOOL_NAMES[0]]), "--verify-manifest", str(self.output / "manifest.bin"),
-                        "--image-index", "0", str(self.paths[0]),
-                    ], capture_output=True, text=True)
-                    # Descriptor contents are validated lazily by selective
-                    # reads (covered by the GPU test), not CPU materialization.
-                    if corrupted is None or path.name == "index.bin":
-                        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                    path.write_bytes(original)
+        path = self.output / "partitions/000000.container"
+        original = path.read_bytes()
+        geometry = read_directory(path)[3][0]
+        damaged = bytearray(original)
+        damaged[geometry+215] ^= 1
+        for data in (None, bytes(damaged)):
+            if data is None:
+                path.unlink()
+            else:
+                path.write_bytes(data)
+            with self.assertRaisesRegex(cli.ConversionError, "inspection failed"):
+                cli.native_inspect(self.output, self.tools[cli.TOOL_NAMES[1]])
+            path.write_bytes(original)
 
     def test_conversion_records_are_optional_for_inspect_and_labels(self):
         self.convert(directory=True, extra=("--shuffle-seed", "42"))
@@ -335,67 +314,39 @@ class NativeCliTests(NativeCliFixture):
 
     def test_inspect_requires_valid_order_binding_and_matching_sources(self):
         self.convert()
-        digest = self.output / annotations.SOURCE_ORDER
-        original = digest.read_bytes()
-        for value in (None, b"", b"g" * 64, b"0" * 63):
-            with self.subTest(value=value):
-                if value is None:
-                    digest.unlink()
-                else:
-                    digest.write_bytes(value)
-                with self.assertRaises((OSError, ValueError)):
-                    cli.inspect_standard_store(self.output, self.tools[cli.TOOL_NAMES[1]])
-                digest.write_bytes(original)
+        manifest = self.output / "manifest.bin"
+        original = manifest.read_bytes()
+        changed = bytearray(original)
+        changed[20] ^= 1
+        manifest.write_bytes(changed)
+        with self.assertRaisesRegex(cli.ConversionError, "source-order"):
+            cli.inspect_standard_store(self.output, self.tools[cli.TOOL_NAMES[1]])
+        manifest.write_bytes(original)
         sources = self.output / "conversion/sources.txt"
         sources.write_text("".join(f"{path}\n" for path in reversed(self.paths)))
-        with self.assertRaisesRegex(cli.ConversionError, "physical source order"):
+        with self.assertRaisesRegex(cli.ConversionError, "manifest|physical source order"):
             cli.inspect_standard_store(self.output, self.tools[cli.TOOL_NAMES[1]])
 
-    def test_paper_and_cli_core_sizes_exclude_auxiliary_files_and_require_geometry(self):
-        from fastlens.benchmarks.paper.section_6_3.storage.storage import standard_store_indexes, measured_files
-
+    def test_paper_and_cli_count_containers_once(self):
+        from fastlens.benchmarks.paper.section_6_3.storage.storage import standard_store_indexes
         self.convert()
-        tool = self.tools[cli.TOOL_NAMES[1]]
-        before = cli.inspect_standard_store(self.output, tool)
-        for member in ("geometry/build.json", "geometry/cache.bin", "partitions/notes.txt"):
-            (self.output / member).write_text("auxiliary data")
+        before = cli.inspect_standard_store(self.output, self.tools[cli.TOOL_NAMES[1]])
+        (self.output / "partitions/notes.txt").write_text("auxiliary")
         indexes, core_bytes = standard_store_indexes(self.output / "manifest.bin")
-        self.assertEqual(core_bytes, before["core_storage_bytes"])
-        self.assertIn(self.output / annotations.SOURCE_ORDER, indexes)
-        measured_core = sum(row["logical_bytes"] for row in measured_files(indexes)) + sum(
-            before[key] for key in ("manifest_bytes", "coefficient_bytes", "metadata_bytes"))
-        self.assertEqual(core_bytes, measured_core)
+        self.assertEqual(indexes, [])
+        self.assertEqual(core_bytes, before["manifest_bytes"] + before["container_bytes"])
         self.assertGreater(cli.stored_bytes(self.output), core_bytes)
-        for member in ("geometry/index.bin", "geometry/000000.bin", annotations.SOURCE_ORDER):
-            path = self.output / member
-            data = path.read_bytes()
-            path.unlink()
-            with self.subTest(member=member), self.assertRaises((cli.ConversionError, OSError)):
-                standard_store_indexes(self.output / "manifest.bin")
-            path.write_bytes(data)
 
-    def test_standard_store_contract_is_separate_from_native_manifest_reading(self):
+    def test_manifest_partition_ranges_are_checked(self):
         self.convert()
         manifest = self.output / "manifest.bin"
         original = manifest.read_bytes()
-        # The generic native reader still supports safe, nonstandard member paths.
-        (self.output / "partitions").rename(self.output / "native-set")
-        manifest.write_bytes(original.replace(b"partitions/", b"native-set/"))
-        self.assertEqual(self.verify().returncode, 0)
-        with self.assertRaisesRegex(cli.ConversionError, "nonstandard Store"):
-            cli.native_inspect(self.output, self.tools[cli.TOOL_NAMES[1]])
-        (self.output / "native-set").rename(self.output / "partitions")
-        # Check ranges through manifest-only inspection, before index bindings.
-        for fmt, offset, value in (("I", 34, 1), ("Q", 38, 1), ("I", 46, 0),
-                                   ("I", 46, 4), ("Q", 22, 4)):
+        for fmt, offset, value in (("I", 52, 1), ("Q", 56, 1), ("I", 64, 0), ("I", 64, 4), ("Q", 12, 4)):
             changed = bytearray(original)
             struct.pack_into("<" + fmt, changed, offset, value)
             manifest.write_bytes(changed)
-            result = subprocess.run([str(self.tools[cli.TOOL_NAMES[1]]), "--inspect-manifest", str(manifest)],
-                                    capture_output=True, text=True)
-            with self.subTest(offset=offset, value=value):
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Store", result.stderr)
+            with self.assertRaises(cli.ConversionError):
+                cli.native_inspect(self.output, self.tools[cli.TOOL_NAMES[1]])
         manifest.write_bytes(original)
 
     def test_annotations_cannot_be_copied_between_different_physical_orders(self):
@@ -411,12 +362,12 @@ class NativeCliTests(NativeCliFixture):
         self.output = self.root / "reversed-store"
         self.listing.write_text("".join(f"{path}\n" for path in reversed(self.paths)))
         self.convert(extra=options)
-        self.assertEqual((first / "manifest.bin").read_bytes(), (self.output / "manifest.bin").read_bytes())
+        self.assertNotEqual((first / "manifest.bin").read_bytes(), (self.output / "manifest.bin").read_bytes())
         self.assertEqual([row["label"] for row in annotations.load_annotations(self.output)[0]], [2, 1, 0])
         shutil.rmtree(self.output / "conversion")
         shutil.rmtree(self.output / "annotations")
         shutil.copytree(first / "annotations", self.output / "annotations")
-        with self.assertRaisesRegex(ValueError, "physical source order"):
+        with self.assertRaisesRegex(ValueError, "manifest|physical source order"):
             annotations.load_annotations(self.output)
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors):
@@ -446,19 +397,8 @@ class NativeCliTests(NativeCliFixture):
         self.convert()
         manifest = self.output / "manifest.bin"
         original = manifest.read_bytes()
-        member = b"partitions/000000.fls"
-        encoded = struct.pack("<I", len(member)) + member
-        for target in (str(self.output / "partitions/000000.fls"), "../outside.fls"):
-            value = target.encode()
-            manifest.write_bytes(original.replace(encoded, struct.pack("<I", len(value)) + value))
-            with self.subTest(target=target), self.assertRaisesRegex(cli.ConversionError, "unsafe"):
-                cli.native_inspect(self.output, self.tools[cli.TOOL_NAMES[1]])
-            result = self.verify()
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("unsafe", result.stderr)
-        manifest.write_bytes(original)
-        partition = self.output / "partitions/000000.fls"
-        outside = self.root / "outside.fls"
+        partition = self.output / "partitions/000000.container"
+        outside = self.root / "outside.container"
         partition.rename(outside)
         partition.symlink_to(outside)
         with self.assertRaisesRegex(cli.ConversionError, "escapes"):
@@ -468,12 +408,12 @@ class NativeCliTests(NativeCliFixture):
         outside.rename(partition)
         # A valid-looking manifest edit still invalidates the geometry binding.
         changed = bytearray(original)
-        changed[14] ^= 1  # rowgroup_vectors, keeping the manifest parseable
+        changed[20] ^= 1  # source-order binding
         manifest.write_bytes(changed)
         with self.assertRaisesRegex(cli.ConversionError, "inspection failed"):
             cli.native_inspect(self.output, self.tools[cli.TOOL_NAMES[1]])
         manifest.write_bytes(original)
-        first, second = self.output / "partitions/000000.images.bin", self.output / "partitions/000001.images.bin"
+        first, second = self.output / "partitions/000000.container", self.output / "partitions/000001.container"
         first_data, second_data = first.read_bytes(), second.read_bytes()
         first.write_bytes(second_data)
         second.write_bytes(first_data)
@@ -494,44 +434,26 @@ class NativeCliTests(NativeCliFixture):
         info = cli.native_inspect(self.output, self.tools[cli.TOOL_NAMES[1]])
         self.assertEqual(info["image_count"], 17)
         self.assertEqual(info["shard_count"], 3)
-        self.assertEqual(info["index_file_count"], 4)
+        self.assertEqual(info["container_file_count"], 3)
         self.assertTrue(info["index"]["compatible"])
         self.assertEqual((self.output / "conversion/sources.txt").read_text().splitlines(), [str(path) for path in self.paths])
         result = self.verify()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_full_verification_rejects_quantization_corruption_before_publication(self):
+    def test_conversion_rejects_jpeg_configuration_corruption_before_publication(self):
         original = cli.run_native
-        phases = []
-
-        def corrupt_before_index(command, log, phase):
-            phases.append(phase)
-            if phase == "Geometry index":
-                metadata = sorted(log.parent.rglob("*.images.bin"))[0]
-                data = bytearray(metadata.read_bytes())
-                self.assertEqual(data[:8], b"GJDCTMD3")
-                # Sectioned metadata v3: change the last quantization entry of
-                # the first image, leaving the FLS coefficients and file sizes intact.
-                offset = 38
-                while offset < len(data):
-                    section, size = struct.unpack_from("<HQ", data, offset)
-                    offset += 10
-                    if section == 3:  # ReconstructableImageInfo
-                        value_offset = offset + 8 + 17 + 1 + 63 * 2
-                        value = struct.unpack_from("<H", data, value_offset)[0]
-                        struct.pack_into("<H", data, value_offset, value + 1)
-                        metadata.write_bytes(data)
-                        break
-                    offset += size
-                else:
-                    self.fail("reconstructable quantization metadata missing")
+        def corrupt_configuration(command, log, phase):
             original(command, log, phase)
-
-        with patch.object(cli, "run_native", side_effect=corrupt_before_index), self.assertRaisesRegex(
-            cli.ConversionError, "metadata mismatch.*quantization"
+            if phase == "Compression":
+                path = sorted(log.parent.rglob("*.container"))[0]
+                offset, size = read_directory(path)[2]
+                data = bytearray(path.read_bytes())
+                data[offset+size-1] ^= 1
+                path.write_bytes(data)
+        with patch.object(cli, "run_native", side_effect=corrupt_configuration), self.assertRaisesRegex(
+            cli.ConversionError, "JPEG configuration CRC64"
         ):
             self.convert()
-        self.assertIn("Exact DCT verification", phases)
         self.assertFalse(self.output.exists())
         self.assertEqual(list(self.root.glob(".*fastlens-staging-*")), [])
 
@@ -552,7 +474,7 @@ class DefaultPartitionCanary(NativeCliFixture):
         self.assertEqual(report["verification"], "passed")
         info = cli.native_inspect(self.output, self.tools[cli.TOOL_NAMES[1]])
         self.assertTrue(info["index"]["compatible"])
-        self.assertEqual(info["index_file_count"], 3)
+        self.assertEqual(info["container_file_count"], 2)
         for image_id in (1023, 1024):
             result = subprocess.run([
                 str(self.tools[cli.TOOL_NAMES[0]]), "--verify-manifest", str(self.output / "manifest.bin"),

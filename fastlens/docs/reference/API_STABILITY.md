@@ -13,9 +13,8 @@ Compatible releases preserve documented source usage and behavior. A breaking
 change is identified in release notes with its replacement and affected entry
 points. An ordinary deprecation names a replacement and earliest removal release,
 and remains available for at least one intervening published release.
-`fastlens/direct_dct.hpp` is a deprecated adapter to the advanced Direct-DCT
-header; `fastlens/fastlens.hpp` is a compatibility umbrella. No removal release
-has been assigned to either adapter.
+`fastlens/direct_dct.hpp` includes the advanced Direct-DCT API.
+`fastlens/fastlens.hpp` is an umbrella for table reading and Direct-DCT.
 
 There is no stable C++ ABI or cross-version binary compatibility promise for the
 compiled Torch extension. Rebuild against the application's compiler, PyTorch and
@@ -39,7 +38,7 @@ The project distributes a source checkout, not a supported wheel/ABI matrix.
 
 ## Store compatibility
 
-The [format matrix](../spec/README.md) is the single authority for supported disk
+The [format specification](../spec/README.md) is the single authority for supported disk
 encodings and writer/reader/CLI combinations. Binary versions are independent of
 API releases and physical-layout names. Any removal of a supported disk encoding
 must explicitly state that its data is no longer readable.

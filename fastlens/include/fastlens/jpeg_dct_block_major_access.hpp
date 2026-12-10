@@ -109,56 +109,6 @@ struct JpegDctBlockMajorAccessValidationReport {
 	uint64_t select_queries_checked = 0U;
 };
 
-struct JpegDctBlockMajorAccessShardReport {
-	uint32_t shard_id                 = 0U;
-	uint32_t image_count              = 0U;
-	uint32_t group_count              = 0U;
-	uint32_t rank_cell_count          = 0U;
-	uint64_t descriptor_bytes         = 0U;
-	uint64_t all_present_cells        = 0U;
-	uint64_t sparse_cells             = 0U;
-	uint64_t missing_cells            = 0U;
-	uint64_t bitmap_cells             = 0U;
-	uint64_t empty_cells              = 0U;
-	uint64_t presence_payload_bytes   = 0U;
-	JpegDctBlockMajorAccessValidationReport validation;
-	std::filesystem::path descriptor_path;
-};
-
-struct JpegDctBlockMajorAccessDatasetReport {
-	uint64_t source_dataset_bytes = 0U;
-	uint64_t descriptor_bytes     = 0U;
-	uint64_t index_bytes          = 0U;
-	double   storage_growth_ratio = 0.0;
-	bool     passes_one_percent   = false;
-	bool     passes_half_percent  = false;
-	std::filesystem::path index_path;
-	std::vector<JpegDctBlockMajorAccessShardReport> shards;
-};
-
-// The dataset-level companion is deliberately small (one fixed-size record per
-// shard).  Readers validate and retain this index at construction time while
-// leaving the much larger per-shard descriptors unmapped until first touch.
-struct JpegDctBlockMajorAccessIndexRecord {
-	uint32_t shard_id                 = 0U;
-	uint32_t image_count              = 0U;
-	uint64_t first_global_image_index = 0U;
-	uint64_t descriptor_bytes         = 0U;
-	uint64_t descriptor_crc64         = 0U;
-};
-
-struct JpegDctBlockMajorAccessIndex {
-	uint64_t manifest_crc64 = 0U;
-	uint64_t manifest_bytes = 0U;
-	uint64_t index_bytes    = 0U;
-	std::vector<JpegDctBlockMajorAccessIndexRecord> shards;
-};
-
-[[nodiscard]] JpegDctBlockMajorAccessIndex read_jpeg_dct_block_major_access_index(
-    const std::filesystem::path& index_path,
-    const std::filesystem::path& manifest_path,
-    const JpegDctShardManifest& manifest);
-
 class JpegDctBlockMajorAccessDescriptor {
 public:
 	static JpegDctBlockMajorAccessDescriptor Open(const std::filesystem::path& descriptor_path);
@@ -214,18 +164,6 @@ private:
 	explicit JpegDctBlockMajorAccessDescriptor(std::unique_ptr<Impl> impl) noexcept;
 	std::unique_ptr<Impl> impl_;
 };
-
-JpegDctBlockMajorAccessShardReport build_jpeg_dct_block_major_access_descriptor(
-    const std::filesystem::path& manifest_path,
-    const JpegDctShardManifest& manifest,
-    const JpegDctShardManifestEntry& shard,
-    const std::filesystem::path& output_path,
-    const JpegDctBlockMajorAccessBuildOptions& options = {});
-
-JpegDctBlockMajorAccessDatasetReport build_jpeg_dct_block_major_access_dataset(
-    const std::filesystem::path& manifest_path,
-    const std::filesystem::path& output_directory = {},
-    const JpegDctBlockMajorAccessBuildOptions& options = {});
 
 } // namespace fastlens::jpeg
 

@@ -20,7 +20,7 @@ Example:
     PYTHONPATH=build/fastlens/torch \
     python3 \
       fastlens/examples/verify_direct_dct_vs_jpeg.py \
-      fastlens/data/compressed/imagenet512_train_compact_v3/dct/manifest.bin \
+      fastlens/data/compressed/imagenet512_train_release_v1/dct/manifest.bin \
       --jpeg-root fastlens/data/system_rgbnomore/e2e_v3/imagenet_512/train \
       --jpeg-list /tmp/train_jpegs_sorted.txt \
       --sample 32 --seed 0 \

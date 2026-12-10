@@ -56,16 +56,10 @@ def main():
                         "--shard-workers", shard_workers,
                         "--shard-decode-threads", workers_per_shard,
                         "--encoding-workers-per-shard", workers_per_shard, "--input-list", paths])
-    run("store_layout", [B.REPO / "build/fastlens/tools/jpeg_dct/fastlens_block_major_access_tool",
-                         "--finalize-store", root / "manifest.bin"])
     run("verification", [tool, "--verify-manifest", root / "manifest.bin", "--verify-workers",
                          verification_workers, "--input-list", paths])
-    run("access_index", [B.REPO / "build/fastlens/tools/jpeg_dct/fastlens_block_major_access_tool",
-                         root / "manifest.bin", "--output-dir", root / "geometry",
-                         "--output-json", root / "geometry/build.json"])
-    (root / annotations.SOURCE_ORDER).write_text(annotations.file_sha256(paths) + "\n", encoding="ascii")
     cli.inspect_standard_store(root, B.REPO / "build/fastlens/tools/jpeg_dct/fastlens_block_major_access_tool")
-    # Publish only after exact coefficient verification and index construction.
+    # Publish only after exact coefficient verification and container inspection.
     (root / "profile.json").write_text(json.dumps(SOURCE_PROFILE, indent=2))
     result = dict(samples=50000, offline_work="JPEG entropy decode, lossless columnar compression, access index",
                   parallelism=dict(layout_threads=args.threads, shard_workers=shard_workers,

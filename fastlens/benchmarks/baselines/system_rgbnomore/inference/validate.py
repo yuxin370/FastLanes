@@ -98,33 +98,8 @@ def _validate_planless_structural_accounting(
     label: str,
     failures: list[str],
 ) -> None:
-    minimum_version = int(gate.get("image_major_manifest_minimum_version", 2))
-    if manifest_version < minimum_version:
-        return
-
-    if manifest_version >= 3:
-        # Manifest-v3 stores one independently addressable rowgroup per
-        # FastLanes vector. Images can therefore have different rowgroup counts
-        # depending on dimensions and JPEG sampling; there is no valid fixed
-        # rowgroups-per-image expectation. The runtime must instead report one
-        # touched rowgroup for every selected/decoded vector.
-        actual_vectors = int(counters.get("actual_vector_count", -1))
-        rowgroups = int(counters.get("rowgroups", -1))
-        _require(
-            actual_vectors > 0 and rowgroups == actual_vectors,
-            failures,
-            f"{label}: rowgroups={counters.get('rowgroups')}; expected "
-            f"actual_vector_count={counters.get('actual_vector_count')} for manifest-v3",
-        )
-    else:
-        expected_rowgroups = expected_images * int(
-            gate.get("manifest_v2_rowgroups_per_image", gate.get("rowgroups_per_image", 1))
-        )
-        _require(
-            int(counters.get("rowgroups", -1)) == expected_rowgroups,
-            failures,
-            f"{label}: rowgroups={counters.get('rowgroups')}; expected {expected_rowgroups}",
-        )
+    _require(manifest_version == 1, failures, f"{label}: expected release v1 manifest")
+    _require(int(counters.get("rowgroups", 0)) > 0, failures, f"{label}: missing rowgroup accounting")
 
     structural_expectations = {
         "worksets": expected_batches * int(gate.get("worksets_per_batch", 1)),

@@ -53,9 +53,8 @@ export PYTHONPATH="$PWD:$PWD/build/fastlens/torch${PYTHONPATH:+:$PYTHONPATH}"
 python -m fastlens.benchmarks.system_dct_major.run \
   --preset e2e --workload evaluation \
   --pipelines dct_major_pushdown rgbnomore dali pytorch \
-  --dct-major-manifest fastlens/data/compressed/imagenet512_val_block_major/manifest.bin \
-  --dct-major-label-map fastlens/data/compressed/imagenet512_val_compact_v3/labels.json \
-  --block-major-access-dir fastlens/data/compressed/imagenet512_val_block_major/geometry \
+  --dct-major-manifest fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin \
+  --dct-major-label-map fastlens/data/compressed/imagenet512_val_release_v1/labels.json \
   --dct-coeffs all --sample-count 50000 --batch-size 50 --repeats 1 \
   --output-dir "$HOME/tmp/fastlens-block-major-evaluation"
 ```

@@ -40,10 +40,10 @@ def prediction_agreement(result, baseline):
 
 
 class Inputs(Dataset):
-    def __init__(self, entries, route="R", manifest=None, new_ids=None):
+    def __init__(self, entries, route="R", manifest=None, stored_ids=None):
         self.entries = entries
         self.reference = None
-        self.route, self.manifest, self.new_ids = route, manifest, new_ids
+        self.route, self.manifest, self.stored_ids = route, manifest, stored_ids
 
     def __len__(self):
         return len(self.entries)
@@ -85,7 +85,7 @@ class Inputs(Dataset):
         else:
             image_id = entry["galp_image_id"]
             if self.route == "N":
-                image_id = self.new_ids[image_id]
+                image_id = self.stored_ids[image_id]
             q, qt = self.reference.read(image_id)
             native = self.reference.last_stats["read_decode_seconds"]
             size = self.reference.last_stats["payload_read_bytes"]
@@ -109,7 +109,7 @@ def main():
     parser.add_argument("--warmup-batches", type=int, default=20)
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--profile", action="store_true")
-    parser.add_argument("--new-data", type=Path)
+    parser.add_argument("--data", type=Path)
     parser.add_argument("--output-dir", type=Path, default=B.DEFAULT_E2E_V3_ROOT / "runs" / B.RUN_NAME)
     args = parser.parse_args()
     if args.warmup_batches < 1:
@@ -137,15 +137,15 @@ def main():
     if device.type == "cuda":
         torch.cuda.synchronize()
     del warmup, warm_input
-    manifest, new_ids = None, None
+    manifest, stored_ids = None, None
     if args.route == "N":
-        if args.new_data is None:
-            parser.error("N requires --new-data")
-        manifest = args.new_data / "manifest.bin"
-        new_ids = {s["galp_image_id"]:i for i,s in enumerate(json.loads((args.new_data/"samples.json").read_text()))}
+        if args.data is None:
+            parser.error("N requires --data")
+        manifest = args.data / "manifest.bin"
+        stored_ids = {s["galp_image_id"]:i for i,s in enumerate(json.loads((args.data/"samples.json").read_text()))}
     elif args.route in ("O", "S"):
         manifest = B.DEFAULT_FASTLENS_MANIFEST
-    loader = DataLoader(Inputs(selected, args.route, manifest, new_ids), batch_size=args.batch_size, num_workers=args.workers,
+    loader = DataLoader(Inputs(selected, args.route, manifest, stored_ids), batch_size=args.batch_size, num_workers=args.workers,
                         shuffle=False, prefetch_factor=2 if args.workers else None,
                         pin_memory=device.type == "cuda")
     top1 = top5 = count = 0

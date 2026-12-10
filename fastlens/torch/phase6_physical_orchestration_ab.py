@@ -259,7 +259,6 @@ def _elapsed_ms(call: Any, torch: Any) -> tuple[float, dict[str, Any]]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", type=Path, required=True)
-    parser.add_argument("--block-major-access-dir", type=Path, required=True)
     parser.add_argument("--source-root", type=Path, required=True)
     parser.add_argument("--module-path", type=Path, required=True)
     parser.add_argument("--first-image", type=int)
@@ -269,12 +268,6 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
-    access_index = args.block_major_access_dir / "index.bin"
-    if not access_index.is_file():
-        raise FileNotFoundError(f"block-major access index is missing: {access_index}")
-    os.environ["FASTLENS_BLOCK_MAJOR_ACCESS_DIR"] = str(
-        args.block_major_access_dir.resolve()
-    )
     os.environ["FASTLENS_PHASE6_NATIVE_PHYSICAL"] = "1"
 
     torch, native_module, reader_type = _prepare_imports(args.source_root, args.module_path)
@@ -385,7 +378,6 @@ def main() -> int:
         "performance_image_count": performance_count,
         "performance_physical_shards": [int(shard["shard_id"]) for shard in performance_shards],
         "native_coefficient_spec": DCT_COEFFS,
-        "block_major_access_dir": str(args.block_major_access_dir.resolve()),
         "legacy_ms": legacy_times,
         "native_ms": native_times,
         "native_over_legacy_throughput": throughput_ratio,

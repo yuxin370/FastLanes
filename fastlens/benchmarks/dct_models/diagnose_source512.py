@@ -44,7 +44,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image-id", type=int, default=22858, help="fastlens_image_id, never the stored ordinal")
     parser.add_argument("--batch-size", type=int, choices=(1, 64), default=1)
-    parser.add_argument("--new-data", type=Path, default=B.REPO / "fastlens/data/compressed/imagenet512_val_block_major")
+    parser.add_argument("--data", type=Path, default=B.REPO / "fastlens/data/compressed/imagenet512_val_release_v1")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--cpu-only", action="store_true", help="capture the CPU reference without accessing CUDA")
     parser.add_argument("--verify", action="store_true", help="require exact native coefficients, inputs and logits")
@@ -62,7 +62,7 @@ def main():
     first = target_ordinal // args.batch_size * args.batch_size
     entries = population[first:first + args.batch_size]
     target = target_ordinal - first
-    root = args.new_data.resolve()
+    root = args.data.resolve()
     if json.loads((root / "profile.json").read_text()) != SOURCE_PROFILE:
         raise ValueError("expected source512 storage")
     stored = json.loads((root / "samples.json").read_text())
@@ -94,7 +94,6 @@ def main():
         sys.path.insert(0, str(B.REPO / "build/fastlens/torch"))
         import _fastlens_direct_dct as native
 
-        os.environ["FASTLENS_BLOCK_MAJOR_ACCESS_DIR"] = str(root / "geometry")
         reader = native.DirectDctReader(str(root / "manifest.bin"))
         metadata = reader.image_metadata(ids[target])
         table_by_id = {t["table_id"]: t["values"] for t in metadata["quant_tables"]}

@@ -192,7 +192,7 @@ TEST(DirectDctShadowContract, SwinV2ValidationHasExplicitModelSemantics) {
 	EXPECT_FLOAT_EQ(spec.output_divide, 2040.0F);
 	EXPECT_FLOAT_EQ(spec.output_scale, 2.0F);
 	EXPECT_FLOAT_EQ(spec.output_shift, -1.0F);
-	EXPECT_EQ(profile.runtime.id, "compact-v3-planless-limited-o512-c512-v1");
+	EXPECT_EQ(profile.runtime.id, "block-major-planless-limited-o512-c512-v1");
 }
 
 TEST(DirectDctShadowContract, SemanticGeometryAndTransformsMatchLegacyFieldByField) {

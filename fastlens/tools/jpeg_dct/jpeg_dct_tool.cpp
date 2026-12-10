@@ -1,12 +1,10 @@
 #include "format/descriptor_slice.hpp"
 #include "fastlens/jpeg_dct.hpp"
 #include "fastlens/profiles/rgbnomore.hpp"
-#include "fastlens/sparse_vector_bundle.hpp"
 #include "jpeg/jpeg_dct_expression_validation.hpp"
 #include "jpeg/jpeg_dct_exact_verifier.hpp"
 #include "jpeg/jpeg_dct_metadata.hpp"
 #include "jpeg/jpeg_dct_shard_reader.hpp"
-#include "format/compact_descriptor_v3.hpp"
 #include "fls/connection.hpp"
 #include "fls/expression/rpn.hpp"
 #include "fls/file/file_footer.hpp"
@@ -38,24 +36,15 @@
 namespace {
 
 struct Options {
-	std::filesystem::path                 output_fls;
-	std::filesystem::path                 output_metadata;
 	std::filesystem::path                 output_dir;
 	std::filesystem::path                 verify_manifest;
-	std::filesystem::path                 sparse_bundle_source;
-	std::filesystem::path                 sparse_bundle_output;
 	std::filesystem::path                 inspect_crop_manifest;
 	std::filesystem::path                 benchmark_rowgroup_read_source;
-	std::filesystem::path                 compact_v3_source;
-	std::filesystem::path                 compact_v3_output;
-	std::filesystem::path                 expand_v3_source;
-	std::filesystem::path                 expand_v3_output;
 	std::filesystem::path                 input_list;
 	std::vector<std::filesystem::path>    inputs;
 	fastlens::jpeg::JpegMetadataProfile       metadata_profile = fastlens::jpeg::JpegMetadataProfile::kDctDatasetOnly;
 	fastlens::jpeg::JpegDctShardPreset        shard_preset     = fastlens::jpeg::JpegDctShardPreset::kBalanced;
 	fastlens::jpeg::JpegDctPhysicalLayout     physical_layout  = fastlens::jpeg::JpegDctPhysicalLayout::kSpatialMajorImageMinor;
-	fastlens::jpeg::JpegDctSpatialOrder       spatial_order    = fastlens::jpeg::JpegDctSpatialOrder::kTiledZ32;
 	size_t                                shard_images     = 8192;
 	uint32_t                              rowgroup_vectors = 128;
 	uint32_t                              rowgroups_per_shard           = 256;
@@ -75,53 +64,28 @@ struct Options {
 	bool                                  rowgroup_vectors_specified    = false;
 	bool                                  rowgroups_per_shard_specified = false;
 	bool                                  physical_layout_specified      = false;
-	bool                                  spatial_order_specified        = false;
 	bool                                  verify_mode                    = false;
-	bool                                  sparse_bundle_mode             = false;
 	bool                                  inspect_encodings_mode          = false;
 	bool                                  inspect_crop_plan_mode           = false;
 	bool                                  benchmark_rowgroup_read_mode       = false;
-	bool                                  compact_v3_mode                    = false;
-	bool                                  expand_v3_mode                     = false;
 	size_t                                benchmark_repeats                  = 5U;
 	uint32_t                              verify_image_index             = 0;
 	bool                                  verify_image_index_specified   = false;
 };
 
 void print_usage(const char* prog) {
-	std::cerr
-	    << "Usage:\n"
-	    << "  " << prog
-	    << " --out output.fls --metadata output.metadata.bin "
-	       "[--metadata-profile dct|reconstruct|preserve] input.jpg\n"
-	    << "  " << prog
-	    << " --out output.fls --metadata output.metadata.bin "
-	       "[--metadata-profile dct|reconstruct|preserve] input_dir\n"
-	    << "  " << prog
-	    << " --out output.fls --metadata output.metadata.bin "
-	       "[--metadata-profile dct|reconstruct|preserve] input0.jpg [input1.jpg ...]\n"
-	    << "  " << prog
-	    << " --shard --out-dir output_dct [--preset crop-latency|balanced|throughput|random-access] "
-	       "[--physical-layout spatial-major|image-major|image-major-vector-rowgroups] "
-		       "[--spatial-order raster|tiled-raster-32|z-order|tiled-z-32] "
-	       "[--shard-images N] [--rowgroup-vectors N] [--rowgroups-per-shard N] [--threads N] "
-	       "[--layout-threads N] [--shard-decode-threads N] [--shard-workers N] "
-	       "[--encoding-workers-per-shard N] (input_dir | --input-list ordered_paths.txt)\n"
-	    << "  " << prog
-		    << " --verify-manifest manifest.bin [--image-index N] source.jpg\n"
-	    << "  " << prog << " --verify-manifest manifest.bin [--verify-workers N] source_dir\n"
-	    << "  " << prog << " --build-sparse-bundle input.fls --bundle-output output.svb\n"
-	    << "  " << prog << " --inspect-encodings input.fls [input1.fls ...]\n"
-	    << "  " << prog << " --inspect-crop-plan manifest.bin [--image-index N]\n"
-	    << "  " << prog << " --benchmark-rowgroup-read input.fls [--repeats N]\n"
-	    << "  " << prog << " --compact-v3 input.fls --compact-output output.fls\n"
-	    << "  " << prog << " --expand-compact-v3 input.fls --expanded-output output.fls\n"
-	    << "Default: ragged DCT block layout and the legacy metadata format.\n"
-	    << "  --threads defaults to all available cores when not set.\n"
-	    << "  --metadata-profile writes the sectioned metadata format; use reconstruct to persist image dimensions "
-	       "and quantization tables.\n"
-	    << "  --shard writes manifest.bin plus shard_*.fls and shard_*.meta.bin; default preset is balanced.\n"
-	    << "  --input-list reads one JPEG path per line and preserves that exact order.\n";
+	std::cerr << "Usage:\n  " << prog
+	          << " --shard --out-dir STORE [--metadata-profile dct|reconstruct|preserve]"
+	             " [--preset crop-latency|balanced|throughput] [--shard-images N]"
+	             " [--rowgroup-vectors N] [--rowgroups-per-shard N] [--threads N]"
+	             " [--layout-threads N] [--shard-decode-threads N] [--shard-workers N]"
+	             " [--encoding-workers-per-shard N] (input_dir | --input-list ordered_paths.txt)\n"
+	          << "  " << prog
+	          << " --verify-manifest manifest.bin [--verify-workers N] (input_dir | --input-list paths.txt)\n"
+	          << "  " << prog << " --inspect-encodings partition.container\n"
+	          << "  " << prog << " --inspect-crop-plan manifest.bin [--image-index N]\n"
+	          << "  " << prog << " --benchmark-rowgroup-read partition.container [--repeats N]\n"
+	          << "Writes release v1 manifest.bin and partitions/NNNNNN.container.\n";
 }
 
 int verify_manifest_image(const std::filesystem::path& manifest_path,
@@ -326,24 +290,7 @@ int inspect_encodings(const std::vector<std::filesystem::path>& paths) {
 	size_t                        column_count   = 0;
 
 	for (const auto& path : paths) {
-		if (fastlens::format::is_compact_v3_fls(path)) {
-			auto descriptor = fastlens::format::CompactDescriptorV3::Open(path);
-			for (size_t rowgroup_index = 0U; rowgroup_index < descriptor.rowgroup_count(); ++rowgroup_index) {
-				auto rowgroup = descriptor.unpack_rowgroup(rowgroup_index);
-				for (const auto& column : rowgroup->m_column_descriptors) {
-					if (column == nullptr || column->encoding_rpn == nullptr ||
-					    column->encoding_rpn->operator_tokens.empty()) {
-						throw std::runtime_error("missing encoding tokens in " + path.string());
-					}
-					for (const auto token : column->encoding_rpn->operator_tokens) {
-						++token_counts[fastlanes::token_to_string(token)];
-					}
-				}
-				++rowgroup_count;
-				column_count += rowgroup->m_column_descriptors.size();
-			}
-			continue;
-		}
+
 		fastlanes::FileHeader header {};
 		fastlanes::FileFooter footer {};
 		fastlanes::FileHeader::Load(header, path);
@@ -426,29 +373,7 @@ int benchmark_rowgroup_read(const std::filesystem::path& path, const size_t repe
 		throw std::invalid_argument("--repeats must be greater than zero");
 	}
 	fastlanes::File       file(path);
-	if (fastlens::format::is_compact_v3_fls(path)) {
-		auto descriptor = fastlens::format::CompactDescriptorV3::Open(path);
-		size_t max_rowgroup_bytes = 0U;
-		for (size_t rowgroup = 0U; rowgroup < descriptor.rowgroup_count(); ++rowgroup) {
-			max_rowgroup_bytes = std::max(
-			    max_rowgroup_bytes, static_cast<size_t>(descriptor.rowgroup(rowgroup).payload_size));
-		}
-		std::vector<std::byte> backing(max_rowgroup_bytes);
-		for (size_t repeat = 0; repeat < repeats; ++repeat) {
-			size_t bytes = 0U;
-			const auto start = std::chrono::steady_clock::now();
-			for (size_t rowgroup = 0U; rowgroup < descriptor.rowgroup_count(); ++rowgroup) {
-				const auto entry = descriptor.rowgroup(rowgroup);
-				file.ReadRangeUnchecked(backing.data(), entry.payload_offset, entry.payload_size);
-				bytes += entry.payload_size;
-			}
-			const auto end = std::chrono::steady_clock::now();
-			std::cout << "repeat=" << repeat
-			          << " wall_ms=" << std::chrono::duration<double, std::milli>(end - start).count()
-			          << " bytes=" << bytes << " preads=" << descriptor.rowgroup_count() << '\n';
-		}
-		return 0;
-	}
+
 	fastlanes::FileHeader header {};
 	fastlanes::FileFooter footer {};
 	fastlanes::FileHeader::Load(header, file);
@@ -483,35 +408,6 @@ int benchmark_rowgroup_read(const std::filesystem::path& path, const size_t repe
 	return 0;
 }
 
-void print_compact_report(const std::string_view mode,
-	                      const std::filesystem::path& source,
-	                      const std::filesystem::path& output,
-	                      const fastlens::format::CompactV3Report& report,
-	                      const fastlens::format::CompactV3PayloadAudit& audit,
-	                      const fastlens::format::CompactDescriptorV3& descriptor) {
-	std::cout << "mode: " << mode << '\n'
-	          << "source: " << source << '\n'
-	          << "output: " << output << '\n'
-	          << "source_file_bytes: " << report.source_file_bytes << '\n'
-	          << "output_file_bytes: " << report.output_file_bytes << '\n'
-	          << "payload_bytes: " << report.payload_bytes << '\n'
-	          << "source_descriptor_bytes: " << report.source_descriptor_bytes << '\n'
-	          << "compact_descriptor_bytes: " << report.compact_descriptor_bytes << '\n'
-	          << "descriptor_reduction: " << report.descriptor_reduction << '\n'
-	          << "expected_payload_crc64: " << audit.expected_payload_crc64 << '\n'
-	          << "actual_payload_crc64: " << audit.actual_payload_crc64 << '\n'
-	          << "payload_exact: " << (audit.exact() ? "true" : "false") << '\n'
-	          << "rowgroup_crc_mismatches: " << audit.rowgroup_crc_mismatches.size() << '\n';
-	for (size_t rowgroup_index = 0U; rowgroup_index < descriptor.rowgroup_count(); ++rowgroup_index) {
-		const auto rowgroup = descriptor.rowgroup(rowgroup_index);
-		std::cout << "rowgroup=" << rowgroup_index << " payload_offset=" << rowgroup.payload_offset
-		          << " payload_size=" << rowgroup.payload_size << " expected_payload_crc64="
-		          << rowgroup.payload_crc64 << " actual_payload_crc64="
-		          << audit.actual_rowgroup_crc64.at(rowgroup_index)
-		          << '\n';
-	}
-}
-
 void apply_shard_preset(Options& options) {
 	size_t   preset_shard_images        = 8192;
 	uint32_t preset_rowgroup_vectors    = 128;
@@ -526,11 +422,6 @@ void apply_shard_preset(Options& options) {
 	case fastlens::jpeg::JpegDctShardPreset::kThroughput:
 		preset_rowgroup_vectors = 256;
 		break;
-	case fastlens::jpeg::JpegDctShardPreset::kRandomAccess:
-		preset_shard_images        = 8192;
-		preset_rowgroup_vectors    = 128;
-		preset_rowgroups_per_shard = 8192;
-		break;
 	}
 	if (!options.shard_images_specified) {
 		options.shard_images = preset_shard_images;
@@ -540,20 +431,6 @@ void apply_shard_preset(Options& options) {
 	}
 	if (!options.rowgroups_per_shard_specified) {
 		options.rowgroups_per_shard = preset_rowgroups_per_shard;
-	}
-	if (!options.physical_layout_specified &&
-	    options.shard_preset == fastlens::jpeg::JpegDctShardPreset::kRandomAccess) {
-		options.physical_layout = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajor;
-	}
-	if (options.spatial_order_specified) {
-		if (options.physical_layout_specified) {
-			if (!fastlens::jpeg::is_image_major_physical_layout(options.physical_layout)) {
-				throw std::runtime_error("--spatial-order requires the image-major physical layout");
-			}
-		} else {
-			options.physical_layout           = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajor;
-			options.physical_layout_specified = true;
-		}
 	}
 }
 
@@ -569,11 +446,7 @@ bool parse_args(const int argc, char** argv, Options& options) {
 			options.verify_mode     = true;
 			continue;
 		}
-		if (arg == "--build-sparse-bundle" && i + 1 < argc) {
-			options.sparse_bundle_source = argv[++i];
-			options.sparse_bundle_mode   = true;
-			continue;
-		}
+
 		if (arg == "--inspect-encodings") {
 			options.inspect_encodings_mode = true;
 			continue;
@@ -588,24 +461,7 @@ bool parse_args(const int argc, char** argv, Options& options) {
 			options.benchmark_rowgroup_read_mode = true;
 			continue;
 		}
-		if (arg == "--compact-v3" && i + 1 < argc) {
-			options.compact_v3_source = argv[++i];
-			options.compact_v3_mode   = true;
-			continue;
-		}
-		if (arg == "--compact-output" && i + 1 < argc) {
-			options.compact_v3_output = argv[++i];
-			continue;
-		}
-		if (arg == "--expand-compact-v3" && i + 1 < argc) {
-			options.expand_v3_source = argv[++i];
-			options.expand_v3_mode   = true;
-			continue;
-		}
-		if (arg == "--expanded-output" && i + 1 < argc) {
-			options.expand_v3_output = argv[++i];
-			continue;
-		}
+
 		if (arg == "--input-list" && i + 1 < argc) {
 			options.input_list = argv[++i];
 			continue;
@@ -614,10 +470,7 @@ bool parse_args(const int argc, char** argv, Options& options) {
 			options.benchmark_repeats = parse_size_arg(arg, argv[++i]);
 			continue;
 		}
-		if (arg == "--bundle-output" && i + 1 < argc) {
-			options.sparse_bundle_output = argv[++i];
-			continue;
-		}
+
 		if (arg == "--image-index" && i + 1 < argc) {
 			options.verify_image_index = parse_u32_arg(arg, argv[++i]);
 			options.verify_image_index_specified = true;
@@ -631,18 +484,11 @@ bool parse_args(const int argc, char** argv, Options& options) {
 			}
 			continue;
 		}
-		if ((arg == "--out" || arg == "-o") && i + 1 < argc) {
-			options.output_fls = argv[++i];
-			continue;
-		}
 		if (arg == "--out-dir" && i + 1 < argc) {
 			options.output_dir = argv[++i];
 			continue;
 		}
-		if (arg == "--metadata" && i + 1 < argc) {
-			options.output_metadata = argv[++i];
-			continue;
-		}
+
 		if (arg == "--policy" && i + 1 < argc) {
 			const std::string_view policy = argv[++i];
 			if (policy != "ragged") {
@@ -672,11 +518,8 @@ bool parse_args(const int argc, char** argv, Options& options) {
 				options.shard_preset = fastlens::jpeg::JpegDctShardPreset::kBalanced;
 			} else if (preset == "throughput") {
 				options.shard_preset = fastlens::jpeg::JpegDctShardPreset::kThroughput;
-			} else if (preset == "random-access") {
-				options.shard_preset = fastlens::jpeg::JpegDctShardPreset::kRandomAccess;
 			} else {
-				throw std::runtime_error(
-				    "unknown --preset value; expected crop-latency, balanced, throughput, or random-access");
+				throw std::runtime_error("unknown --preset value; expected crop-latency, balanced, or throughput");
 			}
 			continue;
 		}
@@ -685,34 +528,12 @@ bool parse_args(const int argc, char** argv, Options& options) {
 			options.physical_layout_specified = true;
 			if (layout == "spatial-major") {
 				options.physical_layout = fastlens::jpeg::JpegDctPhysicalLayout::kSpatialMajorImageMinor;
-			} else if (layout == "image-major") {
-				options.physical_layout = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajor;
-			} else if (layout == "image-major-vector-rowgroups") {
-				options.physical_layout = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajorVectorRowgroups;
 			} else {
-				throw std::runtime_error(
-				    "unknown --physical-layout value; expected spatial-major, image-major, or "
-				    "image-major-vector-rowgroups");
+				throw std::runtime_error("release v1 requires --physical-layout spatial-major");
 			}
 			continue;
 		}
-		if (arg == "--spatial-order" && i + 1 < argc) {
-			const std::string_view order = argv[++i];
-			options.spatial_order_specified = true;
-			if (order == "raster") {
-				options.spatial_order = fastlens::jpeg::JpegDctSpatialOrder::kRaster;
-			} else if (order == "tiled-raster-32") {
-				options.spatial_order = fastlens::jpeg::JpegDctSpatialOrder::kTiledRaster32;
-			} else if (order == "z-order") {
-				options.spatial_order = fastlens::jpeg::JpegDctSpatialOrder::kZOrder;
-			} else if (order == "tiled-z-32") {
-				options.spatial_order = fastlens::jpeg::JpegDctSpatialOrder::kTiledZ32;
-			} else {
-				throw std::runtime_error(
-				    "unknown --spatial-order value; expected raster, tiled-raster-32, z-order, or tiled-z-32");
-			}
-			continue;
-		}
+
 		if (arg == "--shard-images" && i + 1 < argc) {
 			options.shard_images           = parse_size_arg(arg, argv[++i]);
 			options.shard_images_specified = true;
@@ -802,9 +623,7 @@ bool parse_args(const int argc, char** argv, Options& options) {
 	if (options.verify_mode) {
 		return !options.verify_manifest.empty() && (!options.inputs.empty() || !options.input_list.empty());
 	}
-	if (options.sparse_bundle_mode) {
-		return !options.sparse_bundle_source.empty() && !options.sparse_bundle_output.empty();
-	}
+
 	if (options.inspect_encodings_mode) {
 		return !options.inputs.empty();
 	}
@@ -814,13 +633,8 @@ bool parse_args(const int argc, char** argv, Options& options) {
 	if (options.benchmark_rowgroup_read_mode) {
 		return !options.benchmark_rowgroup_read_source.empty();
 	}
-	if (options.compact_v3_mode) {
-		return !options.compact_v3_source.empty() && !options.compact_v3_output.empty();
-	}
-	if (options.expand_v3_mode) {
-		return !options.expand_v3_source.empty() && !options.expand_v3_output.empty();
-	}
-	return !options.output_fls.empty() && !options.output_metadata.empty() && !options.inputs.empty();
+
+	return false;
 }
 
 } // namespace
@@ -833,10 +647,6 @@ int main(const int argc, char** argv) {
 			return 1;
 		}
 
-		if (options.sparse_bundle_mode) {
-			fastlens::format::write_sparse_vector_bundle(options.sparse_bundle_source, options.sparse_bundle_output);
-			return 0;
-		}
 		if (options.inspect_encodings_mode) {
 			return inspect_encodings(options.inputs);
 		}
@@ -845,38 +655,6 @@ int main(const int argc, char** argv) {
 		}
 		if (options.benchmark_rowgroup_read_mode) {
 			return benchmark_rowgroup_read(options.benchmark_rowgroup_read_source, options.benchmark_repeats);
-		}
-		if (options.compact_v3_mode) {
-			const auto report = fastlens::format::compact_standard_fls_to_v3(
-			    options.compact_v3_source, options.compact_v3_output);
-			const auto audit = fastlens::format::verify_compact_v3_payload(options.compact_v3_output);
-			auto descriptor = fastlens::format::CompactDescriptorV3::Open(options.compact_v3_output);
-			print_compact_report("compact-v3",
-			                     options.compact_v3_source,
-			                     options.compact_v3_output,
-			                     report,
-			                     audit,
-			                     descriptor);
-			return audit.exact() ? 0 : 3;
-		}
-		if (options.expand_v3_mode) {
-			const auto audit = fastlens::format::verify_compact_v3_payload(options.expand_v3_source);
-			auto descriptor = fastlens::format::CompactDescriptorV3::Open(options.expand_v3_source);
-			const auto report = fastlens::format::expand_compact_fls_v3(
-			    options.expand_v3_source, options.expand_v3_output);
-			print_compact_report("expand-compact-v3",
-			                     options.expand_v3_source,
-			                     options.expand_v3_output,
-			                     report,
-			                     audit,
-			                     descriptor);
-			return audit.exact() ? 0 : 3;
-		}
-		if (options.shard_mode &&
-		    options.physical_layout == fastlens::jpeg::JpegDctPhysicalLayout::kImageMajorVectorRowgroups &&
-		    options.spatial_order != fastlens::jpeg::JpegDctSpatialOrder::kTiledZ32) {
-			throw std::invalid_argument(
-			    "image-major-vector-rowgroups requires --spatial-order tiled-z-32");
 		}
 
 		options.inputs = options.input_list.empty() ? expand_inputs(options.inputs)
@@ -899,7 +677,6 @@ int main(const int argc, char** argv) {
 		fastlens::jpeg::JpegDctReaderOptions reader_options;
 		reader_options.capture_metadata_markers =
 		    options.metadata_profile == fastlens::jpeg::JpegMetadataProfile::kPreserveOriginalMarkers;
-		reader_options.image_major_spatial_order = options.spatial_order;
 		fastlens::jpeg::JpegDctMetadataWriterOptions writer_options;
 		writer_options.profile = options.metadata_profile;
 		if (options.shard_mode) {
@@ -926,13 +703,6 @@ int main(const int argc, char** argv) {
 			fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(
 			    options.inputs, options.output_dir, reader_options, shard_options, writer_options);
 			return 0;
-		}
-		auto table = options.inputs.size() == 1 ? fastlens::jpeg::read_jpeg_dct_file(options.inputs.front(), reader_options)
-		                                        : fastlens::jpeg::read_jpeg_dct_dataset(options.inputs, reader_options);
-		if (options.metadata_profile_specified) {
-			fastlens::jpeg::compress_jpeg_dct_to_fls(table, options.output_fls, options.output_metadata, writer_options);
-		} else {
-			fastlens::jpeg::compress_jpeg_dct_to_fls(table, options.output_fls, options.output_metadata);
 		}
 		return 0;
 	} catch (const std::exception& e) {

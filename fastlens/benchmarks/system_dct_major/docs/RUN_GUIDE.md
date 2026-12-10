@@ -1,48 +1,36 @@
 # Block-major benchmark run guide
 
-Run from the FastLens repository root. A complete input consists of the
-block-major manifest and shards, matching labels and access sidecars, the current
-Torch extension, paired checkpoints and a canonical validation sample order.
-The [reference rebuilding guide](../../paper/REBUILDING_REFERENCES.md) describes
-public-source data and checkpoint preparation.
+Run from the FastLens repository root with release v1 containers, matching
+labels, the current Torch extension and paired checkpoints. Regenerate
+pre-release datasets; their manifests are not accepted by the current reader.
+See [reference preparation](../../paper/REBUILDING_REFERENCES.md) and the
+[Converter](../../../docs/guides/CONVERSION.md).
 
-The `dataset/prepare.py` utility produces **native benchmark datasets**, for
-both `dct-major` and `image-major` comparisons. It retains generation paths and
-explicit encoding parameters; its output is not a published standard Store.
-Use the [Converter](../../../docs/guides/CONVERSION.md) for a standard block-major Store.
-The source512 paper producer `dct_models/prepare_online_source.py` also finalizes
-the standard core and its order binding while retaining the experiment's
-explicit rowgroup settings and auxiliary sample/profile files. The manifest-based
-Reader supports native inputs; opening them does not certify the Store contract.
-
-## Build and prepare access metadata
+## Build and validate containers
 
 ```bash
 cmake --build build --target _fastlens_direct_dct fastlens_block_major_access_tool --parallel
 build/fastlens/tools/jpeg_dct/fastlens_jpeg_dct_tool \
-  --verify-manifest fastlens/data/compressed/imagenet512_val_block_major/manifest.bin \
+  --verify-manifest fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin \
   --verify-workers 16 fastlens/data/system_rgbnomore/e2e_v3/imagenet_512/val
 build/fastlens/tools/jpeg_dct/fastlens_block_major_access_tool \
-  fastlens/data/compressed/imagenet512_val_block_major/manifest.bin \
-  --output-dir fastlens/data/compressed/imagenet512_val_block_major/geometry \
-  --output-json fastlens/data/compressed/imagenet512_val_block_major/geometry/build.json
+  --inspect-manifest fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin
 ```
 
 Coefficient verification must report `coefficient_mismatches: 0` and `exact: true`.
-Build access metadata before taking the contract snapshot. The scheduled profile
-also uses `geometry/shard_000000.active_output_schedule.bin`; materialize it on a
+Geometry is already embedded in the containers. The scheduled profile
+also uses the runtime cache `shard_000000.active_output_schedule.bin`; materialize it on a
 CUDA device before timing:
 
 ```bash
 PYTHONPATH=.:build/fastlens/torch \
-FASTLENS_BLOCK_MAJOR_ACCESS_DIR="$PWD/fastlens/data/compressed/imagenet512_val_block_major/geometry" \
 FASTLENS_PHASE6_NATIVE_PHYSICAL=1 \
 python3 - <<'PY'
 from fastlens.profiles.rgbnomore import VALIDATION_CENTER_CROP_512
 from fastlens.torch import DirectDctReader
 
 reader = DirectDctReader(
-    "fastlens/data/compressed/imagenet512_val_block_major/manifest.bin",
+    "fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin",
     module_path="build/fastlens/torch",
 )
 pipeline = reader.pipeline(VALIDATION_CENTER_CROP_512, coefficients=range(32))
@@ -50,7 +38,7 @@ pipeline.start([list(range(1024))])
 next(pipeline)
 pipeline.close()
 PY
-test -f fastlens/data/compressed/imagenet512_val_block_major/geometry/shard_000000.active_output_schedule.bin
+test -f fastlens/data/compressed/imagenet512_val_release_v1/shard_000000.active_output_schedule.bin
 ```
 
 Full-frequency and selected-frequency requests share the ownership schedule;
@@ -63,9 +51,8 @@ export PYTHONPATH="$PWD:$PWD/build/fastlens/torch${PYTHONPATH:+:$PYTHONPATH}"
 python -m fastlens.benchmarks.system_dct_major.run \
   --preset e2e --workload evaluation \
   --pipelines dct_major_pushdown rgbnomore dali pytorch \
-  --dct-major-manifest fastlens/data/compressed/imagenet512_val_block_major/manifest.bin \
-  --dct-major-label-map fastlens/data/compressed/imagenet512_val_compact_v3/labels.json \
-  --block-major-access-dir fastlens/data/compressed/imagenet512_val_block_major/geometry \
+  --dct-major-manifest fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin \
+  --dct-major-label-map fastlens/data/compressed/imagenet512_val_release_v1/labels.json \
   --dct-coeffs all --sample-count 50000 --batch-size 50 --repeats 1 \
   --output-dir "$HOME/tmp/fastlens-block-major-contract" --dry-run
 ```
@@ -73,7 +60,7 @@ python -m fastlens.benchmarks.system_dct_major.run \
 Inspect the contract, then run without `--dry-run` in a new output directory.
 Use the first full shard (`--sample-count 1024`) for a functional check.
 `--sample-count` determines measured batches and retains the partial tail.
-Block-major runs use zero warmup batches. Contracts freeze the sidecars, binding,
+Block-major runs use zero warmup batches. Contracts freeze the containers and schedule caches, binding,
 source identities, sample ordinals and labels before measurements.
 
 For the coefficient-selection experiment, add

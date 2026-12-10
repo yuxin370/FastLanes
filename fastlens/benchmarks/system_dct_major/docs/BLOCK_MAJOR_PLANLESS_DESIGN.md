@@ -1,10 +1,8 @@
 # Block-major compact/planless design
 
-This document describes access sidecars, compact planning and output-owned GPU
-transforms for manifest-v1 `spatial-major-image-minor` data. The descriptor
-indexes existing `.fls` payloads; generating it does not re-encode coefficients.
-See the [binary format](../../../src/jpeg/BLOCK_MAJOR_ACCESS_V1.md) for the
-serialized layout and integrity rules.
+This document describes embedded geometry, compact planning and output-owned GPU
+transforms for release v1 Block-major containers. See the
+[binary specification](../../../docs/spec/STORE.md) for the container layout.
 
 The benchmark uses `dct_major_pushdown` with native profile
 `block-major-p4-scheduled-bounded-110-v1`. Follow the [run guide](RUN_GUIDE.md)
@@ -12,36 +10,17 @@ for preparation and execution.
 
 ## Persistent format
 
-Each segment receives `geometry/NNNNNN.bin`. The companion
-`geometry/index.bin` binds all descriptors to the exact source manifest. The original manifest, metadata, FLS header/footer, coefficient
-payload, and compressed rowgroups are not rewritten.
+Each `partitions/NNNNNN.container` stores the DCT FLS, block-group FLS,
+JPEG configuration, aligned geometry, directory and copied DCT footer. The
+52-byte manifest header carries the source-order SHA-256; each 32-byte entry
+identifies a contiguous image range and its container and geometry sizes.
 
-Every sidecar starts with a fixed 256-byte little-endian header containing:
-
-- magic, format version, header bytes, flags, and complete descriptor bytes;
-- source manifest CRC64, shard ID, first global image ID, and image count;
-- source metadata size/CRC64 and FLS size/payload CRC64;
-- semantic-slot, coordinate-position, positive-group, rowgroup, and rank-cell
-  counts;
-- section offsets; lengths follow from adjacent offsets and the total descriptor size
-  (see the [geometry specification](../../../docs/spec/GEOMETRY.md));
-- descriptor CRC64 with the checksum field zeroed while hashing.
-
-All section bounds, counts, monotonic offsets, checksums, and source identities
-are validated before a record is exposed. The descriptor range is mmap-able;
-the loader never copies the complete sidecar to heap or GPU memory.
-
-### Image and component sections
-
-`ImageRecord` stores source pixel dimensions, local image ID, first component,
-component count, present-slot mask, and flags. Present components have compact
-records containing block/padded dimensions, sampling factors, semantic slot,
-quant-dictionary ID, and layout/profile ID. Missing chroma is represented by
-the image present mask and produces zero Cb/Cr according to the existing
-RGB-no-more contract.
-
-Quantization tables are deduplicated per shard. Component records refer to the
-dictionary; coefficient values are never placed in the descriptor.
+Geometry has a 216-byte header with CRC64, source-order binding, partition identity,
+section sizes and rank/topology offsets. The loader validates bounds, counts,
+checksums and bindings before exposing the mapped geometry. Image/component grids
+and the shared quantization matrix dictionary live in the JPEG configuration,
+not in a second geometry copy. See [geometry](../../../docs/spec/GEOMETRY.md)
+and [JPEG configuration](../../../docs/spec/IMAGE_METADATA.md).
 
 ### Rank/select cells
 
@@ -62,7 +41,7 @@ descriptor boundary. Rank/select returns the same image-minor row rank as
 ### Group topology
 
 Block coordinates retain the source shard's current Z-order. Empty coordinates
-are omitted exactly as in legacy metadata. A checkpoint every bounded number
+are omitted exactly as in block-group metadata. A checkpoint every bounded number
 of coordinate positions records positive-group rank, cumulative physical row,
 FLS rowgroup, and row-in-rowgroup. Resolving a coordinate scans at most one
 checkpoint interval, obtains row count from its threshold cell, and reconstructs
@@ -71,8 +50,8 @@ row count, and rank-cell ID.
 
 Rowgroup-boundary bits plus bounded rank checkpoints avoid storing a redundant
 fixed-width rowgroup ID for all 9.25 million groups. The builder must prove that
-every reconstructed record equals legacy `block_group_index` before publishing
-the staged sidecar generation.
+every reconstructed record equals `block_group_index` before publishing
+the container.
 
 ## Compact runtime plan
 
@@ -149,9 +128,8 @@ uses rank/select and the selected-vector run remap to find the decoded source
 row, applies quantization and separable transform weights, and writes one final
 value. It does not use floating-point atomics or a group-major partial buffer.
 
-The existing image-major planless axis dictionaries and output-block kernel are
-reused where their contracts match. Block-major adds group/rank/vector binding
-inputs; it does not fall back to `JpegDctDeviceFixedTransformItem`.
+The planless kernel uses axis dictionaries and group/rank/vector bindings
+without materializing `JpegDctDeviceFixedTransformItem` arrays.
 
 The design distinguishes two launch policies:
 
@@ -212,5 +190,5 @@ The descriptor cache is planner-owned rather than process-global. Its hard byte
 bound is the sum of indexed descriptor sizes, while current bytes/count include
 only shards actually opened. Per-shard mutexes make concurrent first touch a
 single open/validation and keep returned shared descriptor lifetimes valid.
-Initialization diagnostics distinguish companion-index load, eager/lazy shard
+Initialization diagnostics distinguish manifest load, eager/lazy shard
 metadata counts, descriptor open/validation time, and current/bounded bytes.

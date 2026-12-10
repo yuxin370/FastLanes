@@ -12,9 +12,9 @@ preserves those inputs. It does not generate a missing historical mapping. The
 published mapping and original training data are not bundled, so this checkout
 alone cannot reproduce that exact physical training order.
 
-Under `--validation-root`, Swin uses `imagenet512_val_block_major` from
+Under `--validation-root`, Swin uses `imagenet512_val_release_v1` from
 [native source-DCT preparation](../../REBUILDING_REFERENCES.md#prepare-native-source-dct-inference).
-MobileNet uses the model-specific offline `backup/offline_model_input/imagenet512_val_mobilenet112_block_major`
+MobileNet uses the model-specific offline `backup/offline_model_input/imagenet512_val_mobilenet112_release_v1`
 representation from the [DCT model preparation tools](../../../dct_models/README.md).
 These layouts are distinct; a source512 Store cannot be substituted for the
 offline MobileNet input. Check all 50,000 validation samples and physical mapping

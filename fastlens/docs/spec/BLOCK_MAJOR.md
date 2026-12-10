@@ -23,7 +23,7 @@ python -m fastlens convert fastlens/data/example-jpegs \
 python -m fastlens inspect fastlens/data/example-fastlens
 ```
 
-Its [Published Store](STORE.md) uses manifest version 1, sectioned image metadata
-version 3, and geometry version 1. The native physical-layout option is
+Its [Published Store](STORE.md) uses manifest version 1, JPEG configuration
+version 1, and geometry version 1. The native physical-layout option is
 `spatial-major`; the persisted layout name is `spatial-major-image-minor`.
 The converter does not resize or re-encode JPEGs.

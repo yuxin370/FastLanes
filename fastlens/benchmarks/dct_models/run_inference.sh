@@ -50,7 +50,7 @@ nvidia-smi -i "$CUDA_VISIBLE_DEVICES" --query-gpu=timestamp,utilization.gpu,util
 MONITOR_PID=$!
 vmstat -t 1 > "$CONTROL/host_vmstat.log" &
 HOST_PID=$!
-CONFIGURATIONS=${3:-"mobilenet24:dctnet_mobilenet24:imagenet512_val_mobilenet112_block_major mobilenet32:dctnet_mobilenet32:imagenet512_val_mobilenet112_block_major resnet24:dctnet_static24:imagenet512_val_resnet56_block_major resnet64:dctnet_static64:imagenet512_val_resnet56_block_major"}
+CONFIGURATIONS=${3:-"mobilenet24:dctnet_mobilenet24:imagenet512_val_mobilenet112_release_v1 mobilenet32:dctnet_mobilenet32:imagenet512_val_mobilenet112_release_v1 resnet24:dctnet_static24:imagenet512_val_resnet56_release_v1 resnet64:dctnet_static64:imagenet512_val_resnet56_release_v1"}
 for spec in $CONFIGURATIONS; do
   IFS=: read -r DCTNET_PROFILE name mother <<< "$spec"
   export DCTNET_PROFILE
@@ -67,7 +67,7 @@ for spec in $CONFIGURATIONS; do
   done
   for variant in grid_off grid_on projected_off projected_on; do
     run_benchmark "$OUT/memory_native_$variant.json" "$PYTHON" -m fastlens.benchmarks.dct_models.evaluate_shards --count 50000 --batch-size 64 \
-      --new-data "fastlens/data/compressed/backup/offline_model_input/$mother" --output-layout "${variant%_*}" --pushdown "${variant##*_}" \
+      --data "fastlens/data/compressed/backup/offline_model_input/$mother" --output-layout "${variant%_*}" --pushdown "${variant##*_}" \
       --baseline-dir "$OUT" --output-dir "$OUT/native_$variant" > "$RUN/logs/native_$variant.log" 2>&1
   done
 done

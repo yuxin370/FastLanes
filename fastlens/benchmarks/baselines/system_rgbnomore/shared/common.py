@@ -23,7 +23,7 @@ PIPELINES = ("galp", "rgbnomore", "dali", "pytorch")
 INFERENCE_PIPELINES = PIPELINES
 FASTLENS_PIPELINES = ("galp",)
 CONTRACT_PIPELINES = INFERENCE_PIPELINES
-FASTLENS_RUNTIME_PROFILE = "compact-v3-planless-limited-o512-c512-v1"
+FASTLENS_RUNTIME_PROFILE = "block-major-planless-limited-o512-c512-v1"
 FASTLENS_RUNTIME_IMPLEMENTATION_FIELDS = frozenset(
     {
         "cache_capacity_mib",
@@ -169,93 +169,10 @@ def verify_file_fingerprint(path: Path, expected: dict[str, Any], label: str) ->
 
 
 def fastlens_manifest_payloads(manifest_path: Path) -> list[dict[str, Any]]:
-    manifest_path = manifest_path.resolve()
-    data = manifest_path.read_bytes()
-    offset = 0
-
-    def take(fmt: str) -> tuple[int, ...]:
-        nonlocal offset
-        size = struct.calcsize(fmt)
-        require(offset + size <= len(data), f"truncated FASTLENS shard manifest: {manifest_path}")
-        values = struct.unpack_from(fmt, data, offset)
-        offset += size
-        return values
-
-    def take_string() -> str:
-        nonlocal offset
-        (size,) = take("<I")
-        require(offset + size <= len(data), f"truncated FASTLENS shard manifest string: {manifest_path}")
-        raw = data[offset : offset + size]
-        offset += size
-        return raw.decode("utf-8")
-
-    require(data[:8] == b"GJDCTSH1", f"unexpected FASTLENS shard manifest format: {manifest_path}")
-    offset = 8
-    take("<IHIIQ")  # version, reserved, rowgroup geometry, image count
-    (shard_count,) = take("<I")
-    root = manifest_path.parent
-    payloads: list[dict[str, Any]] = []
-    shard_ids: list[int] = []
-    for _ in range(shard_count):
-        shard_id = take("<IQIQQQII")[0]
-        shard_ids.append(shard_id)
-        fls_size, metadata_size = take("<QQ")
-        fls_name = take_string()
-        metadata_name = take_string()
-        for kind, name, expected_size in (
-            ("fls", fls_name, fls_size),
-            ("metadata", metadata_name, metadata_size),
-        ):
-            path = (root / name).resolve()
-            require(path.is_relative_to(root), f"FASTLENS {kind} payload escapes manifest directory: {name}")
-            payloads.append(
-                {
-                    "kind": kind,
-                    "relative_path": path.relative_to(root).as_posix(),
-                    "path": path,
-                    "expected_size": expected_size,
-                }
-            )
-        bundle_path = (root / fls_name).resolve().with_suffix(".svb")
-        if bundle_path.is_file():
-            require(bundle_path.is_relative_to(root), f"FASTLENS vector-bundle payload escapes manifest directory: {bundle_path}")
-            payloads.append(
-                {
-                    "kind": "vector_bundle",
-                    "relative_path": bundle_path.relative_to(root).as_posix(),
-                    "path": bundle_path,
-                    "expected_size": bundle_path.stat().st_size,
-                }
-            )
-    if offset < len(data):
-        extension_magic = b"GJDCCV31"
-        require(
-            offset + len(extension_magic) <= len(data),
-            f"truncated FASTLENS Compact-v3 manifest extension: {manifest_path}",
-        )
-        require(
-            data[offset : offset + len(extension_magic)] == extension_magic,
-            f"unexpected FASTLENS shard manifest extension: {manifest_path}",
-        )
-        offset += len(extension_magic)
-        take_string()  # physical layout
-        take_string()  # descriptor kind
-        take("<I")  # vector size
-        take_string()  # spatial order name
-        take("<H")  # spatial order id
-        (extension_shard_count,) = take("<I")
-        require(
-            extension_shard_count == shard_count,
-            f"FASTLENS Compact-v3 extension shard count mismatch: {manifest_path}",
-        )
-        for expected_shard_id in shard_ids:
-            shard_id, _, _, _, _ = take("<IQQQQ")
-            require(
-                shard_id == expected_shard_id,
-                f"FASTLENS Compact-v3 extension shard id mismatch: {manifest_path}",
-            )
-    require(offset == len(data), f"FASTLENS shard manifest has trailing bytes: {manifest_path}")
-    return payloads
+    from fastlens.format import read_manifest
+    manifest = read_manifest(manifest_path)
+    return [dict(kind="container", relative_path=s["fls_file_name"], path=Path(s["fls_path"]),
+                 expected_size=s["fls_file_size"]) for s in manifest["shards"]]
 
 
 def cached_file_fingerprints(

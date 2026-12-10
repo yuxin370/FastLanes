@@ -14,15 +14,15 @@ The model-facing stable API is the `fastlens.torch` facade:
 - `batch.record_stream(actual_consumer_stream)` for cross-stream consumers.
 
 `coefficients=None`, `range(...)`, and an explicitly ordered index iterable
-normalize to the existing native coefficient-selection request. Legacy
-`dct_coeffs` strings remain source-compatible. `iter_batches()` owns no Python
+normalize to the native coefficient-selection request. `dct_coeffs` accepts
+the string representation of the same selection. `iter_batches()` owns no Python
 producer, queue, or scheduling policy: it delegates to the same
 `DirectDctPipeline.start()` and native iterator used by explicit pipeline code.
 
 `fastlens.torch.experimental` exposes PLS pools and microbatches outside the stable
 facade. The [PLS guide](../../benchmarks/training_pls/README.md) describes their use.
 
-Use `fastlens/stable.hpp` for new C++ table-reading integrations. It exposes
+Use `fastlens/stable.hpp` for C++ table-reading integrations. It exposes
 readers, tables, decompression options and errors.
 
 Native C++ integrations that deliberately need device descriptors and runtime
@@ -33,6 +33,6 @@ or the private `_fastlens_direct_dct` extension.
 
 ## API compatibility
 
-New code should include `fastlens/stable.hpp` and opt into advanced Direct-DCT
+C++ applications should include `fastlens/stable.hpp` and opt into advanced Direct-DCT
 explicitly. The [source compatibility policy](API_STABILITY.md#source-and-binary-compatibility)
-defines the treatment of existing adapters and their deprecation lifetime.
+defines the source and binary interface guarantees.

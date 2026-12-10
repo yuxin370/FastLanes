@@ -29,6 +29,8 @@ gtest_discover_tests(fastlens_compact_format_tests
         DISCOVERY_TIMEOUT 60
 	PROPERTIES LABELS "fastlens-cpu")
 if (Python3_Interpreter_FOUND)
+    add_test(NAME FastLensContainerPython COMMAND ${Python3_EXECUTABLE} -B -m unittest fastlens.tests.test_container -v)
+    set_tests_properties(FastLensContainerPython PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" LABELS "fastlens-cpu")
 	add_test(NAME FastLensDocumentationPython
 	        COMMAND ${Python3_EXECUTABLE} -B -m unittest fastlens.tests.test_documentation fastlens.tests.test_binary_spec -v)
 	set_tests_properties(FastLensDocumentationPython PROPERTIES
@@ -63,14 +65,6 @@ if (Python3_Interpreter_FOUND)
                         fastlens.torch.tests.test_experimental_direct_dct_pls_api)
         set_tests_properties(FastLensExperimentalDirectDctPlsApiPython PROPERTIES
                 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" LABELS "fastlens;direct-dct;cpu")
-        add_test(
-                NAME FastLensCompactV3AcceptancePython
-                COMMAND ${Python3_EXECUTABLE} -B -m unittest
-                        fastlens.tools.jpeg_dct.tests.test_compact_v3_acceptance)
-        set_tests_properties(FastLensCompactV3AcceptancePython PROPERTIES
-                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" LABELS "fastlens;compact-v3;cpu")
-        set_tests_properties(FastLensCompactV3AcceptancePython PROPERTIES
-                ENVIRONMENT "PYTHONPATH=${PROJECT_SOURCE_DIR}")
         add_test(NAME FastLensCodegenTemporaryDirectoryPython
                 COMMAND ${Python3_EXECUTABLE} -B -m unittest
                         fastlens.scripts.codegen.tests.test_codegen_tmp_safety)
@@ -141,7 +135,8 @@ if (FASTLENS_WITH_JPEG_DCT)
                 PROPERTIES LABELS "fastlens-cpu")
 
         add_executable(fastlens_block_major_access_tests
-                jpeg_dct_block_major_access_test.cpp)
+                jpeg_dct_block_major_access_test.cpp
+                jpeg_dct_container_test.cpp)
         target_link_libraries(fastlens_block_major_access_tests PRIVATE
 				fastlens_core
                 GTest::gtest_main
@@ -178,8 +173,8 @@ if (FASTLENS_WITH_JPEG_DCT)
         target_sources(fastlens_public_api_smoke PRIVATE
 		direct_dct_advanced_header_smoke.cpp
 		direct_dct_diagnostics_boundary_smoke.cpp
-		direct_dct_legacy_header_smoke.cpp
-		legacy_umbrella_header_smoke.cpp
+		direct_dct_header_smoke.cpp
+		umbrella_header_smoke.cpp
                 jpeg_dct_format_header_smoke.cpp
                 jpeg_dct_storage_header_smoke.cpp
                 jpeg_dct_device_header_smoke.cpp

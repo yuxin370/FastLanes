@@ -15,9 +15,8 @@ import shutil
 import tempfile
 
 
-SCHEMA = "fastlens-samples-v2"
+SCHEMA = "fastlens-samples-v1"
 DIRECTORY = "annotations"
-SOURCE_ORDER = "geometry/source_order.sha256"
 SHUFFLE_ALGORITHM = "fastlens-shuffle-v1"
 
 
@@ -62,11 +61,8 @@ def file_sha256(path: Path) -> str:
 
 def read_source_order(store: Path) -> str:
     """Read the runtime order binding without requiring conversion records."""
-    path = store / SOURCE_ORDER
-    value = path.read_text(encoding="ascii").rstrip("\n")
-    if len(value) != 64 or any(char not in "0123456789abcdef" for char in value):
-        raise ValueError(f"invalid SHA-256 in {path}")
-    return value
+    from fastlens.format import read_manifest
+    return read_manifest(store / "manifest.bin")["source_order_sha256"]
 
 
 def order_sha256(sample_ids) -> str:

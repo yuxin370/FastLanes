@@ -2,9 +2,10 @@
 
 #if FASTLENS_WITH_JPEG_DCT
 
+#include "fls/cfg/cfg.hpp"
+#include "jpeg/jpeg_dct_container.hpp"
 #include "jpeg/jpeg_dct_metadata.hpp"
 #include "jpeg/jpeg_dct_order.hpp"
-#include "fls/cfg/cfg.hpp"
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -25,8 +26,8 @@
 #include <string_view>
 #include <sys/mman.h>
 #include <sys/stat.h>
-#include <type_traits>
 #include <tuple>
+#include <type_traits>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -35,8 +36,7 @@ namespace fastlens::jpeg {
 namespace {
 
 constexpr std::array<uint8_t, 8> kMagic {{'G', 'A', 'L', 'P', 'B', 'M', 'A', '\0'}};
-constexpr std::array<uint8_t, 8> kIndexMagic {{'G', 'A', 'L', 'P', 'B', 'M', 'I', '\0'}};
-constexpr uint16_t kHeaderBytes             = 256U;
+constexpr uint16_t               kHeaderBytes             = 216U;
 constexpr uint32_t kFlagLittleEndian        = 1U << 0U;
 constexpr uint32_t kFlagCrc64Ecma           = 1U << 1U;
 constexpr uint32_t kFlagSharedThresholdRank = 1U << 2U;
@@ -64,18 +64,12 @@ constexpr size_t kDescriptorChecksumByte = 24U;
 constexpr size_t kSlotRecordBytes         = 64U;
 constexpr size_t kCellRecordBytes         = 8U;
 constexpr size_t kTopologyRecordBytes     = 24U;
-constexpr size_t kImageRecordBytes        = 24U;
-constexpr size_t kComponentRecordBytes    = 24U;
-constexpr size_t kQuantRecordBytes        = 136U;
 
-constexpr size_t kOffsetSlots      = 144U;
-constexpr size_t kOffsetThresholds = 152U;
-constexpr size_t kOffsetCells      = 160U;
-constexpr size_t kOffsetPayload    = 168U;
-constexpr size_t kOffsetTopology   = 176U;
-constexpr size_t kOffsetImages     = 184U;
-constexpr size_t kOffsetComponents = 192U;
-constexpr size_t kOffsetQuants     = 200U;
+constexpr size_t kOffsetSlots      = 128U;
+constexpr size_t kOffsetThresholds = 136U;
+constexpr size_t kOffsetCells      = 144U;
+constexpr size_t kOffsetPayload    = 152U;
+constexpr size_t kOffsetTopology   = 160U;
 
 [[noreturn]] void fail(const std::string& message) {
 	throw std::runtime_error("JpegDctBlockMajorAccess: " + message);
@@ -174,6 +168,10 @@ uint64_t compute_descriptor_crc64(const uint8_t* data, const size_t size) {
 
 } // namespace
 
+uint64_t detail::jpeg_dct_bytes_crc64(std::span<const uint8_t> bytes) {
+	return crc64_update(0, bytes.data(), bytes.size());
+}
+
 uint64_t detail::jpeg_dct_file_crc64(const std::filesystem::path& path) {
 	std::ifstream input(path, std::ios::binary);
 	if (!input) {
@@ -196,39 +194,9 @@ uint64_t detail::jpeg_dct_file_crc64(const std::filesystem::path& path) {
 
 namespace {
 
-uint64_t checked_file_size(const std::filesystem::path& path) {
-	std::error_code error;
-	const auto size = std::filesystem::file_size(path, error);
-	if (error) {
-		fail("cannot inspect source file size '" + path.string() + "': " + error.message());
-	}
-	return size;
-}
-
 void align_to(std::vector<uint8_t>& output, const size_t alignment) {
 	while (output.size() % alignment != 0U) {
 		output.push_back(0U);
-	}
-}
-
-void write_staged_file(const std::filesystem::path& output_path, const std::vector<uint8_t>& bytes) {
-	const auto staged_path = output_path.string() + ".tmp." + std::to_string(static_cast<unsigned long long>(::getpid()));
-	{
-		std::ofstream output(staged_path, std::ios::binary | std::ios::trunc);
-		if (!output) {
-			fail("cannot open staged descriptor output: " + staged_path);
-		}
-		output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-		output.flush();
-		if (!output) {
-			fail("failed to write staged descriptor output: " + staged_path);
-		}
-	}
-	std::error_code error;
-	std::filesystem::rename(staged_path, output_path, error);
-	if (error) {
-		std::filesystem::remove(staged_path);
-		fail("cannot publish descriptor '" + output_path.string() + "': " + error.message());
 	}
 }
 
@@ -374,27 +342,17 @@ std::vector<uint8_t> encode_bitmap(const std::vector<uint8_t>& bits,
 	return output;
 }
 
-std::filesystem::path sidecar_name(const std::filesystem::path& directory, const uint32_t shard_id) {
-	std::array<char, 64> name {};
-	const auto count = std::snprintf(name.data(), name.size(), "%06u.bin", shard_id);
-	if (count < 0 || static_cast<size_t>(count) >= name.size()) {
-		fail("failed to format block-major sidecar name");
-	}
-	return directory / name.data();
-}
-
 } // namespace
 
 struct JpegDctBlockMajorAccessDescriptor::Impl {
 	int      fd      = -1;
 	uint8_t* mapping = nullptr;
 	size_t   size    = 0U;
+	std::vector<JpegDctBlockMajorAccessImageRecord>      config_images;
+	std::vector<JpegDctBlockMajorAccessComponentRecord>  config_components;
+	std::vector<JpegDctBlockMajorAccessQuantTableRecord> config_quants;
 
 	uint64_t checksum                 = 0U;
-	uint64_t manifest_crc             = 0U;
-	uint64_t manifest_size            = 0U;
-	uint64_t metadata_crc             = 0U;
-	uint64_t metadata_size            = 0U;
 	uint64_t fls_payload_crc           = 0U;
 	uint64_t fls_size                 = 0U;
 	uint64_t first_global_image_index = 0U;
@@ -418,9 +376,6 @@ struct JpegDctBlockMajorAccessDescriptor::Impl {
 	uint64_t cells_offset      = 0U;
 	uint64_t payload_offset    = 0U;
 	uint64_t topology_offset   = 0U;
-	uint64_t images_offset     = 0U;
-	uint64_t components_offset = 0U;
-	uint64_t quants_offset     = 0U;
 
 	~Impl() {
 		if (mapping != nullptr) {
@@ -564,81 +519,6 @@ JpegDctBlockMajorAccessDescriptor& JpegDctBlockMajorAccessDescriptor::operator=(
     JpegDctBlockMajorAccessDescriptor&&) noexcept = default;
 JpegDctBlockMajorAccessDescriptor::~JpegDctBlockMajorAccessDescriptor() = default;
 
-JpegDctBlockMajorAccessIndex read_jpeg_dct_block_major_access_index(
-	const std::filesystem::path& index_path,
-	const std::filesystem::path& manifest_path,
-	const JpegDctShardManifest& manifest) {
-	constexpr size_t kIndexHeaderBytes = 64U;
-	constexpr size_t kIndexRecordBytes = 32U;
-	const auto file_bytes = checked_file_size(index_path);
-	if (file_bytes > std::numeric_limits<size_t>::max()) {
-		fail("companion index exceeds addressable memory");
-	}
-	std::vector<uint8_t> encoded(static_cast<size_t>(file_bytes));
-	std::ifstream input(index_path, std::ios::binary);
-	if (!input || (!encoded.empty() &&
-	               !input.read(reinterpret_cast<char*>(encoded.data()),
-	                           static_cast<std::streamsize>(encoded.size())))) {
-		fail("cannot read companion index: " + index_path.string());
-	}
-	if (encoded.size() < kIndexHeaderBytes ||
-	    !std::equal(kIndexMagic.begin(), kIndexMagic.end(), encoded.begin())) {
-		fail("companion index has invalid magic or a truncated header");
-	}
-	if (read_le<uint16_t>(encoded.data(), encoded.size(), 8U, "companion version") !=
-	        kJpegDctBlockMajorAccessVersion ||
-	    read_le<uint16_t>(encoded.data(), encoded.size(), 10U, "companion header bytes") !=
-	        kIndexHeaderBytes ||
-	    read_le<uint32_t>(encoded.data(), encoded.size(), 12U, "companion flags") !=
-	        (kFlagLittleEndian | kFlagCrc64Ecma)) {
-		fail("companion index version, header, or flags are unsupported");
-	}
-	const auto shard_count = read_le<uint32_t>(encoded.data(), encoded.size(), 32U, "companion shard count");
-	if (shard_count != manifest.shards.size()) {
-		fail("companion index shard count does not match the manifest");
-	}
-	const auto expected_bytes = static_cast<uint64_t>(kIndexHeaderBytes) +
-	                            static_cast<uint64_t>(shard_count) * static_cast<uint64_t>(kIndexRecordBytes);
-	const auto declared_bytes = read_le<uint64_t>(encoded.data(), encoded.size(), 40U, "companion index bytes");
-	if (static_cast<uint64_t>(encoded.size()) != expected_bytes || declared_bytes != expected_bytes) {
-		fail("companion index length does not match its shard records");
-	}
-	const auto stored_checksum = read_le<uint64_t>(encoded.data(), encoded.size(), 48U, "companion checksum");
-	if (stored_checksum != crc64_with_zeroed_field(encoded.data(), encoded.size(), 48U)) {
-		fail("companion index checksum mismatch");
-	}
-
-	JpegDctBlockMajorAccessIndex result;
-	result.manifest_crc64 = read_le<uint64_t>(encoded.data(), encoded.size(), 16U, "companion manifest CRC");
-	result.manifest_bytes = read_le<uint64_t>(encoded.data(), encoded.size(), 24U, "companion manifest bytes");
-	result.index_bytes = declared_bytes;
-	if (result.manifest_bytes != checked_file_size(manifest_path) ||
-	    result.manifest_crc64 != detail::jpeg_dct_file_crc64(manifest_path)) {
-		fail("companion index belongs to a different manifest");
-	}
-	result.shards.reserve(shard_count);
-	for (uint32_t shard_index = 0U; shard_index < shard_count; ++shard_index) {
-		const auto offset = kIndexHeaderBytes + static_cast<size_t>(shard_index) * kIndexRecordBytes;
-		JpegDctBlockMajorAccessIndexRecord record;
-		record.shard_id = read_le<uint32_t>(encoded.data(), encoded.size(), offset, "companion shard id");
-		record.image_count =
-		    read_le<uint32_t>(encoded.data(), encoded.size(), offset + 4U, "companion image count");
-		record.first_global_image_index =
-		    read_le<uint64_t>(encoded.data(), encoded.size(), offset + 8U, "companion first image");
-		record.descriptor_bytes =
-		    read_le<uint64_t>(encoded.data(), encoded.size(), offset + 16U, "companion descriptor bytes");
-		record.descriptor_crc64 =
-		    read_le<uint64_t>(encoded.data(), encoded.size(), offset + 24U, "companion descriptor CRC");
-		const auto& entry = manifest.shards[shard_index];
-		if (record.shard_id != entry.shard_id || record.image_count != entry.image_count ||
-		    record.first_global_image_index != entry.first_global_image_index || record.descriptor_bytes == 0U) {
-			fail("companion shard record does not match the manifest");
-		}
-		result.shards.push_back(record);
-	}
-	return result;
-}
-
 JpegDctBlockMajorAccessDescriptor JpegDctBlockMajorAccessDescriptor::Open(
     const std::filesystem::path& descriptor_path) {
 	auto impl = std::make_unique<Impl>();
@@ -654,8 +534,10 @@ JpegDctBlockMajorAccessDescriptor JpegDctBlockMajorAccessDescriptor::Open(
 	    static_cast<uint64_t>(status.st_size) > std::numeric_limits<size_t>::max()) {
 		fail("descriptor file size is invalid");
 	}
-	impl->size = static_cast<size_t>(status.st_size);
-	void* mapping = ::mmap(nullptr, impl->size, PROT_READ, MAP_SHARED, impl->fd, 0);
+	const auto region         = detail::read_container_directory(descriptor_path).sections[3];
+	const auto mapping_offset = region.offset;
+	impl->size                = region.size;
+	void* mapping             = ::mmap(nullptr, impl->size, PROT_READ, MAP_SHARED, impl->fd, mapping_offset);
 	if (mapping == MAP_FAILED) {
 		fail("mmap failed for descriptor: " + descriptor_path.string());
 	}
@@ -681,10 +563,6 @@ JpegDctBlockMajorAccessDescriptor JpegDctBlockMajorAccessDescriptor::Open(
 	if (compute_descriptor_crc64(impl->mapping, impl->size) != impl->checksum) {
 		fail("descriptor CRC64 mismatch");
 	}
-	impl->manifest_crc             = read_le<uint64_t>(impl->mapping, impl->size, 32U, "manifest CRC64");
-	impl->manifest_size            = read_le<uint64_t>(impl->mapping, impl->size, 40U, "manifest bytes");
-	impl->metadata_crc             = read_le<uint64_t>(impl->mapping, impl->size, 48U, "metadata CRC64");
-	impl->metadata_size            = read_le<uint64_t>(impl->mapping, impl->size, 56U, "metadata bytes");
 	impl->fls_payload_crc           = read_le<uint64_t>(impl->mapping, impl->size, 64U, "FLS payload CRC64");
 	impl->fls_size                 = read_le<uint64_t>(impl->mapping, impl->size, 72U, "FLS bytes");
 	impl->first_global_image_index = read_le<uint64_t>(impl->mapping, impl->size, 80U, "first global image");
@@ -694,35 +572,85 @@ JpegDctBlockMajorAccessDescriptor JpegDctBlockMajorAccessDescriptor::Open(
 	impl->vector_size              = read_le<uint32_t>(impl->mapping, impl->size, 100U, "vector size");
 	impl->rowgroup_count           = read_le<uint32_t>(impl->mapping, impl->size, 104U, "rowgroup count");
 	impl->slot_count               = read_le<uint32_t>(impl->mapping, impl->size, 108U, "slot count");
-	impl->component_count          = read_le<uint32_t>(impl->mapping, impl->size, 112U, "component count");
-	impl->quant_count              = read_le<uint32_t>(impl->mapping, impl->size, 116U, "quant count");
-	impl->group_count              = read_le<uint32_t>(impl->mapping, impl->size, 120U, "group count");
-	impl->coordinate_count         = read_le<uint32_t>(impl->mapping, impl->size, 124U, "coordinate count");
-	impl->cell_count               = read_le<uint32_t>(impl->mapping, impl->size, 128U, "rank cell count");
-	impl->topology_count           = read_le<uint32_t>(impl->mapping, impl->size, 132U, "topology count");
-	impl->rank_checkpoint_images   = read_le<uint16_t>(impl->mapping, impl->size, 136U, "rank checkpoint stride");
-	impl->topology_stride          = read_le<uint16_t>(impl->mapping, impl->size, 138U, "topology stride");
+
+	impl->group_count            = read_le<uint32_t>(impl->mapping, impl->size, 112, "groups");
+	impl->cell_count             = read_le<uint32_t>(impl->mapping, impl->size, 116, "cells");
+	impl->topology_count         = read_le<uint32_t>(impl->mapping, impl->size, 120, "topology count");
+	impl->rank_checkpoint_images = read_le<uint16_t>(impl->mapping, impl->size, 124, "rank stride");
+	impl->topology_stride        = read_le<uint16_t>(impl->mapping, impl->size, 126, "topology stride");
+	const auto metadata          = detail::read_container_metadata(descriptor_path, false);
+	if (metadata.images.size() != impl->image_count)
+		fail("JPEG and geometry image counts disagree");
+	std::map<uint32_t, uint16_t> profile_quants;
+	for (const auto& profile : metadata.encoding_profiles) {
+		auto found = std::find_if(impl->config_quants.begin(), impl->config_quants.end(), [&](const auto& q) {
+			return q.values == profile.quant_table_values;
+		});
+		if (found == impl->config_quants.end()) {
+			if (impl->config_quants.size() >= UINT16_MAX)
+				fail("too many quantization matrices");
+			impl->config_quants.push_back({static_cast<uint16_t>(impl->config_quants.size()),
+			                               profile.quant_table_fingerprint,
+			                               profile.quant_table_values});
+			found = impl->config_quants.end() - 1;
+		}
+		profile_quants.emplace(profile.profile_id, found->dictionary_id);
+	}
+	for (const auto& source : metadata.images) {
+		if (!std::in_range<int16_t>(source.jpeg_color_space))
+			fail("JPEG color space exceeds index contract");
+		JpegDctBlockMajorAccessImageRecord img;
+		img.image_width      = source.image_width;
+		img.image_height     = source.image_height;
+		img.first_component  = static_cast<uint32_t>(impl->config_components.size());
+		img.data_precision   = source.data_precision;
+		img.jpeg_color_space = static_cast<int16_t>(source.jpeg_color_space);
+		for (const auto& c : source.components) {
+			if (!c.present)
+				continue;
+			if (c.semantic_slot_id >= 16 || c.local_component_index > UINT16_MAX || c.width_in_blocks > UINT16_MAX ||
+			    c.height_in_blocks > UINT16_MAX || !std::in_range<uint8_t>(c.h_samp_factor) ||
+			    !std::in_range<uint8_t>(c.v_samp_factor) || !std::in_range<int16_t>(c.component_id) ||
+			    !std::in_range<int16_t>(c.quant_tbl_no))
+				fail("JPEG component geometry exceeds spatial index contract");
+			JpegDctBlockMajorAccessComponentRecord comp;
+			comp.semantic_slot_id      = static_cast<uint16_t>(c.semantic_slot_id);
+			comp.local_component_index = static_cast<uint16_t>(c.local_component_index);
+			comp.width_in_blocks       = static_cast<uint16_t>(c.width_in_blocks);
+			comp.height_in_blocks      = static_cast<uint16_t>(c.height_in_blocks);
+			comp.h_samp_factor         = static_cast<uint8_t>(c.h_samp_factor);
+			comp.v_samp_factor         = static_cast<uint8_t>(c.v_samp_factor);
+			comp.encoding_profile_id   = c.encoding_profile_id;
+			comp.quant_dictionary_id =
+			    c.encoding_profile_id == UINT32_MAX ? UINT16_MAX : profile_quants.at(c.encoding_profile_id);
+			comp.component_id       = static_cast<int16_t>(c.component_id);
+			comp.quant_table_number = static_cast<int16_t>(c.quant_tbl_no);
+			impl->config_components.push_back(comp);
+			img.present_slot_mask |= 1U << c.semantic_slot_id;
+			++img.component_count;
+		}
+		impl->config_images.push_back(img);
+	}
+	impl->component_count = static_cast<uint32_t>(impl->config_components.size());
+	impl->quant_count     = static_cast<uint32_t>(impl->config_quants.size());
+
 	if (impl->image_count == 0U || impl->image_count > std::numeric_limits<uint16_t>::max() ||
 	    impl->rank_checkpoint_images == 0U || impl->topology_stride == 0U ||
 	    impl->vector_size != fastlanes::CFG::VEC_SZ) {
 		fail("descriptor geometry is unsupported");
 	}
-	impl->slots_offset      = read_le<uint64_t>(impl->mapping, impl->size, kOffsetSlots, "slot offset");
-	impl->thresholds_offset = read_le<uint64_t>(impl->mapping, impl->size, kOffsetThresholds, "threshold offset");
-	impl->cells_offset      = read_le<uint64_t>(impl->mapping, impl->size, kOffsetCells, "cell offset");
-	impl->payload_offset    = read_le<uint64_t>(impl->mapping, impl->size, kOffsetPayload, "payload offset");
-	impl->topology_offset   = read_le<uint64_t>(impl->mapping, impl->size, kOffsetTopology, "topology offset");
-	impl->images_offset     = read_le<uint64_t>(impl->mapping, impl->size, kOffsetImages, "image offset");
-	impl->components_offset = read_le<uint64_t>(impl->mapping, impl->size, kOffsetComponents, "component offset");
-	impl->quants_offset     = read_le<uint64_t>(impl->mapping, impl->size, kOffsetQuants, "quant offset");
-	const std::array<uint64_t, 9> offsets {impl->slots_offset,
+
+	impl->slots_offset      = read_le<uint64_t>(impl->mapping, impl->size, 128, "slots");
+	impl->thresholds_offset = read_le<uint64_t>(impl->mapping, impl->size, 136, "thresholds");
+	impl->cells_offset      = read_le<uint64_t>(impl->mapping, impl->size, 144, "cells");
+	impl->payload_offset    = read_le<uint64_t>(impl->mapping, impl->size, 152, "rank payload");
+	impl->topology_offset   = read_le<uint64_t>(impl->mapping, impl->size, 160, "topology");
+
+	const std::array<uint64_t, 6> offsets {impl->slots_offset,
 	                                       impl->thresholds_offset,
 	                                       impl->cells_offset,
 	                                       impl->payload_offset,
 	                                       impl->topology_offset,
-	                                       impl->images_offset,
-	                                       impl->components_offset,
-	                                       impl->quants_offset,
 	                                       impl->size};
 	if (offsets.front() < kHeaderBytes || !std::is_sorted(offsets.begin(), offsets.end())) {
 		fail("descriptor section offsets are not monotonic");
@@ -735,12 +663,8 @@ JpegDctBlockMajorAccessDescriptor JpegDctBlockMajorAccessDescriptor::Open(
 	};
 	exact_section(impl->slots_offset, impl->thresholds_offset, impl->slot_count, kSlotRecordBytes, "slot");
 	exact_section(impl->cells_offset, impl->payload_offset, impl->cell_count, kCellRecordBytes, "cell");
-	exact_section(
-	    impl->topology_offset, impl->images_offset, impl->topology_count, kTopologyRecordBytes, "topology");
-	exact_section(impl->images_offset, impl->components_offset, impl->image_count, kImageRecordBytes, "image");
-	exact_section(
-	    impl->components_offset, impl->quants_offset, impl->component_count, kComponentRecordBytes, "component");
-	exact_section(impl->quants_offset, impl->size, impl->quant_count, kQuantRecordBytes, "quant");
+	exact_section(impl->topology_offset, impl->size, impl->topology_count, kTopologyRecordBytes, "topology");
+
 	for (uint32_t slot_index = 0U; slot_index < impl->slot_count; ++slot_index) {
 		const auto slot = impl->slot(slot_index);
 		if (slot.width_count == 0U || slot.height_count == 0U ||
@@ -812,49 +736,12 @@ uint64_t JpegDctBlockMajorAccessDescriptor::descriptor_crc64() const noexcept {
 }
 
 JpegDctBlockMajorAccessImageRecord JpegDctBlockMajorAccessDescriptor::image(const uint32_t local_image_index) const {
-	if (local_image_index >= impl_->image_count) {
-		fail("image index is outside the descriptor");
-	}
-	const auto offset = impl_->images_offset + static_cast<uint64_t>(local_image_index) * kImageRecordBytes;
-	JpegDctBlockMajorAccessImageRecord result;
-	result.image_width       = read_le<uint32_t>(impl_->mapping, impl_->size, offset, "image width");
-	result.image_height      = read_le<uint32_t>(impl_->mapping, impl_->size, offset + 4U, "image height");
-	result.first_component   = read_le<uint32_t>(impl_->mapping, impl_->size, offset + 8U, "image first component");
-	result.component_count   = read_le<uint16_t>(impl_->mapping, impl_->size, offset + 12U, "image component count");
-	result.present_slot_mask = read_le<uint16_t>(impl_->mapping, impl_->size, offset + 14U, "image slot mask");
-	result.data_precision    = read_le<uint8_t>(impl_->mapping, impl_->size, offset + 16U, "image precision");
-	result.jpeg_color_space  = read_le<int16_t>(impl_->mapping, impl_->size, offset + 18U, "image color space");
-	if (result.first_component > impl_->component_count ||
-	    result.component_count > impl_->component_count - result.first_component) {
-		fail("image component range is outside the descriptor");
-	}
-	return result;
+	return impl_->config_images.at(local_image_index);
 }
 
 JpegDctBlockMajorAccessComponentRecord
 JpegDctBlockMajorAccessDescriptor::component(const uint32_t component_index) const {
-	if (component_index >= impl_->component_count) {
-		fail("component index is outside the descriptor");
-	}
-	const auto offset = impl_->components_offset + static_cast<uint64_t>(component_index) * kComponentRecordBytes;
-	JpegDctBlockMajorAccessComponentRecord result;
-	result.semantic_slot_id        = read_le<uint16_t>(impl_->mapping, impl_->size, offset, "component slot");
-	result.local_component_index   = read_le<uint16_t>(impl_->mapping, impl_->size, offset + 2U, "local component");
-	result.width_in_blocks         = read_le<uint16_t>(impl_->mapping, impl_->size, offset + 4U, "component width");
-	result.height_in_blocks        = read_le<uint16_t>(impl_->mapping, impl_->size, offset + 6U, "component height");
-	result.padded_width_in_blocks  = read_le<uint16_t>(impl_->mapping, impl_->size, offset + 8U, "padded width");
-	result.padded_height_in_blocks = read_le<uint16_t>(impl_->mapping, impl_->size, offset + 10U, "padded height");
-	result.h_samp_factor           = read_le<uint8_t>(impl_->mapping, impl_->size, offset + 12U, "h sampling");
-	result.v_samp_factor           = read_le<uint8_t>(impl_->mapping, impl_->size, offset + 13U, "v sampling");
-	result.quant_dictionary_id     = read_le<uint16_t>(impl_->mapping, impl_->size, offset + 14U, "quant id");
-	result.encoding_profile_id     = read_le<uint32_t>(impl_->mapping, impl_->size, offset + 16U, "profile id");
-	result.component_id            = read_le<int16_t>(impl_->mapping, impl_->size, offset + 20U, "component id");
-	result.quant_table_number      = read_le<int16_t>(impl_->mapping, impl_->size, offset + 22U, "quant table number");
-	if (result.quant_dictionary_id != std::numeric_limits<uint16_t>::max() &&
-	    result.quant_dictionary_id >= impl_->quant_count) {
-		fail("component quant dictionary id is outside the descriptor");
-	}
-	return result;
+	return impl_->config_components.at(component_index);
 }
 
 JpegDctBlockMajorAccessRankCellRecord
@@ -897,21 +784,7 @@ JpegDctBlockMajorAccessDescriptor::rank_cell(const uint32_t cell_id) const {
 
 JpegDctBlockMajorAccessQuantTableRecord
 JpegDctBlockMajorAccessDescriptor::quant_table(const uint16_t dictionary_id) const {
-	if (dictionary_id >= impl_->quant_count) {
-		fail("quant dictionary id is outside the descriptor");
-	}
-	const auto offset = impl_->quants_offset + static_cast<uint64_t>(dictionary_id) * kQuantRecordBytes;
-	JpegDctBlockMajorAccessQuantTableRecord result;
-	result.dictionary_id = dictionary_id;
-	result.fingerprint = read_le<uint64_t>(impl_->mapping, impl_->size, offset, "quant fingerprint");
-	for (size_t coefficient = 0U; coefficient < result.values.size(); ++coefficient) {
-		result.values[coefficient] = read_le<uint16_t>(impl_->mapping,
-		                                                   impl_->size,
-		                                                   offset + sizeof(uint64_t) +
-		                                                       coefficient * sizeof(uint16_t),
-		                                                   "quant coefficient");
-	}
-	return result;
+	return impl_->config_quants.at(dictionary_id);
 }
 
 JpegDctBlockMajorAccessRank JpegDctBlockMajorAccessDescriptor::Rank(const uint32_t semantic_slot_id,
@@ -1383,23 +1256,15 @@ void JpegDctBlockMajorAccessDescriptor::ValidateSource(const std::filesystem::pa
 	                                                    const JpegDctShardManifestEntry& manifest_entry,
 	                                                    const std::filesystem::path& metadata_path,
 	                                                    const std::filesystem::path& fls_path) const {
-	if (manifest_entry.shard_id != impl_->shard_id ||
+	const auto source_order = detail::read_container_region(manifest_path, {20, 32});
+	const auto dir          = detail::read_container_directory(fls_path);
+	if (metadata_path != fls_path || manifest_entry.shard_id != impl_->shard_id ||
 	    manifest_entry.first_global_image_index != impl_->first_global_image_index ||
 	    manifest_entry.image_count != impl_->image_count || manifest_entry.rowgroup_count != impl_->rowgroup_count ||
-	    manifest_entry.block_group_count != impl_->group_count) {
-		fail("descriptor shard identity disagrees with the manifest entry");
-	}
-	if (checked_file_size(manifest_path) != impl_->manifest_size || detail::jpeg_dct_file_crc64(manifest_path) != impl_->manifest_crc) {
-		fail("descriptor source manifest identity mismatch");
-	}
-	if (checked_file_size(metadata_path) != impl_->metadata_size ||
-	    detail::jpeg_dct_file_crc64(metadata_path) != impl_->metadata_crc) {
-		fail("descriptor source metadata identity mismatch");
-	}
-	if (checked_file_size(fls_path) != impl_->fls_size ||
-	    (impl_->fls_payload_crc != 0U && manifest_entry.payload_crc64 != impl_->fls_payload_crc)) {
-		fail("descriptor source FLS identity mismatch");
-	}
+	    manifest_entry.block_group_count != impl_->group_count || dir.file_size != manifest_entry.fls_file_size ||
+	    dir.sections[0].size != impl_->fls_size || dir.sections[3].size != manifest_entry.geometry_file_size ||
+	    !std::equal(source_order.begin(), source_order.end(), impl_->mapping + 32))
+		fail("container geometry/source identity mismatch");
 }
 
 JpegDctBlockMajorAccessValidationReport JpegDctBlockMajorAccessDescriptor::ValidateAgainstMetadata(
@@ -1484,7 +1349,7 @@ JpegDctBlockMajorAccessValidationReport JpegDctBlockMajorAccessDescriptor::Valid
 				row_in_rowgroup = 0U;
 			}
 			if (group_cursor >= metadata.block_group_index.size()) {
-				fail("descriptor topology has more groups than legacy metadata");
+				fail("descriptor topology has more groups than block-group table");
 			}
 			const auto& expected = metadata.block_group_index[group_cursor];
 			if (expected.semantic_slot_id != slot.semantic_slot_id ||
@@ -1492,7 +1357,7 @@ JpegDctBlockMajorAccessValidationReport JpegDctBlockMajorAccessDescriptor::Valid
 			    expected.row_start != row_cursor || expected.row_count != row_count ||
 			    expected.fls_rowgroup_index != rowgroup_cursor ||
 			    expected.row_start_in_rowgroup != row_in_rowgroup) {
-				fail("descriptor topology record disagrees with legacy block-group metadata");
+				fail("descriptor topology record disagrees with block-group table");
 			}
 			++group_cursor;
 			++slot_positive;
@@ -1506,7 +1371,7 @@ JpegDctBlockMajorAccessValidationReport JpegDctBlockMajorAccessDescriptor::Valid
 		}
 	}
 	if (group_cursor != impl_->group_count) {
-		fail("descriptor topology has fewer groups than legacy metadata");
+		fail("descriptor topology has fewer groups than block-group table");
 	}
 	if (exhaustive_rank_validation) {
 		for (uint32_t slot_index = 0U; slot_index < impl_->slot_count; ++slot_index) {
@@ -1592,7 +1457,7 @@ JpegDctBlockMajorAccessValidationReport JpegDctBlockMajorAccessDescriptor::Valid
 					for (uint32_t image_index = 0U; image_index < impl_->image_count; ++image_index) {
 						const bool expected_present = x < shapes[image_index].width && y < shapes[image_index].height;
 						if ((actual_presence[image_index] != 0U) != expected_present) {
-							fail("descriptor rank disagrees with legacy image-minor presence");
+							fail("descriptor rank disagrees with image-minor presence");
 						}
 						if (expected_present) {
 							++expected_rank;
@@ -1611,32 +1476,14 @@ JpegDctBlockMajorAccessValidationReport JpegDctBlockMajorAccessDescriptor::Valid
 	return report;
 }
 
-JpegDctBlockMajorAccessShardReport build_jpeg_dct_block_major_access_descriptor(
-	const std::filesystem::path& manifest_path,
-	const JpegDctShardManifest& manifest,
-	const JpegDctShardManifestEntry& shard,
-	const std::filesystem::path& output_path,
-	const JpegDctBlockMajorAccessBuildOptions& options) {
-	if (manifest.version != 1U || (!manifest.physical_layout.empty() &&
-	                               manifest.physical_layout != "dct-major/spatial-major-image-minor")) {
-		fail("builder requires a manifest-v1 spatial-major/image-minor dataset");
-	}
-	if (options.rank_checkpoint_images == 0U || options.topology_checkpoint_coordinates == 0U) {
-		fail("builder checkpoint strides must be positive");
-	}
-	if (shard.image_count == 0U || shard.image_count > std::numeric_limits<uint16_t>::max()) {
-		fail("builder requires 1..65535 images per shard");
-	}
-	const auto source_directory = manifest_path.parent_path();
-	const auto metadata_path = source_directory / shard.metadata_file_name;
-	const auto fls_path      = source_directory / shard.fls_file_name;
-	const auto metadata = detail::read_jpeg_dct_metadata_file(metadata_path);
-	if (metadata.row_ordering != JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor ||
+std::vector<uint8_t> detail::build_block_major_geometry(const JpegDctShardManifest&      manifest,
+                                                        const JpegDctShardManifestEntry& shard,
+                                                        const JpegDctDatasetMetadata&    metadata) {
+	const JpegDctBlockMajorAccessBuildOptions options;
+	if (shard.image_count == 0 || shard.image_count > 65535 ||
+	    metadata.row_ordering != JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor ||
 	    metadata.images.size() != shard.image_count || metadata.block_group_index.size() != shard.block_group_count) {
-		fail("source shard is not a compatible ragged block-major shard");
-	}
-	if (checked_file_size(metadata_path) != shard.metadata_file_size || checked_file_size(fls_path) != shard.fls_file_size) {
-		fail("source shard sizes disagree with the manifest");
+		fail("invalid release v1 block-major geometry input");
 	}
 
 	std::vector<uint32_t> slot_ids;
@@ -1657,11 +1504,6 @@ JpegDctBlockMajorAccessShardReport build_jpeg_dct_block_major_access_descriptor(
 	std::vector<CellBuild> cells;
 	std::vector<uint8_t> presence_payload;
 	std::vector<uint16_t> thresholds;
-	JpegDctBlockMajorAccessShardReport report;
-	report.shard_id      = shard.shard_id;
-	report.image_count   = shard.image_count;
-	report.group_count   = shard.block_group_count;
-	report.descriptor_path = output_path;
 
 	for (const auto semantic_slot_id : slot_ids) {
 		SlotBuild slot;
@@ -1742,13 +1584,11 @@ JpegDctBlockMajorAccessShardReport build_jpeg_dct_block_major_access_descriptor(
 				cell.payload_offset = static_cast<uint32_t>(presence_payload.size());
 				if (present_count == 0U) {
 					cell.encoding = JpegDctBlockMajorPresenceEncoding::kEmpty;
-					++report.empty_cells;
 					cells.push_back(cell);
 					continue;
 				}
 				if (present_count == shard.image_count) {
 					cell.encoding = JpegDctBlockMajorPresenceEncoding::kAllPresent;
-					++report.all_present_cells;
 					cells.push_back(cell);
 					continue;
 				}
@@ -1787,19 +1627,11 @@ JpegDctBlockMajorAccessShardReport build_jpeg_dct_block_major_access_descriptor(
 					fail("presence payload exceeds descriptor-v1 limits");
 				}
 				presence_payload.insert(presence_payload.end(), selected->begin(), selected->end());
-				switch (cell.encoding) {
-				case JpegDctBlockMajorPresenceEncoding::kSparseList: ++report.sparse_cells; break;
-				case JpegDctBlockMajorPresenceEncoding::kMissingList: ++report.missing_cells; break;
-				case JpegDctBlockMajorPresenceEncoding::kBitmapRank: ++report.bitmap_cells; break;
-				default: break;
-				}
 				cells.push_back(cell);
 			}
 		}
 		slots.push_back(std::move(slot));
 	}
-	report.rank_cell_count        = static_cast<uint32_t>(cells.size());
-	report.presence_payload_bytes = presence_payload.size();
 
 	std::vector<TopologyBuild> topology;
 	uint32_t global_group_cursor = 0U;
@@ -1828,14 +1660,14 @@ JpegDctBlockMajorAccessShardReport build_jpeg_dct_block_major_access_descriptor(
 				row_in_rowgroup = 0U;
 			}
 			if (global_group_cursor >= metadata.block_group_index.size()) {
-				fail("reconstructed topology contains more groups than legacy metadata");
+				fail("reconstructed topology contains more groups than block-group table");
 			}
 			const auto& expected = metadata.block_group_index[global_group_cursor];
 			if (expected.semantic_slot_id != slot.semantic_slot_id ||
 			    expected.block_x != coordinate.x || expected.block_y != coordinate.y ||
 			    expected.row_start != global_row_cursor || expected.row_count != row_count ||
 			    expected.fls_rowgroup_index != rowgroup_cursor || expected.row_start_in_rowgroup != row_in_rowgroup) {
-				fail("reconstructed topology disagrees with legacy block-group metadata");
+				fail("reconstructed topology disagrees with block-group table");
 			}
 			++global_group_cursor;
 			global_row_cursor += row_count;
@@ -1847,30 +1679,6 @@ JpegDctBlockMajorAccessShardReport build_jpeg_dct_block_major_access_descriptor(
 	if (global_group_cursor != shard.block_group_count || global_row_cursor != shard.real_row_count ||
 	    (shard.rowgroup_count != 0U && rowgroup_cursor + 1U != shard.rowgroup_count)) {
 		fail("reconstructed topology totals disagree with the manifest");
-	}
-
-	std::map<std::array<uint16_t, 64>, uint16_t> quant_ids;
-	std::vector<JpegEncodingProfileMetadata> unique_quants;
-	std::map<uint32_t, uint16_t> profile_quant_ids;
-	for (const auto& profile : metadata.encoding_profiles) {
-		auto found = quant_ids.find(profile.quant_table_values);
-		if (found == quant_ids.end()) {
-			if (quant_ids.size() >= std::numeric_limits<uint16_t>::max()) {
-				fail("quant dictionary exceeds descriptor-v1 limits");
-			}
-			const auto id = static_cast<uint16_t>(quant_ids.size());
-			quant_ids.emplace(profile.quant_table_values, id);
-			unique_quants.push_back(profile);
-			profile_quant_ids.emplace(profile.profile_id, id);
-		} else {
-			profile_quant_ids.emplace(profile.profile_id, found->second);
-		}
-	}
-	uint32_t component_count = 0U;
-	for (const auto& image_metadata : metadata.images) {
-		for (const auto& component_metadata : image_metadata.components) {
-			component_count += component_metadata.present ? 1U : 0U;
-		}
 	}
 
 	std::vector<uint8_t> descriptor(kHeaderBytes, 0U);
@@ -1918,92 +1726,15 @@ JpegDctBlockMajorAccessShardReport build_jpeg_dct_block_major_access_descriptor(
 		append_le<uint32_t>(descriptor, checkpoint.rowgroup);
 		append_le<uint32_t>(descriptor, checkpoint.row_in_rowgroup);
 	}
-	put_le<uint64_t>(descriptor, kOffsetImages, descriptor.size());
-	uint32_t first_component = 0U;
-	for (const auto& image_metadata : metadata.images) {
-		uint16_t present_mask = 0U;
-		uint16_t present_components = 0U;
-		for (const auto& component_metadata : image_metadata.components) {
-			if (!component_metadata.present) {
-				continue;
-			}
-			if (component_metadata.semantic_slot_id >= 16U) {
-				fail("semantic slot cannot be represented in descriptor-v1 image mask");
-			}
-			present_mask |= static_cast<uint16_t>(1U << component_metadata.semantic_slot_id);
-			++present_components;
-		}
-		append_le<uint32_t>(descriptor, image_metadata.image_width);
-		append_le<uint32_t>(descriptor, image_metadata.image_height);
-		append_le<uint32_t>(descriptor, first_component);
-		append_le<uint16_t>(descriptor, present_components);
-		append_le<uint16_t>(descriptor, present_mask);
-		append_le<uint8_t>(descriptor, image_metadata.data_precision);
-		append_le<uint8_t>(descriptor, 0U);
-		if (image_metadata.jpeg_color_space < std::numeric_limits<int16_t>::min() ||
-		    image_metadata.jpeg_color_space > std::numeric_limits<int16_t>::max()) {
-			fail("JPEG color space cannot be represented in descriptor-v1");
-		}
-		append_le<int16_t>(descriptor, static_cast<int16_t>(image_metadata.jpeg_color_space));
-		append_le<uint32_t>(descriptor, 0U);
-		first_component += present_components;
-	}
-	put_le<uint64_t>(descriptor, kOffsetComponents, descriptor.size());
-	for (const auto& image_metadata : metadata.images) {
-		for (const auto& value : image_metadata.components) {
-			if (!value.present) {
-				continue;
-			}
-			const auto checked_u16 = [](const uint64_t number, const char* label) {
-				if (number > std::numeric_limits<uint16_t>::max()) {
-					fail(std::string(label) + " cannot be represented in descriptor-v1");
-				}
-				return static_cast<uint16_t>(number);
-			};
-			append_le<uint16_t>(descriptor, checked_u16(value.semantic_slot_id, "semantic slot"));
-			append_le<uint16_t>(descriptor, checked_u16(value.local_component_index, "local component"));
-			append_le<uint16_t>(descriptor, checked_u16(value.width_in_blocks, "component width"));
-			append_le<uint16_t>(descriptor, checked_u16(value.height_in_blocks, "component height"));
-			append_le<uint16_t>(descriptor, checked_u16(value.padded_width_in_blocks, "padded width"));
-			append_le<uint16_t>(descriptor, checked_u16(value.padded_height_in_blocks, "padded height"));
-			append_le<uint8_t>(descriptor, static_cast<uint8_t>(checked_u16(value.h_samp_factor, "h sampling")));
-			append_le<uint8_t>(descriptor, static_cast<uint8_t>(checked_u16(value.v_samp_factor, "v sampling")));
-			const auto quant = profile_quant_ids.find(value.encoding_profile_id);
-			append_le<uint16_t>(descriptor,
-			                    quant == profile_quant_ids.end() ? std::numeric_limits<uint16_t>::max() : quant->second);
-			append_le<uint32_t>(descriptor, value.encoding_profile_id);
-			if (value.component_id < std::numeric_limits<int16_t>::min() ||
-			    value.component_id > std::numeric_limits<int16_t>::max() ||
-			    value.quant_tbl_no < std::numeric_limits<int16_t>::min() ||
-			    value.quant_tbl_no > std::numeric_limits<int16_t>::max()) {
-				fail("component metadata cannot be represented in descriptor-v1");
-			}
-			append_le<int16_t>(descriptor, static_cast<int16_t>(value.component_id));
-			append_le<int16_t>(descriptor, static_cast<int16_t>(value.quant_tbl_no));
-		}
-	}
-	put_le<uint64_t>(descriptor, kOffsetQuants, descriptor.size());
-	for (const auto& quant : unique_quants) {
-		append_le<uint64_t>(descriptor, quant.quant_table_fingerprint);
-		for (const auto value : quant.quant_table_values) {
-			append_le<uint16_t>(descriptor, value);
-		}
-	}
 
-	if (descriptor.size() > std::numeric_limits<uint64_t>::max()) {
-		fail("descriptor exceeds format size limits");
-	}
 	std::copy(kMagic.begin(), kMagic.end(), descriptor.begin());
 	put_le<uint16_t>(descriptor, 8U, kJpegDctBlockMajorAccessVersion);
 	put_le<uint16_t>(descriptor, 10U, kHeaderBytes);
 	put_le<uint32_t>(descriptor, 12U, kKnownFlags);
 	put_le<uint64_t>(descriptor, 16U, descriptor.size());
-	put_le<uint64_t>(descriptor, 32U, detail::jpeg_dct_file_crc64(manifest_path));
-	put_le<uint64_t>(descriptor, 40U, checked_file_size(manifest_path));
-	put_le<uint64_t>(descriptor, 48U, detail::jpeg_dct_file_crc64(metadata_path));
-	put_le<uint64_t>(descriptor, 56U, checked_file_size(metadata_path));
+	std::copy(manifest.source_order_sha256.begin(), manifest.source_order_sha256.end(), descriptor.begin() + 32);
 	put_le<uint64_t>(descriptor, 64U, shard.payload_crc64);
-	put_le<uint64_t>(descriptor, 72U, checked_file_size(fls_path));
+	put_le<uint64_t>(descriptor, 72U, shard.fls_file_size);
 	put_le<uint64_t>(descriptor, 80U, shard.first_global_image_index);
 	put_le<uint32_t>(descriptor, 88U, shard.shard_id);
 	put_le<uint32_t>(descriptor, 92U, shard.image_count);
@@ -2011,94 +1742,22 @@ JpegDctBlockMajorAccessShardReport build_jpeg_dct_block_major_access_descriptor(
 	put_le<uint32_t>(descriptor, 100U, fastlanes::CFG::VEC_SZ);
 	put_le<uint32_t>(descriptor, 104U, shard.rowgroup_count);
 	put_le<uint32_t>(descriptor, 108U, static_cast<uint32_t>(slots.size()));
-	put_le<uint32_t>(descriptor, 112U, component_count);
-	put_le<uint32_t>(descriptor, 116U, static_cast<uint32_t>(unique_quants.size()));
-	put_le<uint32_t>(descriptor, 120U, shard.block_group_count);
-	uint64_t coordinate_total = 0U;
-	for (const auto& slot : slots) {
-		coordinate_total += slot.coordinate_count;
-	}
-	put_le<uint32_t>(descriptor, 124U, static_cast<uint32_t>(coordinate_total));
-	put_le<uint32_t>(descriptor, 128U, static_cast<uint32_t>(cells.size()));
-	put_le<uint32_t>(descriptor, 132U, static_cast<uint32_t>(topology.size()));
-	put_le<uint16_t>(descriptor, 136U, options.rank_checkpoint_images);
-	put_le<uint16_t>(descriptor, 138U, options.topology_checkpoint_coordinates);
+	put_le<uint32_t>(descriptor, 112U, shard.block_group_count);
+	put_le<uint32_t>(descriptor, 116U, static_cast<uint32_t>(cells.size()));
+	put_le<uint32_t>(descriptor, 120U, static_cast<uint32_t>(topology.size()));
+	put_le<uint16_t>(descriptor, 124U, options.rank_checkpoint_images);
+	put_le<uint16_t>(descriptor, 126U, options.topology_checkpoint_coordinates);
+	put_le<uint64_t>(descriptor, 168U, shard.real_row_count);
+	put_le<uint64_t>(descriptor, 176U, shard.physical_row_count);
+	put_le<uint64_t>(descriptor, 184U, shard.metadata_crc64);
+	put_le<uint64_t>(descriptor, 192U, shard.metadata_file_size);
+	put_le<uint64_t>(descriptor, 200U, shard.block_group_crc64);
+	put_le<uint64_t>(descriptor, 208U, shard.block_group_file_size);
 	put_le<uint64_t>(descriptor,
 	                 kDescriptorChecksumByte,
 	                 compute_descriptor_crc64(descriptor.data(), descriptor.size()));
 
-	std::error_code directory_error;
-	std::filesystem::create_directories(output_path.parent_path(), directory_error);
-	if (directory_error) {
-		fail("cannot create descriptor output directory: " + directory_error.message());
-	}
-	write_staged_file(output_path, descriptor);
-	report.descriptor_bytes = descriptor.size();
-	if (options.validate_after_write) {
-		auto loaded = JpegDctBlockMajorAccessDescriptor::Open(output_path);
-		loaded.ValidateSource(manifest_path, shard, metadata_path, fls_path);
-		report.validation = loaded.ValidateAgainstMetadata(metadata, options.exhaustive_rank_validation);
-	}
-	return report;
-}
-
-JpegDctBlockMajorAccessDatasetReport build_jpeg_dct_block_major_access_dataset(
-	const std::filesystem::path& manifest_path,
-	const std::filesystem::path& output_directory,
-	const JpegDctBlockMajorAccessBuildOptions& options) {
-	const auto manifest = detail::read_jpeg_dct_shard_manifest_file(manifest_path);
-	if (manifest.version != 1U) {
-		fail("dataset builder requires manifest version 1");
-	}
-	const auto directory = output_directory.empty() ? manifest_path.parent_path() / "geometry"
-	                                                : output_directory;
-	std::error_code error;
-	std::filesystem::create_directories(directory, error);
-	if (error) {
-		fail("cannot create dataset descriptor directory: " + error.message());
-	}
-	JpegDctBlockMajorAccessDatasetReport report;
-	for (const auto& shard : manifest.shards) {
-		report.source_dataset_bytes += shard.fls_file_size + shard.metadata_file_size;
-		auto shard_report = build_jpeg_dct_block_major_access_descriptor(
-		    manifest_path, manifest, shard, sidecar_name(directory, shard.shard_id), options);
-		report.descriptor_bytes += shard_report.descriptor_bytes;
-		report.shards.push_back(std::move(shard_report));
-	}
-
-	std::vector<uint8_t> index(64U, 0U);
-	std::copy(kIndexMagic.begin(), kIndexMagic.end(), index.begin());
-	put_le<uint16_t>(index, 8U, kJpegDctBlockMajorAccessVersion);
-	put_le<uint16_t>(index, 10U, 64U);
-	put_le<uint32_t>(index, 12U, kFlagLittleEndian | kFlagCrc64Ecma);
-	put_le<uint64_t>(index, 16U, detail::jpeg_dct_file_crc64(manifest_path));
-	put_le<uint64_t>(index, 24U, checked_file_size(manifest_path));
-	put_le<uint32_t>(index, 32U, static_cast<uint32_t>(manifest.shards.size()));
-	for (size_t shard_index = 0U; shard_index < manifest.shards.size(); ++shard_index) {
-		const auto& shard = manifest.shards[shard_index];
-		const auto& shard_report = report.shards[shard_index];
-		append_le<uint32_t>(index, shard.shard_id);
-		append_le<uint32_t>(index, shard.image_count);
-		append_le<uint64_t>(index, shard.first_global_image_index);
-		append_le<uint64_t>(index, shard_report.descriptor_bytes);
-		auto descriptor = JpegDctBlockMajorAccessDescriptor::Open(shard_report.descriptor_path);
-		append_le<uint64_t>(index, descriptor.descriptor_crc64());
-	}
-	put_le<uint64_t>(index, 40U, index.size());
-	put_le<uint64_t>(index, 48U, crc64_with_zeroed_field(index.data(), index.size(), 48U));
-	report.index_path = directory / "index.bin";
-	write_staged_file(report.index_path, index);
-	report.index_bytes = index.size();
-	const auto added_bytes = report.descriptor_bytes + report.index_bytes;
-	report.storage_growth_ratio = report.source_dataset_bytes == 0U
-	                                  ? 0.0
-	                                  : static_cast<double>(added_bytes) /
-	                                        static_cast<double>(report.source_dataset_bytes);
-	report.passes_one_percent  = added_bytes <= report.source_dataset_bytes / 100U;
-	report.passes_half_percent = added_bytes <= report.source_dataset_bytes / 200U;
-	// Storage targets are measurements, not format validity constraints. Small
-	// datasets can have proportionally larger indexes and remain fully readable.
-	return report;
+	return descriptor;
 }
 
 } // namespace fastlens::jpeg

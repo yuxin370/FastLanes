@@ -53,11 +53,10 @@ def _candidate_manifests(paths: list[Path]) -> list[Path]:
 
 def _directory_status(manifest: Path) -> dict[str, Any]:
     directory = manifest.parent
-    shard_files = sorted(directory.glob("shard_*.fls")) if directory.exists() else []
-    meta_files = sorted(directory.glob("shard_*.meta.bin")) if directory.exists() else []
+    shard_files = sorted(directory.glob("partitions/*.container")) if directory.exists() else []
     latest: Path | None = None
     latest_mtime = 0.0
-    for path in [*shard_files, *meta_files, manifest]:
+    for path in [*shard_files, manifest]:
         if not path.exists():
             continue
         mtime = path.stat().st_mtime
@@ -67,7 +66,6 @@ def _directory_status(manifest: Path) -> dict[str, Any]:
     return {
         "directory": str(directory),
         "shard_count": len(shard_files),
-        "meta_shard_count": len(meta_files),
         "latest_path": str(latest) if latest is not None else None,
         "latest_mtime": datetime.fromtimestamp(latest_mtime).isoformat(timespec="seconds") if latest is not None else None,
     }

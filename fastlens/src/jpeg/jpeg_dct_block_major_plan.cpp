@@ -3,9 +3,10 @@
 #if FASTLENS_WITH_JPEG_DCT
 
 #include "fastlens/jpeg_dct_block_major_access.hpp"
-#include "jpeg/jpeg_dct_canonical_plan.hpp"
-#include "jpeg/jpeg_dct_metadata.hpp"
 #include "fls/cfg/cfg.hpp"
+#include "jpeg/jpeg_dct_canonical_plan.hpp"
+#include "jpeg/jpeg_dct_container.hpp"
+#include "jpeg/jpeg_dct_metadata.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -31,15 +32,6 @@ namespace {
 
 [[noreturn]] void fail(const std::string& message) {
 	throw std::runtime_error("JpegDctBlockMajorCompactPlanner: " + message);
-}
-
-std::filesystem::path sidecar_path(const std::filesystem::path& directory, const uint32_t shard_id) {
-	std::array<char, 64> name {};
-	const auto count = std::snprintf(name.data(), name.size(), "%06u.bin", shard_id);
-	if (count < 0 || static_cast<size_t>(count) >= name.size()) {
-		fail("failed to format sidecar name");
-	}
-	return directory / name.data();
 }
 
 uint32_t floor_mul_div(const uint32_t lhs, const uint32_t rhs, const uint32_t divisor) {
@@ -161,8 +153,6 @@ struct JpegDctBlockMajorCompactPlanner::Impl {
 		mutable std::mutex mutex;
 		std::shared_ptr<const JpegDctBlockMajorAccessDescriptor> descriptor;
 		uint64_t descriptor_bytes = 0U;
-		uint64_t expected_descriptor_bytes = 0U;
-		uint64_t expected_descriptor_crc64 = 0U;
 		double descriptor_open_ms = 0.0;
 		double descriptor_validation_ms = 0.0;
 	};
@@ -189,14 +179,12 @@ struct JpegDctBlockMajorCompactPlanner::Impl {
 		std::lock_guard<std::mutex> guard(shard.descriptor_state->mutex);
 		if (!shard.descriptor_state->descriptor) {
 			const auto open_started = std::chrono::steady_clock::now();
-			auto opened = JpegDctBlockMajorAccessDescriptor::Open(
-			    sidecar_path(descriptor_directory, shard.entry.shard_id));
+			auto       opened =
+			    JpegDctBlockMajorAccessDescriptor::Open(manifest_path.parent_path() / shard.entry.fls_file_name);
 			shard.descriptor_state->descriptor_open_ms = std::chrono::duration<double, std::milli>(
 			    std::chrono::steady_clock::now() - open_started).count();
-			if (opened.descriptor_bytes() != shard.descriptor_state->expected_descriptor_bytes ||
-			    opened.descriptor_crc64() != shard.descriptor_state->expected_descriptor_crc64) {
-				fail("block-major descriptor does not match its companion index record");
-			}
+			if (opened.descriptor_bytes() != shard.entry.geometry_file_size)
+				fail("container geometry size disagrees with manifest");
 			const auto validation_started = std::chrono::steady_clock::now();
 			opened.ValidateSource(manifest_path,
 			                      shard.entry,
@@ -480,31 +468,17 @@ JpegDctBlockMajorCompactPlanner::JpegDctBlockMajorCompactPlanner(
 	if (impl_->manifest.version != 1U || impl_->manifest.shards.empty()) {
 		fail("compact planner requires a non-empty manifest-v1 dataset");
 	}
-	const auto companion_path = descriptor_directory / "index.bin";
-	if (!std::filesystem::is_regular_file(companion_path)) {
-		fail("block-major companion index is missing; select the legacy planner explicitly");
-	}
-	const auto companion =
-	    read_jpeg_dct_block_major_access_index(companion_path, manifest_path, impl_->manifest);
-	impl_->manifest_size  = companion.manifest_bytes;
-	impl_->manifest_crc64 = companion.manifest_crc64;
+	impl_->manifest_size  = std::filesystem::file_size(manifest_path);
+	impl_->manifest_crc64 = detail::jpeg_dct_file_crc64(manifest_path);
 	impl_->shards.reserve(impl_->manifest.shards.size());
 	uint64_t expected_first_image = 0U;
 	for (size_t shard_index = 0U; shard_index < impl_->manifest.shards.size(); ++shard_index) {
 		const auto& entry = impl_->manifest.shards[shard_index];
-		const auto& index_record = companion.shards[shard_index];
 		if (entry.first_global_image_index != expected_first_image) {
 			fail("manifest shard image ranges are not dense and ordered");
 		}
 		expected_first_image += entry.image_count;
-		const auto descriptor_path = sidecar_path(descriptor_directory, entry.shard_id);
-		if (!std::filesystem::is_regular_file(descriptor_path)) {
-			fail("block-major shard descriptor is missing: " + descriptor_path.string());
-		}
-		const auto descriptor_bytes = std::filesystem::file_size(descriptor_path);
-		if (descriptor_bytes != index_record.descriptor_bytes) {
-			fail("block-major descriptor size does not match the companion index");
-		}
+		const auto descriptor_bytes = entry.geometry_file_size;
 		if (descriptor_bytes > std::numeric_limits<uint64_t>::max() - impl_->descriptor_cache_byte_bound) {
 			fail("block-major descriptor cache byte bound overflow");
 		}
@@ -512,8 +486,6 @@ JpegDctBlockMajorCompactPlanner::JpegDctBlockMajorCompactPlanner(
 		Impl::Shard state;
 		state.entry            = entry;
 		state.descriptor_state = std::make_shared<Impl::DescriptorState>();
-		state.descriptor_state->expected_descriptor_bytes = descriptor_bytes;
-		state.descriptor_state->expected_descriptor_crc64 = index_record.descriptor_crc64;
 		impl_->shards.push_back(std::move(state));
 	}
 	if (expected_first_image != impl_->manifest.image_count) {

@@ -142,64 +142,13 @@ class SystemBenchmarkTest(unittest.TestCase):
         )
         self.assertEqual(failures, [])
 
-    def test_manifest_v3_planless_rowgroups_match_selected_vectors(self) -> None:
+    def test_release_v1_planless_structural_accounting(self) -> None:
         failures: list[str] = []
         _validate_planless_structural_accounting(
-            {
-                "rowgroups": 300_000,
-                "actual_vector_count": 300_000,
-                "worksets": 1_000,
-                "internal_syncs": 1_000,
-                "decode_kernels": 1_000,
-            },
-            manifest_version=3,
-            expected_images=50_000,
-            expected_batches=1_000,
-            gate={"image_major_manifest_minimum_version": 2},
-            label="planless",
-            failures=failures,
-        )
-        self.assertEqual(failures, [])
-
-    def test_manifest_v3_planless_rejects_image_count_as_rowgroup_count(self) -> None:
-        failures: list[str] = []
-        _validate_planless_structural_accounting(
-            {
-                "rowgroups": 50_000,
-                "actual_vector_count": 300_000,
-                "worksets": 1_000,
-                "internal_syncs": 1_000,
-                "decode_kernels": 1_000,
-            },
-            manifest_version=3,
-            expected_images=50_000,
-            expected_batches=1_000,
-            gate={"image_major_manifest_minimum_version": 2},
-            label="planless",
-            failures=failures,
-        )
-        self.assertEqual(len(failures), 1)
-        self.assertIn("expected actual_vector_count=300000", failures[0])
-
-    def test_manifest_v2_planless_keeps_one_image_rowgroup_contract(self) -> None:
-        failures: list[str] = []
-        _validate_planless_structural_accounting(
-            {
-                "rowgroups": 50_000,
-                "actual_vector_count": 300_000,
-                "worksets": 1_000,
-                "internal_syncs": 1_000,
-                "decode_kernels": 1_000,
-            },
-            manifest_version=2,
-            expected_images=50_000,
-            expected_batches=1_000,
-            gate={
-                "image_major_manifest_minimum_version": 2,
-                "manifest_v2_rowgroups_per_image": 1,
-            },
-            label="planless",
-            failures=failures,
+            {"rowgroups": 50_000, "actual_vector_count": 300_000,
+             "worksets": 1_000, "internal_syncs": 1_000, "decode_kernels": 1_000},
+            manifest_version=1, expected_images=50_000, expected_batches=1_000,
+            gate={}, label="planless", failures=failures,
         )
         self.assertEqual(failures, [])
 
@@ -745,25 +694,12 @@ class SystemBenchmarkTest(unittest.TestCase):
     def test_fastlens_payload_fingerprints_cover_every_manifest_reference(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            fls = root / "shard.fls"
-            metadata = root / "shard.meta.bin"
-            fls.write_bytes(b"fls-payload")
-            metadata.write_bytes(b"metadata-payload")
-
-            def encoded_string(value: str) -> bytes:
-                raw = value.encode("utf-8")
-                return struct.pack("<I", len(raw)) + raw
-
+            from fastlens.tests.test_container import write_manifest_fixture
             manifest = root / "manifest.bin"
-            manifest.write_bytes(
-                b"GJDCTSH1"
-                + struct.pack("<IHIIQI", 1, 2, 128, 256, 1, 1)
-                + struct.pack("<IQIQQQIIQQ", 0, 0, 1, 1, 0, 1, 1, 1, fls.stat().st_size, metadata.stat().st_size)
-                + encoded_string(fls.name)
-                + encoded_string(metadata.name)
-            )
+            write_manifest_fixture(manifest, (2, 2))
             payloads = fastlens_manifest_payloads(manifest)
-            self.assertEqual({item["path"] for item in payloads}, {fls.resolve(), metadata.resolve()})
+            self.assertEqual({item["path"] for item in payloads},
+                             {root / "partitions/000000.container", root / "partitions/000001.container"})
             cache = root / "fingerprints.json"
             fingerprints = cached_file_fingerprints(
                 payloads, cache, cache_format="galp_shard_payload_fingerprints_v1"

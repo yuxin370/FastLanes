@@ -23,10 +23,10 @@ REPO_ROOT = HERE.parents[2]
 DIAGNOSTICS = HERE / "diagnostics"
 DEFAULT_PYTHON = Path(sys.executable)
 DEFAULT_DATA_ROOT = REPO_ROOT / "fastlens/data/system_rgbnomore/e2e_v3/imagenet_512"
-DEFAULT_DCT_MAJOR_MANIFEST = REPO_ROOT / "fastlens/data/compressed/imagenet512_val_block_major/manifest.bin"
+DEFAULT_DCT_MAJOR_MANIFEST = REPO_ROOT / "fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin"
 DEFAULT_DCT_MAJOR_LABELS = (
     REPO_ROOT
-    / "fastlens/data/compressed/imagenet512_val_compact_v3/labels.json"
+    / "fastlens/data/compressed/imagenet512_val_release_v1/labels.json"
 )
 DEFAULT_BINDING_DIR = REPO_ROOT / "build/fastlens/torch"
 
@@ -91,9 +91,7 @@ def _common_run_args(args: argparse.Namespace) -> list[str]:
     result.extend(("--ffcv-beton", str((args.ffcv_beton or args.output_dir / "ffcv.beton").resolve())))
     if args.raw_mask_oracle_dir is not None:
         result.extend(("--raw-mask-oracle-dir", str(args.raw_mask_oracle_dir.resolve())))
-    block_major_access_dir = getattr(args, "block_major_access_dir", None)
-    if block_major_access_dir is not None:
-        result.extend(("--block-major-access-dir", str(block_major_access_dir.resolve())))
+
     if args.hash_samples:
         result.append("--hash-samples")
     if args.hash_payloads:
@@ -386,8 +384,6 @@ def run(args: argparse.Namespace) -> int:
     _prepare_output_dir(output_dir, resume=args.resume)
     if not args.python.is_file():
         raise FileNotFoundError(args.python)
-    if not args.block_major_access_dir.is_dir():
-        raise NotADirectoryError(args.block_major_access_dir)
 
     phases = [
         _contract_phase(args, output_dir),
@@ -448,7 +444,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--data-root", type=Path, default=DEFAULT_DATA_ROOT)
     parser.add_argument("--split", default="val")
     parser.add_argument("--dct-major-manifest", type=Path, default=DEFAULT_DCT_MAJOR_MANIFEST)
-    parser.add_argument("--block-major-access-dir", type=Path, required=True)
     parser.add_argument("--dct-major-label-map", type=Path, default=DEFAULT_DCT_MAJOR_LABELS)
     parser.add_argument("--rgbnomore-root", type=Path, default=DEFAULT_RGBNOMORE_ROOT)
     parser.add_argument("--rgb-checkpoint", type=Path)

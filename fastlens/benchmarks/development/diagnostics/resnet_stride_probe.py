@@ -34,7 +34,7 @@ def worker(args):
     backend.model = model
     if args.worker == 'validation':
         from fastlens.benchmarks.dct_models import evaluate_shards
-        sys.argv = [__file__, '--new-data', str(ROOT / 'fastlens/data/compressed/imagenet512_val_block_major'),
+        sys.argv = [__file__, '--data', str(ROOT / 'fastlens/data/compressed/imagenet512_val_release_v1'),
                     '--count', '50000', '--batch-size', '64', '--input-geometry', 'source512',
                     '--pushdown', 'off', '--crop-execution-mode', 'vector-range-read-selected-decode',
                     '--output-layout', 'projected', '--native-runtime', 'b6', '--physical-prefix',
@@ -114,7 +114,7 @@ def run_suite(output):
     inference_load.ResourceGuard = TargetGpuGuard
     run = inference_load.run
     output.mkdir(parents=True, exist_ok=True)
-    source = ROOT / 'fastlens/data/compressed/imagenet512_val_block_major/manifest.bin'
+    source = ROOT / 'fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin'
     paths = [Path(shard['fls_path']) for shard in parse_manifest(source)['shards']]
     devices = {'H100': 'GPU-d6e80e78-00d8-8e4b-0c81-a403bebe0d76',
                '4090': 'GPU-40c637bd-acf5-ea1a-0df8-617138228467'}

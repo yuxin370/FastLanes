@@ -38,7 +38,7 @@ clamps with padding are outside its validated scope.
 
 Passing evidence binds source, contract, checkpoint state, implementation,
 device and store content. FastLens verification also binds compressed shards,
-metadata, access sidecars and native binaries. Timing validates these identities
+embedded metadata, geometry and native binaries. Timing validates these identities
 before starting; changed files require new verification. Files must remain
 unchanged during a run. A passing subset check covers only that subset.
 
@@ -133,7 +133,7 @@ The launcher expects `PREPARED/contract/source.json` and the three stores named
 in the run guide. `PYTHON` selects the environment and `CUDA_VISIBLE_DEVICES`
 must contain the selected GPU UUID (obtain it with `nvidia-smi -L`). By default
 it uses an 8194-image population; `--expected-images 50000` also checks 1000
-classes. The native manifest and access sidecars must be prepared at the paths
+classes. The native manifest and containers must be prepared at the paths
 used by the launcher. Dated continuation scripts depend on external run trees;
 use the CLI for a new dataset or different paths.
 

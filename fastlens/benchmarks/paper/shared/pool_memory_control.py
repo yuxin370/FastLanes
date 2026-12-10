@@ -31,7 +31,7 @@ def main():
     sys.setdlopenflags(flags)
     if args.input_check_output:
         from fastlens.torch.experimental import DirectDctPlsPipeline
-        source = ROOT / 'fastlens/data/compressed/imagenet512_train_block_major_premixed'
+        source = ROOT / 'fastlens/data/compressed/imagenet512_train_release_v1_premixed'
         contract = json.loads((source / 'materialization_contract.json').read_text())
         torch.set_num_threads(8)
         results = []

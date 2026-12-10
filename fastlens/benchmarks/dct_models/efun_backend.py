@@ -27,7 +27,7 @@ CHECKPOINT = Path(os.environ.get("EFUN_CHECKPOINT", DEFAULT_CHECKPOINT_DIR / "ef
 INDICES = [list(range(64)) for _ in range(3)]
 CHANNELS = list(range(192))
 MEAN, STD = torch.zeros(192, 1, 1), torch.ones(192, 1, 1)
-VALIDATION_DATA = REPO / "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_block_major"
+VALIDATION_DATA = REPO / "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_release_v1"
 
 
 def upstream_timm():

@@ -88,30 +88,24 @@ class RunContractTest(unittest.TestCase):
         self.assertEqual(result["validated_image_count"], 2)
         self.assertEqual(result["jpeg_sampling"], "4:2:0")
 
-    def test_descriptor_contract_freezes_every_shard_and_storage_ratio(self) -> None:
+    def test_schedule_contract_counts_cache_bytes_separately(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "index.bin").write_bytes(b"index")
-            for shard_id in (0, 4):
-                (root / f"{shard_id:06d}.bin").write_bytes(
-                    bytes(100 + shard_id)
-                )
             storage = {
                 "persistent_bytes": 1_000_000,
                 "manifest": {"size_bytes": 1000},
             }
             result = _block_major_access_contract(root, storage, (0, 4))
             self.assertEqual(result["shard_count"], 2)
-            self.assertEqual(len(result["shards"]), 2)
+            self.assertEqual(result["base_storage_bytes"], 1_001_000)
             self.assertTrue(result["passes_one_percent"])
             self.assertTrue(result["passes_half_percent"])
-            self.assertTrue(all("sha256" in item for item in result["shards"]))
+            self.assertEqual(result["active_output_schedule_bytes"], 0)
 
     def test_descriptor_contract_rejects_storage_above_one_percent(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "index.bin").write_bytes(bytes(100))
-            (root / "000000.bin").write_bytes(bytes(1000))
+            (root / "shard_000000.active_output_schedule.bin").write_bytes(bytes(1000))
             storage = {"persistent_bytes": 10_000, "manifest": {"size_bytes": 100}}
             with self.assertRaisesRegex(ValueError, "exceeds the 1% storage gate"):
                 _block_major_access_contract(root, storage, (0,))
@@ -119,9 +113,6 @@ class RunContractTest(unittest.TestCase):
     def test_scheduled_contract_requires_sidecars_before_snapshot(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "index.bin").write_bytes(b"index")
-            for shard_id in (0, 4):
-                (root / f"{shard_id:06d}.bin").write_bytes(b"descriptor")
             storage = {
                 "persistent_bytes": 1_000_000,
                 "manifest": {"size_bytes": 1000},

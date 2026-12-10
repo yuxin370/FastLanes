@@ -69,11 +69,8 @@ the original JPEGs or this list.
 `block-major` is the public Converter layout: native `--shard --physical-layout
 spatial-major --metadata-profile reconstruct`, manifest v1. Corresponding spatial
 blocks are grouped across images, with DCT frequencies stored as columns.
-The [Image-major native writer](../spec/IMAGE_MAJOR.md#generate-the-layout) is a
-separate entry point with two supported encodings: one image per rowgroup, selected
-by native `random-access`, and explicitly selected tiled vector rowgroups. The
-public Converter's `balanced`, `throughput` and `crop-latency` presets all write
-Block-major; `random-access` is a native-only preset.
+The `balanced`, `throughput` and `crop-latency` presets all write release v1
+Block-major containers.
 
 Default `--verify full` invokes the native exact
 DCT verifier for every image before publication. Verification compares all 64
@@ -81,73 +78,15 @@ coefficients, image dimensions, component geometry and sampling, and quantizatio
 table IDs and values against the source JPEGs. `--verify none` skips only that
 source comparison; index construction and compatibility checks still run.
 
-## Rebuild an older Store without changing sample order
+## Preserve source order
 
-For relocation across machines, first read
-[Cross-machine reproduction and relocation](#cross-machine-reproduction-and-relocation).
-
-Keep the old Store and rebuild into a new directory from the original JPEGs and
-annotation input. Old generation/index directory names and annotations v1 are
-not migrated by renaming files: the final manifest, geometry bindings and
-annotations v2 must be generated together.
-
-The old `source_paths.txt` already contains the **final physical order**, including
-any offline shuffle. Use it as `--input-list` and **omit `--shuffle-seed`**. Applying
-the old seed to that list would shuffle it a second time. For a current Store,
-the equivalent list is `conversion/sources.txt`.
-
-```bash
-OLD_STORE=/datasets/old_store
-NEW_STORE=/datasets/rebuilt_store
-IMAGE_ROOT=/datasets/imagenet512
-LABELS_CSV=/datasets/indexbase_val.csv
-
-python -m fastlens convert --input-list "$OLD_STORE/source_paths.txt" \
-  --image-root "$IMAGE_ROOT" --labels-csv "$LABELS_CSV" \
-  --output "$NEW_STORE" --partition-images 1024 --preset balanced \
-  --workers auto --verify full
-python -m fastlens inspect "$NEW_STORE"
-python -m fastlens annotations inspect "$NEW_STORE" --json
-```
-
-Use the original image root and label convention so logical sample IDs and class
-IDs remain unchanged. The example's partition size and preset must also match the
-intended experiment. Folder labels require the original fixed class map; JSONL
-inputs require the original `path,label[,sample_id]` records. The generated
-`annotations/samples.jsonl` is an output format, not a `--labels-jsonl` input.
-
-Compare the old and new `(image_id, sample_id, label)` sequences before switching
-the application's manifest path. With an existing sample sidecar, this check
-does not need to load the old annotation schema:
-
-```python
-import json
-from pathlib import Path
-from fastlens.annotations import load_annotations
-
-old = Path("/datasets/old_store")
-new = Path("/datasets/rebuilt_store")
-old_samples = [json.loads(line) for line in (old / "annotations/samples.jsonl").read_text().splitlines()]
-new_samples, metadata = load_annotations(new)
-assert new_samples == old_samples
-assert (new / "conversion/sources.txt").read_bytes() == (old / "source_paths.txt").read_bytes()
-```
-
-The new metadata records `shuffle: null` because this conversion consumes an
-already ordered list; it does not apply a new shuffle. The sample-order hash and
-sample/label sequence remain unchanged. Retain the old report for the original
-shuffle provenance. Reusing an original *pre-shuffle* list with the original seed
-is another option, but requires the same membership, initial order and algorithm.
-
-After source verification and Reader/label checks pass, point the downstream
-application to `NEW_STORE/manifest.bin`; keep the old Store until those checks
-complete. PLS experiments additionally require matching physical partition
-boundaries and their dedicated mapping/contract hashes; a generic reconversion
-does not regenerate those experiment contracts.
+Pass an ordered JPEG path list to `--input-list` and omit `--shuffle-seed` to
+assign image IDs in that order. Supply labels and sample IDs with the annotations
+options; they are bound to the generated manifest.
 
 ## Publication and reports
 
-Optional complete FLS file checksums can be recorded before publication:
+Optional complete container checksums can be recorded before publication:
 
 ```bash
 python -m fastlens convert fastlens/data/example-jpegs \
@@ -155,18 +94,17 @@ python -m fastlens convert fastlens/data/example-jpegs \
 python -m fastlens inspect fastlens/data/example-fastlens-crc --check-payload
 ```
 
-The extra scan uses CRC64-ECMA and writes `geometry/fls_crc64.txt` before the
-conversion report. Explicit inspection streams complete `.fls` files and fails
+The extra scan uses CRC64-ECMA and writes `container_crc64.txt` before the
+conversion report. Explicit inspection streams complete `.container` files and fails
 on missing checksums or mismatches. Default inspection stays structural; Reader
 does not use this file. Checksums remain usable after removing source JPEGs and
 `conversion/`. They detect accidental damage, not malicious replacement. See the
-[checksum format](../spec/STORE.md#optional-complete-fls-checksums).
+[checksum format](../spec/STORE.md#optional-complete-container-checksums).
 
-Conversion uses a sibling `.OUTPUT.fastlens-staging-<id>` directory and preserves
-the native writer's transactional generations within it. After compression, the
-Converter finalizes `partitions/` and rewrites the manifest with the native
-serializer. It then builds the geometry index against that final manifest,
-performs the requested exact verification, and writes annotations and the report.
+Conversion uses a sibling `.OUTPUT.fastlens-staging-<id>` directory. The native
+writer generates complete release v1 containers and the manifest, including the
+source-order binding. The Converter inspects them, performs the requested exact
+verification, and writes annotations and the report.
 Only after all phases pass is the directory atomically renamed to the destination. A nonempty destination or destination symlink is
 refused; use a new path. Ordinary errors and Ctrl-C clean staging data and preserve
 any existing destination. SIGKILL, machine failure, or abrupt termination may leave
@@ -180,9 +118,9 @@ the report at a new external path; existing report files are protected. The repo
 contains observed source/file sizes, chosen options, wall times, verification
 status, source revision, and native executable paths/sizes/timestamps. It defines
 source/output as original JPEG bytes divided by all stored file bytes (including
-the report and source list). `compressed_payload_bytes` counts complete FLS files,
-including their headers and footers. Timings cover discovery, compression, layout
-finalization, index construction/inspection, annotations and verification; total time ends before report writing
+the report and source list). `compressed_payload_bytes` counts the embedded DCT FLS sections.
+`core_storage_bytes` counts the manifest and complete containers once. Timings
+cover discovery, compression, inspection, annotations and verification; total time ends before report writing
 and directory publication. No estimated throughput is substituted. Index storage
 targets of 0.5%/1% are informational; small stores can exceed them.
 
@@ -227,10 +165,10 @@ automatic CPU selection does not measure available RAM or tune to workload size.
 
 ## Cross-machine reproduction and relocation
 
-Moving a published Store means copying `manifest.bin`, `partitions/`, `geometry/`
+Moving a published Store means copying `manifest.bin`, `partitions/`
 and any needed annotations together. Relative member paths and recorded identities
-remain valid; do not rewrite or recalculate them. Optional `fls_crc64.txt` moves
-with geometry and remains usable. `conversion/` can be removed for deployment.
+remain valid; do not rewrite or recalculate them. Optional `container_crc64.txt` moves
+with the manifest and remains usable. `conversion/` can be removed for deployment.
 
 Rebuilding consumes the original physical-order JPEG list and matching sample IDs
 and labels. Preserve that list, source mapping and class map separately if the

@@ -100,7 +100,7 @@ shows commands only. It does not prepare data or establish correctness.
 | §6.3 H2D | Completed end-to-end trials, then [fresh H2D capture](REBUILDING_REFERENCES.md#profile-newly-completed-chapter-trials) | Replayed predictions/sample IDs and model settings match the source trial | Separate CUPTI traces and traffic summaries |
 | §6.4 projection/staging, §6.5.2 bandwidth | [Native source-DCT validation data](REBUILDING_REFERENCES.md#prepare-native-source-dct-inference), including geometry, samples and profile | Native source coefficient verification, then the workload's correctness pass | Selection/staging counters or bandwidth-controlled timings |
 | §6.4 compressed transfer | [Paired raw/compressed preparation](section_6_4/compressed_transfer_and_tensor/README.md#prepare) | Exact coefficients, rowgroup boundaries, sample order and 16,384-image population | `preparation.json`, two control datasets and paired measurements |
-| §6.5.1 locality | [Aligned Block-major and Image-major preparation](section_6_5_1/block_major_locality/README.md#prepare-and-validate) | Same logical samples at each physical ID; tensor equality before paired timing | Three measured trials per crop policy/layout/batch size |
+| §6.5.1 locality | [Historical Block-major/Image-major comparison](section_6_5_1/block_major_locality/README.md) | Pre-release formats; retained measurements only | Plot regeneration |
 
 The historical premixed training Store and `ordered_mapping.csv` are external
 inputs, not files included with this checkout. The [Store rebuilding recipe](REBUILDING_REFERENCES.md#rebuild-existing-paper-stores-in-the-current-directory-layout)

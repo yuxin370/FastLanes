@@ -37,7 +37,6 @@ if (FASTLENS_BUILD_TESTS AND FASTLENS_BUILD_TORCH)
                         fastlens.benchmarks.baselines.system_rgbnomore.tests.test_system_benchmark
                         fastlens.benchmarks.baselines.system_rgbnomore.tests.test_training_benchmark
                         fastlens.benchmarks.baselines.system_rgbnomore.tests.test_equal_image_epoch_benchmark
-                        fastlens.benchmarks.baselines.system_rgbnomore.tests.test_prepare_imagenet512_v3_train
                         fastlens.benchmarks.baselines.system_rgbnomore.tests.test_rgbnomore_fingerprint_cache)
         set_tests_properties(FastLensBenchmark_rgbnomore PROPERTIES
                 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"

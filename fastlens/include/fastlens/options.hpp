@@ -28,8 +28,8 @@ struct DecompressOptions {
 	bool                    write_output = true;
 	TableDecompressionScope scope        = TableDecompressionScope::PerRowgroup;
 	AdvancedOptions         advanced     = {};
-	// Compatibility fields. Prefer `advanced` for new code; these fields are
-	// still honored so existing CLI/scripts keep their behavior.
+	// Direct controls for the same prefetch and streaming settings exposed
+	// through `advanced`.
 	bool   enable_rowgroup_prefetch    = true;
 	size_t prefetch_depth              = 4;
 	size_t prefetch_workers            = 0;

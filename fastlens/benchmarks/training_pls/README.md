@@ -84,8 +84,8 @@ export PYTHONPATH="$PWD:$PWD/build/fastlens/torch${PYTHONPATH:+:$PYTHONPATH}"
 export RUN_ROOT="$HOME/tmp/pls-core"
 export TRAIN_JSON="$PWD/fastlens/data/system_rgbnomore/e2e_v3/training_manifests_official_v3/train.json"
 export VAL_JSON="$PWD/fastlens/data/system_rgbnomore/e2e_v3/training_manifests_official_v3/val.json"
-export PHYSICAL="$PWD/fastlens/data/compressed/imagenet512_train_block_major_premixed/dct/manifest.bin"
-export MAPPING="$PWD/fastlens/data/compressed/imagenet512_train_block_major_premixed/ordered_mapping.csv"
+export PHYSICAL="$PWD/fastlens/data/compressed/imagenet512_train_release_v1_premixed/dct/manifest.bin"
+export MAPPING="$PWD/fastlens/data/compressed/imagenet512_train_release_v1_premixed/ordered_mapping.csv"
 export MAPPING_SHA=98f77515e5886c098e46c23cddb41f57098b406ab32790509254c56356dc24ff
 ```
 

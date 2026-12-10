@@ -1,11 +1,12 @@
 // Experiment-only CPU bridge. Binary stdin/out is an IPC buffer, not a dataset format.
-#include "format/read_columns.hpp"
+#include "fastlens/jpeg_dct_block_major_access.hpp"
+#include "fastlens/jpeg_dct_storage.hpp"
 #include "fls/connection.hpp"
 #include "fls/json/nlohmann/json.hpp"
 #include "fls/table/memory_table.hpp"
-#include "format/compact_descriptor_v3.hpp"
+#include "format/read_columns.hpp"
 #include "format/write_fls.hpp"
-#include "fastlens/jpeg_dct_storage.hpp"
+#include "jpeg/jpeg_dct_container.hpp"
 #include "jpeg/jpeg_dct_decode.hpp"
 #include "jpeg/jpeg_dct_metadata.hpp"
 #include "jpeg/jpeg_dct_order.hpp"
@@ -32,7 +33,12 @@ void put(const T* p, size_t n) {
 }
 // Same spatial-major table builder and block-group-aligned 128-vector
 // rowgroup contract as the native B6 writer; target component shapes are supplied by the input profile.
-void encode_block_major(std::vector<d::DecodedImage> images, const std::string& base, size_t threads) {
+void encode_block_major(std::vector<d::DecodedImage> images,
+                        const std::string&           base,
+                        size_t                       threads,
+                        uint32_t                     partition_id,
+                        uint64_t                     first_image,
+                        const std::string&           source_digest) {
 	for (const auto& image : images)
 		for (const auto& qt : image.metadata.quant_tables)
 			if (!std::all_of(qt.values.begin(), qt.values.end(), [](auto value) { return value == 1; }))
@@ -61,17 +67,33 @@ void encode_block_major(std::vector<d::DecodedImage> images, const std::string& 
 	fastlens::format::read_columns(conn, columns, 128, groups);
 	conn.inline_footer();
 	const auto start = std::chrono::steady_clock::now();
-	fastlens::format::write_fls(conn, base + ".fls", threads);
+	fastlens::format::write_fls(conn, base + ".container", threads);
 	const double encode_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-	write_jpeg_dct_metadata(table.metadata, base + ".meta.bin", JpegDctMetadataWriterOptions {});
-	nlohmann::json result = {
-	    {"images", table.metadata.images.size()},
-	    {"rowgroups", groups.size()},
-	    {"physical_layout", "dct-major/spatial-major-image-minor"},
-	    {"rowgroup_vectors", 128},
-	    {"fls_bytes", std::filesystem::file_size(base + ".fls")},
-	    {"encoding_seconds", encode_seconds},
-	    {"effective_encoding_threads", std::min(threads, groups.size())}};
+	JpegDctShardManifest manifest;
+	if (source_digest.size() != 64)
+		throw std::runtime_error("source SHA-256 must be 64 hexadecimal characters");
+	for (size_t i = 0; i < 32; ++i)
+		manifest.source_order_sha256[i] = static_cast<uint8_t>(std::stoul(source_digest.substr(i * 2, 2), nullptr, 16));
+	JpegDctShardManifestEntry entry;
+	entry.shard_id                 = partition_id;
+	entry.first_global_image_index = first_image;
+	entry.image_count              = static_cast<uint32_t>(table.metadata.images.size());
+	entry.real_row_count           = table.real_row_count;
+	entry.physical_row_count       = table.row_count;
+	entry.rowgroup_count           = static_cast<uint32_t>(groups.size());
+	entry.block_group_count        = static_cast<uint32_t>(table.metadata.block_group_index.size());
+	d::append_partition_container(base + ".container",
+	                              manifest,
+	                              entry,
+	                              table.metadata,
+	                              JpegDctMetadataWriterOptions {JpegMetadataProfile::kReconstructableJpeg});
+	nlohmann::json result = {{"images", table.metadata.images.size()},
+	                         {"rowgroups", groups.size()},
+	                         {"physical_layout", "dct-major/spatial-major-image-minor"},
+	                         {"rowgroup_vectors", 128},
+	                         {"fls_bytes", std::filesystem::file_size(base + ".container")},
+	                         {"encoding_seconds", encode_seconds},
+	                         {"effective_encoding_threads", std::min(threads, groups.size())}};
 	std::cout << result.dump() << '\n';
 }
 void read_image(const std::filesystem::path&  fls,
@@ -80,35 +102,33 @@ void read_image(const std::filesystem::path&  fls,
                 d::JpegDctShardCpuReader&     reader) {
 	size_t                                     idx  = index;
 	auto&                                      im   = md.images.at(idx);
-	auto                                       desc = fastlens::format::CompactDescriptorV3::Open(fls);
-	auto                                       rec  = desc.image(idx);
+	auto                                       index_data = JpegDctBlockMajorAccessDescriptor::Open(fls);
 	std::vector<d::JpegDctMaterializeBlockRef> refs;
-	for (uint32_t c = 0; c < rec.component_count; c++) {
-		auto cmp = desc.component(rec.first_component + c);
-		for (uint32_t y = 0; y < cmp.height_in_blocks; y++)
-			for (uint32_t x = 0; x < cmp.width_in_blocks; x++) {
-				uint64_t rank =
-				    cmp.row_offset + d::block_order_rank(cmp.width_in_blocks,
-				                                         cmp.height_in_blocks,
-				                                         x,
-				                                         y,
-				                                         static_cast<JpegDctSpatialOrder>(rec.spatial_order));
+	std::vector<uint32_t>                      rowgroups;
+	for (const auto& component : im.components) {
+		if (!component.present)
+			continue;
+		for (uint32_t y = 0; y < component.height_in_blocks; ++y)
+			for (uint32_t x = 0; x < component.width_in_blocks; ++x) {
+				const auto group = index_data.FindGroup(component.semantic_slot_id, x, y).value();
+				const auto rank  = index_data.Rank(component.semantic_slot_id, x, y, static_cast<uint32_t>(idx));
 				d::JpegDctMaterializeBlockRef ref;
-				ref.semantic_slot_id          = cmp.semantic_slot_id;
+				ref.semantic_slot_id          = component.semantic_slot_id;
 				ref.block_x                   = x;
 				ref.block_y                   = y;
-				ref.row.present               = true;
-				ref.row.fls_rowgroup_index    = rec.first_rowgroup + static_cast<uint32_t>(rank / 1024);
-				ref.row.row_start_in_rowgroup = rank % 1024;
+				ref.row.present               = rank.present;
+				ref.row.fls_rowgroup_index    = group.fls_rowgroup_index;
+				ref.row.row_start_in_rowgroup = group.row_start_in_rowgroup + rank.rank;
 				refs.push_back(ref);
+				rowgroups.push_back(group.fls_rowgroup_index);
 			}
 	}
+	std::sort(rowgroups.begin(), rowgroups.end());
+	rowgroups.erase(std::unique(rowgroups.begin(), rowgroups.end()), rowgroups.end());
 	auto     start   = std::chrono::steady_clock::now();
 	auto     decoded = reader.MaterializeImage(fls, static_cast<uint32_t>(idx), refs);
 	double   seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-	uint64_t payload = 0;
-	for (uint32_t r = 0; r < rec.rowgroup_count; r++)
-		payload += desc.rowgroup(rec.first_rowgroup + r).payload_size;
+	const auto payload = reader.RowgroupStorageBytes(index_data.shard_id(), fls, rowgroups);
 	std::cerr << "{\"read_decode_seconds\":" << seconds << ",\"payload_read_bytes\":" << payload << "}\n";
 	uint32_t count = static_cast<uint32_t>(im.components.size());
 	put(&count, 1);
@@ -135,10 +155,11 @@ int main(int argc, char** argv) {
 	try {
 		if (argc < 2)
 			throw std::runtime_error("encode OUTPUT_BASE COUNT THREADS | read FLS META LOCAL_INDEX");
-		if (std::string(argv[1]) == "encode" || std::string(argv[1]) == "encode-block") {
-			if (argc != 5 && argc != 6)
-				throw std::runtime_error("encode OUTPUT_BASE COUNT THREADS [GRID_BLOCKS]");
-			const uint32_t grid = argc == 6 ? static_cast<uint32_t>(std::stoul(argv[5])) : 56;
+		if (std::string(argv[1]) == "encode-block") {
+			if (argc != 9)
+				throw std::runtime_error(
+				    "encode-block OUTPUT_BASE COUNT THREADS GRID_BLOCKS PARTITION_ID FIRST_IMAGE SOURCE_SHA256");
+			const uint32_t grid = static_cast<uint32_t>(std::stoul(argv[5]));
 			if (grid == 0)
 				throw std::runtime_error("GRID_BLOCKS must be positive");
 			size_t                       n = std::stoul(argv[3]);
@@ -189,69 +210,12 @@ int main(int argc, char** argv) {
 					im.components.push_back(std::move(dc));
 				}
 			}
-			if (std::string(argv[1]) == "encode-block") {
-				encode_block_major(std::move(images), argv[2], std::stoul(argv[4]));
-				return 0;
-			}
-			JpegDctReaderOptions opts;
-			auto                 table = d::make_dataset_table(
-                std::move(images), opts, nullptr, JpegDctPhysicalLayout::kImageMajorVectorRowgroups);
-			fastlens::format::CompactV3BuildOptions compact;
-			compact.spatial_order = static_cast<uint32_t>(opts.image_major_spatial_order);
-			std::vector<uint64_t> rg;
-			for (size_t i = 0; i < n; i++) {
-				auto& g                 = table.metadata.image_group_index[i];
-				g.fls_rowgroup_index    = static_cast<uint32_t>(rg.size());
-				g.row_start_in_rowgroup = 0;
-				fastlens::format::CompactV3ImageInput ci;
-				ci.first_rowgroup     = static_cast<uint32_t>(rg.size());
-				ci.real_row_count     = g.row_count;
-				ci.first_physical_row = g.row_start;
-				for (uint32_t left = g.row_count; left;) {
-					uint32_t count = std::min(1024u, left);
-					rg.push_back(count);
-					left -= count;
-				}
-				ci.rowgroup_count = static_cast<uint32_t>(rg.size()) - ci.first_rowgroup;
-				for (uint32_t c = 0; c < 3; c++)
-					ci.components.push_back({c, grid, grid, grid, grid, c * grid * grid, c});
-				compact.images.push_back(ci);
-			}
-			std::array<fastlanes::MemoryColumn, 64> cols;
-			for (size_t c = 0; c < 64; c++) {
-				cols[c].name = "dct_zz_" + (c < 10 ? std::string("0") : std::string()) + std::to_string(c);
-				cols[c].data = std::span<const int16_t>(table.columns[c]);
-			}
-			fastlanes::Connection conn;
-
-			fastlens::format::read_columns(conn, cols, 1, rg);
-			conn.inline_footer();
-			const size_t worker_count = std::stoul(argv[4]);
-			std::string base   = argv[2];
-			const char* tmpdir = std::getenv("TMPDIR");
-			const char* home   = std::getenv("HOME");
-			if (!tmpdir && !home)
-				throw std::runtime_error("TMPDIR or HOME is required for encoder staging");
-			const auto temporary_root = tmpdir ? std::filesystem::path(tmpdir) : std::filesystem::path(home) / "tmp";
-			std::filesystem::create_directories(temporary_root);
-			const auto standard     = temporary_root / (std::filesystem::path(base).filename().string() + "." +
-                                                    std::to_string(getpid()) + ".standard.tmp");
-			auto       encode_start = std::chrono::steady_clock::now();
-			fastlens::format::write_fls(conn, standard, worker_count);
-			const double encode_seconds =
-			    std::chrono::duration<double>(std::chrono::steady_clock::now() - encode_start).count();
-			const auto temporary_bytes = std::filesystem::file_size(standard);
-			auto report = fastlens::format::compact_standard_fls_to_v3(standard, base + ".fls", compact);
-			write_jpeg_dct_metadata(table.metadata, base + ".meta.bin", JpegDctMetadataWriterOptions {});
-			std::filesystem::remove(standard);
-			struct rusage usage {};
-			getrusage(RUSAGE_SELF, &usage);
-			std::cout << "{\"encoding_seconds\":" << encode_seconds << ",\"peak_rss_kib\":" << usage.ru_maxrss
-			          << ",\"temporary_bytes\":" << temporary_bytes
-			          << ",\"effective_encoding_threads\":" << std::min(worker_count, rg.size())
-			          << ",\"images\":" << n << ",\"rowgroups\":" << rg.size()
-			          << ",\"payload_bytes\":" << report.payload_bytes << ",\"fls_bytes\":" << report.output_file_bytes
-			          << ",\"descriptor_bytes\":" << report.compact_descriptor_bytes << "}\n";
+			encode_block_major(std::move(images),
+			                   argv[2],
+			                   std::stoul(argv[4]),
+			                   static_cast<uint32_t>(std::stoul(argv[6])),
+			                   std::stoull(argv[7]),
+			                   argv[8]);
 		} else if (std::string(argv[1]) == "read") {
 			if (argc != 5)
 				throw std::runtime_error("read FLS META LOCAL_INDEX");
@@ -381,75 +345,14 @@ int main(int argc, char** argv) {
 				shard["image_count"]              = entry.image_count;
 				shard["metadata_image_count"]     = metadata.images.size();
 				shard["fls_bytes"]                = std::filesystem::file_size(root / entry.fls_file_name);
-				shard["metadata_bytes"]           = std::filesystem::file_size(root / entry.metadata_file_name);
-				shard["payload_size"]             = entry.payload_size;
+				shard["metadata_bytes"]           = entry.metadata_file_size;
 				shard["source_paths"]             = nlohmann::json::array();
 				for (const auto& image : metadata.images)
 					shard["source_paths"].push_back(image.source_path.string());
 				info["shards"].push_back(std::move(shard));
 			}
 			std::cout << info.dump() << '\n';
-		} else if (std::string(argv[1]) == "merge-block") {
-			std::filesystem::path root = argv[2];
-			JpegDctShardManifest  m;
-			m.physical_layout = "dct-major/spatial-major-image-minor";
-			for (int i = 3; i < argc; ++i) {
-				JpegDctShardManifestEntry e;
-				e.shard_id                 = i - 3;
-				e.first_global_image_index = m.image_count;
-				e.fls_file_name            = std::string(argv[i]) + ".fls";
-				e.metadata_file_name       = std::string(argv[i]) + ".meta.bin";
-				auto md                    = d::read_jpeg_dct_metadata_file(root / e.metadata_file_name);
-				e.image_count              = static_cast<uint32_t>(md.images.size());
-				e.block_group_count        = static_cast<uint32_t>(md.block_group_index.size());
-				for (const auto& g : md.block_group_index)
-					e.real_row_count += g.row_count;
-				e.physical_row_count = e.real_row_count;
-				e.rowgroup_count     = md.block_group_index.back().fls_rowgroup_index + 1;
-				e.fls_file_size      = std::filesystem::file_size(root / e.fls_file_name);
-				e.metadata_file_size = std::filesystem::file_size(root / e.metadata_file_name);
-				m.image_count += e.image_count;
-				m.rowgroups_per_shard = std::max(m.rowgroups_per_shard, e.rowgroup_count);
-				m.shards.push_back(e);
-			}
-			write_jpeg_dct_shard_manifest(m, root / "manifest.bin.tmp");
-			std::filesystem::rename(root / "manifest.bin.tmp", root / "manifest.bin");
-		} else if (std::string(argv[1]) == "merge") {
-			if (argc < 4)
-				throw std::runtime_error("merge OUTPUT_DIR RELATIVE_SHARD_BASE ... (ordered)");
-			std::filesystem::path root = argv[2];
-			JpegDctShardManifest  m;
-			m.version             = 3;
-			m.rowgroup_vectors    = 1;
-			m.rowgroups_per_shard = 8192;
-			m.physical_layout     = "image-major-vector-rowgroups";
-			m.descriptor_kind     = "galp-compact-v1";
-			m.vector_size         = 1024;
-			m.spatial_order_name  = "tiled-z32";
-			m.spatial_order       = JpegDctSpatialOrder::kTiledZ32;
-			for (int i = 3; i < argc; i++) {
-				JpegDctShardManifestEntry e;
-				e.shard_id                 = i - 3;
-				e.first_global_image_index = m.image_count;
-				e.fls_file_name            = std::string(argv[i]) + ".fls";
-				e.metadata_file_name       = std::string(argv[i]) + ".meta.bin";
-				auto desc                  = fastlens::format::CompactDescriptorV3::Open(root / e.fls_file_name);
-				e.image_count              = static_cast<uint32_t>(desc.image_count());
-				e.rowgroup_count           = static_cast<uint32_t>(desc.rowgroup_count());
-				for (size_t j = 0; j < desc.image_count(); j++)
-					e.real_row_count += desc.image(j).real_row_count;
-				e.physical_row_count      = e.real_row_count;
-				e.fls_file_size           = std::filesystem::file_size(root / e.fls_file_name);
-				e.metadata_file_size      = std::filesystem::file_size(root / e.metadata_file_name);
-				e.payload_size            = desc.payload_bytes();
-				e.payload_crc64           = desc.payload_crc64();
-				e.compact_descriptor_size = desc.descriptor_bytes();
-				m.image_count += e.image_count;
-				m.rowgroups_per_shard = std::max(m.rowgroups_per_shard, e.rowgroup_count);
-				m.shards.push_back(e);
-			}
-			write_jpeg_dct_shard_manifest(m, root / "manifest.bin.tmp");
-			std::filesystem::rename(root / "manifest.bin.tmp", root / "manifest.bin");
+
 		} else
 			throw std::runtime_error("unknown command");
 		return 0;

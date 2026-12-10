@@ -3,7 +3,7 @@
 
 Two modes are supported:
 
-* legacy held-out mode uses one JPEG/FASTLENS population and deterministically
+* held-out mode uses one JPEG/FASTLENS population and deterministically
   splits it into train/validation subsets;
 * official-split mode accepts independent ImageNet train and validation JPEG
   roots plus their independent FASTLENS manifests.  This is the production mode

@@ -6,7 +6,7 @@ assume the repository root as the working directory.
 | Reader goal | Reading path |
 | --- | --- |
 | Use FastLens for the first time | [Quickstart](../../README.md#quick-start) → [Conversion](guides/CONVERSION.md) → [Direct-DCT](guides/DIRECT_DCT.md) |
-| Understand the two physical layouts | [Format index](spec/README.md) → [Block-major](spec/BLOCK_MAJOR.md) / [Image-major](spec/IMAGE_MAJOR.md) |
+| Understand release v1 storage | [Format index](spec/README.md) → [Block-major](spec/BLOCK_MAJOR.md) |
 | Integrate Python or C++ | [Direct-DCT](guides/DIRECT_DCT.md) → [API boundaries](reference/API_BOUNDARIES.md) → [API stability](reference/API_STABILITY.md) |
 | Modify the implementation | [Architecture](../ARCHITECTURE.md) → [Development](DEVELOPMENT.md) → the relevant source package |
 | Reproduce the paper | [Benchmarks](../benchmarks/README.md) → [Paper](../benchmarks/paper/README.md) → the corresponding §6.x experiment |

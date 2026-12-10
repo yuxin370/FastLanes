@@ -688,15 +688,6 @@ class FastLensAdapter(Adapter):
             raise ValueError(
                 f"FASTLENS block-major pipeline requires runtime_profile={BLOCK_MAJOR_RUNTIME_PROFILE!r}"
             )
-        block_major_access_dir = self.config.get("block_major_access_dir")
-        if block_major_access_dir is not None:
-            access_dir = Path(block_major_access_dir).resolve()
-            companion_index = access_dir / "index.bin"
-            if not companion_index.is_file():
-                raise FileNotFoundError(
-                    f"configured block-major access companion index is missing: {companion_index}"
-                )
-            os.environ["FASTLENS_BLOCK_MAJOR_ACCESS_DIR"] = str(access_dir)
         os.environ["FASTLENS_PHASE6_NATIVE_PHYSICAL"] = "1"
         reader_started_ns = time.perf_counter_ns()
         self.reader = DirectDctReader(
@@ -1151,13 +1142,11 @@ def _verify_runtime_inputs(name: str, contract: dict[str, Any]) -> None:
                 raise RuntimeError(f"{name} payload identity changed after contract creation: {path}")
             if payload.get("sha256") and sha256_file(path) != payload["sha256"]:
                 raise RuntimeError(f"{name} payload SHA-256 changed after contract creation: {path}")
-        if name.startswith("dct_major") and config.get("block_major_access_dir") is not None:
+        if name.startswith("dct_major") and contract["dataset"].get("block_major_access") is not None:
             access = contract["dataset"].get("block_major_access")
             if not isinstance(access, dict):
                 raise RuntimeError(f"{name} has a descriptor directory without a descriptor contract")
             fingerprints = [
-                access.get("companion_index"),
-                *access.get("shards", []),
                 *access.get("active_output_schedules", []),
             ]
             for fingerprint in fingerprints:

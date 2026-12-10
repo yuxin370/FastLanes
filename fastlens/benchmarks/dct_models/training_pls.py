@@ -69,7 +69,6 @@ def validate(net, count, root):
     from fastlens.benchmarks.dct_models.evaluate import samples
     from fastlens.benchmarks.dct_models.evaluate_shards import native_options, parse_manifest
     import _fastlens_direct_dct as native
-    os.environ["FASTLENS_BLOCK_MAJOR_ACCESS_DIR"] = str(root / "geometry")
     selected = {s["galp_image_id"]: s["model_label"] for s in samples(count)}
     stored = json.loads((root / "samples.json").read_text())
     manifest = parse_manifest(root / "manifest.bin")
@@ -126,8 +125,8 @@ def main():
     p.add_argument("--data-only", action="store_true")
     p.add_argument("--validation-count", type=int, default=50000)
     # Historical N validation uses archived model targets, not formal system source data.
-    validation_name = ("imagenet512_val_mobilenet112_block_major" if B.PROFILE.startswith("mobilenet")
-                       else "imagenet512_val_resnet56_block_major")
+    validation_name = ("imagenet512_val_mobilenet112_release_v1" if B.PROFILE.startswith("mobilenet")
+                       else "imagenet512_val_resnet56_release_v1")
     p.add_argument("--validation-data", type=Path,
                    default=B.REPO / "fastlens/data/compressed/backup/offline_model_input" / validation_name)
     p.add_argument("--profile", action="store_true", help="capture 16384 images at complete pool boundaries")
@@ -219,7 +218,6 @@ def main():
         execution = net if args.no_compile else torch.compile(net, **{
             k: args.compile_mode if k == "mode" else v
             for k, v in recipe["execution"]["model_compile"].items() if k != "enabled"})
-    os.environ["FASTLENS_BLOCK_MAJOR_ACCESS_DIR"] = str(args.manifest.parent / "geometry")
     if rgb_backend:
         from fastlens.benchmarks.dct_models.training_rgb import RgbTrainingPipeline
         pipeline = RgbTrainingPipeline(variant=args.input_backend.removeprefix("rgb_"), workers=args.workers,
@@ -323,7 +321,6 @@ def main():
                 initial_validation = validate_rgb(net, args.validation_count, args.workers)
             else:
                 initial_validation = validate(net, args.validation_count, args.validation_data)
-                os.environ["FASTLENS_BLOCK_MAJOR_ACCESS_DIR"] = str(args.manifest.parent / "geometry")
             (args.output_dir / "initial_validation.json").write_text(json.dumps(initial_validation, indent=2) + "\n")
         for epoch in range(complete_epochs, args.epochs):
             finite = torch.ones((), device="cuda", dtype=torch.bool)
@@ -462,7 +459,6 @@ def main():
                     record["validation"] = validate_rgb(net, args.validation_count, args.workers)
                 else:
                     record["validation"] = validate(net, args.validation_count, args.validation_data)
-                os.environ["FASTLENS_BLOCK_MAJOR_ACCESS_DIR"] = str(args.manifest.parent / "geometry")
             records.append(record)
             (args.output_dir / f"epoch_{epoch}.json").write_text(json.dumps(record, indent=2)+"\n")
             if full and net is not None:

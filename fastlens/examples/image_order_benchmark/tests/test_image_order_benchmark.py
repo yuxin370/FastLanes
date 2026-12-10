@@ -17,20 +17,8 @@ from fastlens.examples.image_order_benchmark.training_order import analyze_train
 
 
 def _write_manifest(path: Path, image_count: int = 32, rowgroup_vectors: int = 4) -> None:
-    shards = ((0, 0, 16), (1, 16, 16))
-    data = bytearray(b"GJDCTSH1")
-    data.extend(struct.pack("<IHIIQ", 1, 2, rowgroup_vectors, 256, image_count))
-    data.extend(struct.pack("<I", len(shards)))
-    for shard_id, first, count in shards:
-        fls = f"shard_{shard_id:06d}.fls".encode()
-        metadata = f"shard_{shard_id:06d}.meta.bin".encode()
-        data.extend(struct.pack("<IQIQQQII", shard_id, first, count, count, 0, count, 4, 1))
-        data.extend(struct.pack("<QQ", 1, 1))
-        data.extend(struct.pack("<I", len(fls)))
-        data.extend(fls)
-        data.extend(struct.pack("<I", len(metadata)))
-        data.extend(metadata)
-    path.write_bytes(data)
+    from fastlens.tests.test_container import write_manifest_fixture
+    write_manifest_fixture(path, (16, image_count-16), rowgroup_vectors)
 
 
 class ImageOrderBenchmarkTest(unittest.TestCase):

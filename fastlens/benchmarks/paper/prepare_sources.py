@@ -46,7 +46,7 @@ def main():
     p.add_argument('--splits', nargs='+', choices=('train', 'val'), default=['train', 'val'])
     p.add_argument('--jpeg-root', type=Path, default=DATA / 'system_rgbnomore/e2e_v3/imagenet_512')
     p.add_argument('--mapping', type=Path,
-                   default=DATA / 'compressed/imagenet512_train_block_major_premixed/ordered_mapping.csv')
+                   default=DATA / 'compressed/imagenet512_train_release_v1_premixed/ordered_mapping.csv')
     p.add_argument('--val-selection', type=Path,
                    default=DATA / 'system_rgbnomore/e2e_v3/training_manifests_official_v3/val.json')
     p.add_argument('--output', type=Path, default=DATA / 'paper')

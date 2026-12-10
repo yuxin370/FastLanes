@@ -71,6 +71,7 @@ if (FASTLENS_WITH_JPEG_DCT)
 				jpeg/jpeg_dct_decode.cpp
 				jpeg/jpeg_dct_expression_validation.cpp
                 jpeg/jpeg_dct_metadata.cpp
+                jpeg/jpeg_dct_container.cpp
                 jpeg/jpeg_dct_order.cpp
                 jpeg/jpeg_dct_policy.cpp
                 jpeg/jpeg_dct_shard_reader.cpp

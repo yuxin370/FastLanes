@@ -11,7 +11,7 @@ EXP=fastlens/benchmarks/dct_models
 DATA=fastlens/data/system_rgbnomore/e2e_v3
 MODE=${1:-probe}
 RUN=${2:?Pass a result directory name as the second argument}
-PHYSICAL=$PWD/fastlens/data/compressed/imagenet512_train_block_major_premixed
+PHYSICAL=$PWD/fastlens/data/compressed/imagenet512_train_release_v1_premixed
 mapfile -t INPUTS < <("$PYTHON" - "$PHYSICAL/materialization_contract.json" <<'PY'
 import json,sys
 from pathlib import Path

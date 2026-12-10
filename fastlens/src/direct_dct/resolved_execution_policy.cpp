@@ -8,7 +8,7 @@ namespace {
 ResolvedExecutionPolicy compact_policy(const std::string_view source_profile_id) {
 	return ResolvedExecutionPolicy {
 	    source_profile_id,
-	    "compact-v3-planless-limited-o512-c512-v1",
+	    "block-major-planless-limited-o512-c512-v1",
 	    jpeg::JpegDctDeviceLayout::kTransformedDctGrid,
 	    0U,
 	    64U,

@@ -17,7 +17,6 @@ class CoefficientSemanticsTest(unittest.TestCase):
             "models": {"rgbnomore_root": "upstream", "dct": {"checkpoint": "weights.pth"}},
             "pipelines": {"dct_major_pushdown": {
                 "manifest": "manifest.bin", "torch_binding_dir": "binding",
-                "block_major_access_dir": "access",
             }},
             "semantic_validation": {
                 "input_max_abs": 1e-3, "input_mean_abs": 1e-5,

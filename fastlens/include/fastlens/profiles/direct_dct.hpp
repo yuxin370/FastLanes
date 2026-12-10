@@ -82,12 +82,11 @@ inline jpeg::JpegDctDeviceBatchOptions materialize_direct_dct_options(
 	return options;
 }
 
-inline constexpr std::string_view kCompactV3RuntimePolicyId =
-    "compact-v3-planless-limited-o512-c512-v1";
+inline constexpr std::string_view kBlockMajorRuntimePolicyId = "block-major-planless-limited-o512-c512-v1";
 
-inline DirectDctRuntimePolicy compact_v3_runtime_policy() {
+inline DirectDctRuntimePolicy block_major_runtime_policy() {
 	DirectDctRuntimePolicy policy;
-	policy.id                                   = kCompactV3RuntimePolicyId;
+	policy.id                                    = kBlockMajorRuntimePolicyId;
 	policy.cache_capacity_bytes                 = 0U;
 	policy.decode_batch_rowgroups               = 64U;
 	policy.decode_workset_capacity_bytes         = jpeg::kDefaultJpegDctDeviceDecodeWorksetCapacityBytes;
@@ -109,7 +108,7 @@ inline constexpr std::string_view kBlockMajorScheduledBoundedRuntimePolicyId =
     "block-major-p4-scheduled-bounded-110-v1";
 
 inline DirectDctRuntimePolicy block_major_scheduled_bounded_runtime_policy() {
-	auto policy = compact_v3_runtime_policy();
+	auto policy = block_major_runtime_policy();
 	policy.id = kBlockMajorScheduledBoundedRuntimePolicyId;
 	policy.crop_execution_mode =
 	    jpeg::JpegDctCropExecutionMode::kBoundedIoUringScheduledRangeReadSelectedDecode;

@@ -31,7 +31,7 @@ filesystem. Do not modify linked source FLS files after preparation.
 
 ```bash
 python -m fastlens.benchmarks.paper.section_6_4.compressed_transfer_and_tensor.prepare_compression_control \
-  --source-root fastlens/data/compressed/imagenet512_val_block_major \
+  --source-root fastlens/data/compressed/imagenet512_val_release_v1 \
   --output-root fastlens/data/compressed/figure15-controls \
   --image-count 16384 --start-image 0 --workers 4
 ```
@@ -53,18 +53,14 @@ figure15-controls/
   preparation.json
   compressed/
     manifest.bin
-    shard_000000.fls
-    shard_000000.meta.bin
+    partitions/000000.container
     samples.json
     profile.json
-    geometry/
   raw_int16/
     manifest.bin
-    shard_000000.fls
-    shard_000000.meta.bin
+    partitions/000000.container
     samples.json
     profile.json
-    geometry/
 ```
 
 Further partition files and per-tool logs accompany these entries.
@@ -72,9 +68,8 @@ Further partition files and per-tool logs accompany these entries.
 ## Validate
 
 The raw writer forces uncompressed int16 encoding and verifies every real DCT
-coefficient and rowgroup boundary against its compressed input. Metadata files
-are byte-identical copies. Both controls use the same selected sample array and
-profile, and the same manifest/index builders. Preparation checks sample counts,
+coefficient and rowgroup boundary against its compressed input. Both controls preserve the same JPEG interpretation, selected sample array and
+profile. Their release v1 geometry binds the new subset IDs and source order. Preparation checks sample counts,
 order and partition geometry. It does not reuse historical run logs or cached raw
 shards. A command failure prevents a usable completed preparation.
 

@@ -8,18 +8,18 @@ EXPERIMENT=fastlens/benchmarks/dct_models
 DATA=fastlens/data/system_rgbnomore/e2e_v3
 OUT=$DATA/runs/dctnet_static64/rgb_comparison/steady
 mkdir -p "$OUT/nsys" "$OUT/profile_runs"
-for route in rgb_pytorch rgb_dali dct_reference fastlens_legacy fastlens_native; do
+for route in rgb_pytorch rgb_dali dct_reference fastlens_cpu fastlens_native; do
   case "$route" in
     rgb_pytorch|rgb_dali)
       command=("$PYTHON" "$EXPERIMENT/evaluate_rgb.py" --route "${route#rgb_}" --workers 64);;
     dct_reference)
       command=("$PYTHON" "$EXPERIMENT/evaluate.py" --route R --device cuda --workers 64);;
-    fastlens_legacy)
+    fastlens_cpu)
       command=("$PYTHON" "$EXPERIMENT/evaluate.py" --route N --device cuda --workers 64
-        --new-data "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_resnet56_compact_v3");;
+        --data "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_resnet56_release_v1");;
     fastlens_native)
       command=("$PYTHON" "$EXPERIMENT/evaluate_shards.py"
-        --new-data "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_resnet56_block_major");;
+        --data "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_resnet56_release_v1");;
   esac
   echo "Capturing $route"
   if [[ ! -f "$OUT/nsys/$route.nsys-rep" ]]; then

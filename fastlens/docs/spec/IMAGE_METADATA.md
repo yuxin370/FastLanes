@@ -1,84 +1,63 @@
-# Image metadata specification
+# Release v1 JPEG configuration
 
-Normative for sectioned metadata, binary version 3. [Format index](README.md).
-This metadata is used by both Block-major and Image-major. All integers are packed
-little-endian. A Published Store names the files `partitions/NNNNNN.images.bin`;
-native generations commonly use `.meta.bin`.
+Normative. [Format index](README.md). This is the container's third section.
+It stores image interpretation once, including a shared quantization dictionary.
 
 ## Header
 
+The header is 38 bytes:
+
 | Offset | Type | Meaning |
 | ---: | --- | --- |
-| 0 | byte[8] | `GJDCTMD3` |
-| 8 | u16 | metadata version, 3 |
-| 10 | u16 | profile: 0 DCT dataset, 1 reconstructable JPEG, 2 original markers |
-| 12 | u16 | row ordering: 0 single image, 1 Block-major, 2 Image-major |
-| 14 | u16 | ragged validation mode, 2 |
-| 16 | u16 | layout flags |
-| 18 | u64 | image count |
-| 26 | u32 | semantic component count |
-| 30 | u32 | encoding-profile count |
-| 34 | u16 | partition policy: 0 semantic slot, 1 encoding profile |
-| 36 | u16 | coefficient encoding; 0 dense64 FastLanes in the public Converter |
+| 0 | byte[8] | `GJDCTMD1` |
+| 8 | u16 | metadata version, 1 |
+| 10 | u16 | profile: 0 DCT, 1 reconstruct, 2 preserve markers |
+| 12 | u16 | ragged policy, 1 |
+| 14 | u16 | component/spatial/image row ordering, 2 |
+| 16 | u16 | flags: bit 0 zigzag coefficient columns, bit 1 Morton block order |
+| 18 | u64 | local image count |
+| 26 | u32 | semantic slot count |
+| 30 | u32 | encoding profile count |
+| 34 | u16 | compression partition policy |
+| 36 | u16 | coefficient encoding |
 
-Layout flag bit 0 means zigzag coefficient columns, bit 1 legacy global Z-order,
-bit 2 an explicit Image-major spatial order, and bits 3–4 its ID: 0 raster,
-1 tiled raster with 32-block tiles, 2 global Z-order, 3 tiled Z-order with
-32-block tiles. Other flag bits are unsupported. Explicit spatial order is
-written for Image-major. Native coefficient encodings 1–4 respectively identify
-cross-RLE int16, DC-delta dense64, DC-delta AC sparse-RLE, and JPEG-like run-length;
-they are outside the public dense64 Store contract.
+Compression partition IDs: 0 by semantic slot, 1 by encoding profile. Coefficient encoding
+IDs follow the native `JpegDctCoefficientEncoding` enum; the writer default is 0.
 
-## Sections
+## Tagged sections
 
-Sections follow byte 38 until EOF. Each is `u16 section_id`, `u64 payload_bytes`,
-then the payload. Length excludes the 10-byte section header. There is no padding
-between sections. Empty directory sections have zero payload length. The writer
-emits sections 1, 5, 6, 7, then 2 when images are present, then 3/4 as required by
-the profile. Readers must use section IDs and lengths, not assume this order.
+Each section is `u16 tag, u64 payload_bytes, payload`. Tags are strictly increasing,
+unique and limited to 1–5. Tags 1–3 are required. Tag 4 is required for reconstruct
+and preserve profiles; tag 5 for preserve. All sizes must match consumed bytes.
 
-The field sequences below are packed, in listed order; array counts and byte sizes
-determine record boundaries. Signed values use two's complement.
+| Tag | Payload |
+| --- | --- |
+| 1 | One 28-byte semantic-grid record per slot: `u32 slot, component_index`; `i32 component_id`; `u32 width,height,padded_width,padded_height` |
+| 2 | `u32 matrix_count`, profile records, then shared matrix records |
+| 3 | Fixed-stride image/component records in local image order |
+| 4 | Reconstruction mode 1 and direct references to the shared matrix dictionary |
+| 5 | Original JPEG markers |
 
-| ID | Name | Payload |
-| ---: | --- | --- |
-| 1 | Component grid | `component_count` × 28-byte records: `u32 semantic_slot`, `u32 component_index`, `i32 component_id`, `u32 width_blocks`, `u32 height_blocks`, `u32 padded_width_blocks`, `u32 padded_height_blocks` |
-| 5 | Encoding profiles | `profile_count` × 152-byte records: `u32 profile_id`, `i32 h_sampling`, `i32 v_sampling`, `i32 quant_table_id`, `u64 quant_fingerprint`, `u16 quant_values[64]` |
-| 6 | Block-group directory | 36-byte records: `u32 semantic_slot`, `u32 z_order_index`, `u32 block_x`, `u32 block_y`, `u64 row_start`, `u32 row_count`, `u32 fls_rowgroup`, `u32 row_start_in_rowgroup` |
-| 7 | Image-group directory | 24-byte records: `u32 local_image`, `u64 row_start`, `u32 row_count`, `u32 fls_rowgroup`, `u32 row_start_in_rowgroup` |
-| 2 | Per-image grid | One image record per image, described below |
-| 3 | Reconstruction information | `u64 image_count`, then reconstruction records |
-| 4 | Original JPEG markers | `u64 image_count`, then marker records |
+Tag 2 has one 20-byte record per encoding profile:
+`u32 profile_id; i32 h_sampling,v_sampling,quant_table_number; u32 matrix_id`.
+Each matrix record is `u64 fingerprint; u16 values[64]` (136 bytes). Values use
+natural 8×8 frequency order, regardless of coefficient column order. Equal
+matrices share an ID even when JPEG table IDs or sampling profiles differ.
+The fingerprint uses FNV-1a, initial `1469598103934665603`, multiplier
+`1099511628211`, over each u16 value's low byte then high byte, modulo 2^64.
 
-Section 2 image records begin with `u32 width_pixels`, `u32 height_pixels`,
-`u8 precision`, `i32 jpeg_color_space`, `u32 warning_count` (17 bytes). Follow with
-exactly `component_count` 25-byte records: `u8 present`, `u32 semantic_slot`,
-`u32 local_component_index`, `i32 component_id`, `u32 width_blocks`,
-`u32 height_blocks`, `u32 encoding_profile_id`. Missing slots have `present=0`;
-their remaining fields are still serialized. Present components obtain sampling,
-quantization and padded dimensions through their profiles and grid geometry.
-Semantic slots 0/1/2 identify Y/Cb/Cr; grayscale omits chroma.
+Tag 3 has `17 + 25 * slot_count` bytes per image. The 17-byte image header is
+`u32 width,height; u8 precision; i32 JPEG_color_space; u32 warning_count`.
+Each component is `u8 present; u32 slot,local_component; i32 component_id;
+u32 width_blocks,height_blocks,profile_id`. Profile ID `0xffffffff` means absent
+profile; present components refer to valid profiles. Sampling and quantization
+are obtained from that profile. Missing chroma is represented by absent slots.
 
-Section 3 records contain `u32 width_pixels`, `u32 height_pixels`, `u8 precision`,
-`i32 jpeg_color_space`, `u32 quant_table_count`; each quant table is `u8 table_id`
-and 64 `u16` values in natural order (129 bytes). Profiles 1 and 2 write this
-section. Quantization does not reproduce the original JPEG byte stream.
+Tag 4 starts with `u8 mode=1; u64 image_count`. Each image stores `u32 table_count`
+then `table_count` pairs of `u8 JPEG_table_id; u32 matrix_id`. Image dimensions and
+precision reuse tag 3. This preserves original table numbering and unused tables
+without duplicating matrices. Invalid matrix references are errors.
 
-Section 4 records contain `u32 marker_count`; each marker is `u8 marker`,
-`u64 payload_length`, then that many bytes. Only profile 2 writes original markers.
-JPEG color-space IDs use libjpeg's `J_COLOR_SPACE` (0 unknown, 1 grayscale,
-2 RGB, 3 YCbCr, 4 CMYK, 5 YCCK). Quantization fingerprints use the existing
-64-bit FNV-style calculation initialized to 1469598103934665603: for each `u16`
-quant value, xor/multiply its low then high byte by 1099511628211 modulo 2^64.
-
-Partial headers, sections extending beyond EOF, inconsistent counts and invalid
-enums are errors. Metadata has no embedded whole-file checksum; the Block-major
-geometry descriptor binds its complete bytes and CRC64.
-
-## Legacy metadata
-
-The native reader also accepts `GJDCTMD1` with metadata version 1. This is not
-the public Converter's output and must not be inferred from manifest version 1.
-Its layout remains implemented in
-[jpeg_dct_metadata.cpp](../../src/jpeg/jpeg_dct_metadata.cpp); the retained
-Image-major compatibility path does not change the sectioned encoding above.
+Tag 5 starts with `u64 image_count`. Each image has `u32 marker_count`, followed
+by `u8 marker; u64 payload_bytes; byte[payload_bytes]` records. Reconstruct stores
+coefficients and interpretation, not the original entropy-coded JPEG stream.

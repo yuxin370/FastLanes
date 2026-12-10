@@ -69,7 +69,6 @@ if [[ -n "$reuse_verification" ]]; then
 fi
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export TMPDIR="$HOME/tmp"
-export FASTLENS_BLOCK_MAJOR_ACCESS_DIR="$PWD/fastlens/data/compressed/imagenet512_val_block_major/geometry"
 cpus="${CPU_LIST:-$("$PYTHON" -B -c 'import os; cpus=sorted(os.sched_getaffinity(0)); assert len(cpus)>=8; print(",".join(str(cpu) for cpu in cpus[:8]))')}"
 python=(taskset -c "$cpus" "$PYTHON" -B)
 "${python[@]}" - "$prepared/contract/source.json" "$expected" <<'PY'
@@ -150,7 +149,7 @@ PY
 select_backend() {
   case "$1" in
     cpu_dct) backend=cpu_dct; root= ;;
-    fastlens) backend=fastlens; root="$PWD/fastlens/data/compressed/imagenet512_val_block_major/manifest.bin" ;;
+    fastlens) backend=fastlens; root="$PWD/fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin" ;;
     ic_shared) backend=ic; root="$prepared/ic_matched_shared" ;;
     ic_batched) backend=ic; root="$prepared/ic_matched_batched" ;;
     fs) backend=fs; root="$prepared/fs_matched_b8" ;;

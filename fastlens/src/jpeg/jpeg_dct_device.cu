@@ -124,8 +124,7 @@ struct JpegDctDeviceBatch::Impl {
 				return false;
 			}
 			CUDA_SAFE_CALL(status);
-			// The name is retained for ABI-local compatibility: readiness was
-			// observed without issuing cudaEventSynchronize.
+			// Readiness was observed without issuing cudaEventSynchronize.
 			completion_synchronized = true;
 		}
 		finalize_decode_timing();
@@ -699,7 +698,7 @@ struct JpegDctHostIoContext {
 			metadata_slot->metadata = retained;
 			metadata_slot->loading  = false;
 			// Cross-eviction retention is intentionally a Compact-v3 training
-			// optimization.  A v2/source descriptor may be much larger and keeps its
+			// optimization.  A source descriptor may be much larger and keeps its
 			// historical active-reader lifetime; concurrent first-open waiters may
 			// still share this slot until they have rebound their readers.
 			if (opened->is_compact_v3()) {
@@ -3447,13 +3446,11 @@ void compile_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDct
 		reader_options.enable_sparse_vector_reads         = enable_sparse_vector_reads;
 		reader_options.build_shared_zero_copy_schema_plan = enable_sparse_vector_reads;
 		if (enable_sparse_vector_reads && source_shard_id != std::numeric_limits<uint32_t>::max()) {
-			if (const auto* access_directory = std::getenv("FASTLENS_BLOCK_MAJOR_ACCESS_DIR");
-			    access_directory != nullptr && *access_directory != '\0') {
-				const auto recipe_path = fastlens::format::sparse_read_recipe_path(access_directory, source_shard_id);
-				if (std::filesystem::is_regular_file(recipe_path)) {
-					reader_options.sparse_read_recipe_path               = recipe_path;
-					reader_options.sparse_read_recipe_source_fingerprint = source_payload_crc64;
-				}
+			const auto recipe_path = fastlens::format::sparse_read_recipe_path(
+			    source_path.parent_path().parent_path(), source_shard_id);
+			if (std::filesystem::is_regular_file(recipe_path)) {
+				reader_options.sparse_read_recipe_path               = recipe_path;
+				reader_options.sparse_read_recipe_source_fingerprint = source_payload_crc64;
 			}
 		}
 		reader_options.sparse_read_recipe_rehydrate_workers =
@@ -4040,7 +4037,7 @@ void stage_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDctHo
 					    context.compact_batch_pool_capacity_contract_profile_complete && prewarm.complete;
 					context.compact_batch_pool_capacity_contract_bytes = prewarm.requested_bytes;
 				} else {
-					// Compatibility fallback for callers without a dataset-wide static
+					// Size-class prewarming for callers without a dataset-wide static
 					// prewarm path. It is deliberately marked as an incomplete capacity
 					// contract and cannot satisfy the training stability gate.
 					prewarm = context.compact_batch_pinned_pool->prewarm_size_classes(
@@ -6090,7 +6087,7 @@ void execute_shard_plan(const std::shared_ptr<fastlens::format::FlsReader>&  rdr
 	auto prefetch_plan =
 	    plan_jpeg_dct_rowgroup_prefetch(shard, cache, rowgroup_prefetch, effective_decode_batch_rowgroups);
 	if (prefetch_plan.enabled && rdr->is_compact_v3() && !selects_all_coefficients(selected_coefficients)) {
-		// The legacy generic prefetch queue has only rowgroup/vector selection.
+		// The generic prefetch queue has only rowgroup/vector selection.
 		// Keep Compact-v3 coefficient pushdown in the JPEG-owned range reader
 		// instead of silently prefetching full rowgroups.
 		prefetch_plan.enabled            = false;

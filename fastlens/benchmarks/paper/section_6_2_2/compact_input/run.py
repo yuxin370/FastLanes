@@ -25,7 +25,7 @@ def main():
     p.add_argument('--fs-store', type=Path, default=DATA / 'paper/train8194/fs_matched_b8')
     p.add_argument('--prepared', type=Path, default=DATA / 'paper/compact')
     p.add_argument('--native-manifest', type=Path,
-                   default=DATA / 'compressed/imagenet512_train_block_major_premixed/dct/manifest.bin')
+                   default=DATA / 'compressed/imagenet512_train_release_v1_premixed/dct/manifest.bin')
     p.add_argument('--module-path', type=Path, default=ROOT / 'build/fastlens/torch')
     p.add_argument('--batch-size', type=int, default=64)
     p.add_argument('--pool-size', type=int, default=256)

@@ -111,17 +111,16 @@ PY
 python -m fastlens.benchmarks.baselines.system_rgbnomore.dataset.prepare_dataset \
   --split val \
   --data-root "$FASTLENS_DATA/system_rgbnomore/e2e_v3/imagenet_512" \
-  --out-dir "$FASTLENS_DATA/compressed/imagenet512_val_compact_v3" \
-  --physical-layout image-major-vector-rowgroups \
+  --out-dir "$FASTLENS_DATA/compressed/imagenet512_val_release_v1" \
+  --physical-layout spatial-major \
   --index-file "$RGBNOMORE_ROOT/assets/indexbase_val.csv" \
   --expected-image-size 512 --expected-image-count 50000
 ```
 
-This writes the tiled Image-major `manifest.bin`, `labels.json`, physical-order
-`index.csv` and reconstructable quantization metadata. The explicit layout flag
-is required: the default `random-access` preset still selects one image per
-rowgroup (manifest 2). The tiled writer uses `tiled-z-32` spatial order.
-The preparation driver checks the image population and metadata.
+This writes release v1 `manifest.bin` and `partitions/*.container`, plus
+`labels.json` and the physical-order `index.csv`. Quantization metadata and
+geometry are embedded in the containers. The preparation driver checks the
+image population and metadata.
 Next create the full validation selection consumed by the CNN evaluators. It
 uses the same sorted-path physical IDs as the converter:
 
@@ -178,7 +177,7 @@ python -m fastlens.benchmarks.baselines.system_rgbnomore.inference.run \
 
 The `smoke` preset permits a baseline-only pipeline list; the explicit counts
 above override its small defaults to process all 50,000 images. The `e2e` preset
-requires all four pipelines, including the image-major FastLens path. Native
+requires all four pipelines, including the release v1 FastLens path. Native
 block-major references are generated separately below.
 
 Install DALI using the [RGB baseline instructions](../baselines/system_rgbnomore/README.md)
@@ -222,70 +221,35 @@ python -m fastlens.benchmarks.paper.shared.remaining_baseline_inference \
 
 ## Rebuild existing paper stores in the current directory layout
 
-When the old block-major datasets are available, use the following commands to
-copy their existing FLS payloads and image metadata into the current layout.
-The rebuild uses `shutil.copyfile()` without re-encoding JPEGs or shuffling samples.
-Manifest paths and geometry indexes are rebuilt, and annotations v2 is generated
-from the existing physical-order sample mapping. All original rowgroup parameters
-and partition boundaries are checked, including the paper's 128 vectors per
-rowgroup and 64-rowgroup limit per partition. Full DCT verification against the original JPEG list
-must pass before the new directory is published. Source JPEGs must remain available.
-
-```bash
-cmake --build build --target fastlens_jpeg_dct_tool fastlens_block_major_access_tool --parallel
-python -m fastlens.benchmarks.paper.rebuild_store --split val \
-  --source "$FASTLENS_DATA/compressed/imagenet512_val_block_major" \
-  --output "$FASTLENS_DATA/compressed/imagenet512_val_block_major_rebuilt"
-python -m fastlens.benchmarks.paper.rebuild_store --split train \
-  --source "$FASTLENS_DATA/compressed/imagenet512_train_block_major_premixed" \
-  --output "$FASTLENS_DATA/compressed/imagenet512_train_block_major_premixed_rebuilt"
-```
-
-The default uses up to 32 workers for copying and exact verification
-(the native verifier limit); `--workers N` sets a smaller shared CPU/I/O budget.
-Each dataset uses that budget in turn. The old directories are never modified.
-Validation retains `samples.json` (including both `label` and `model_label`) and
-`profile.json`. Training retains `dct/`, copies `ordered_mapping.csv`
-and retains its original hashes; its materialization contract points at the new mapping
-and input list while retaining historical writer provenance. The original contract
-is also retained in `dct/conversion/`. Old geometry schedules are not copied;
-materialize them against the new geometry before timing as described below.
-
-Full DCT verification compares coefficients, geometry, sampling and quantization
-tables with the original JPEGs. Manifest checks preserve structural fields and
-physical partition boundaries. These semantic and structural checks do not
-independently prove that the old and new FLS and image-metadata files are
-byte-for-byte identical; no separate full-file comparison is performed.
-Manifest/index bytes and auxiliary-file storage can differ, so use current Store
-accounting when reporting those sizes. This operation does
-not rerun model correctness or performance measurements. Point benchmark manifest,
-mapping and geometry paths at the rebuilt dataset and regenerate run contracts
-that bind the old manifest/index before reproducing measurements.
+Pre-release stores cannot be opened or converted by the release v1 reader.
+Regenerate from the original JPEGs using the [Converter](../../docs/guides/CONVERSION.md).
+Replay the final ordered source list without an additional shuffle, and retain
+the original sample IDs and labels. For PLS experiments, regenerate the physical
+layout and its run contracts from the same logical sample mapping. Do not relabel
+historical performance or conversion times as release v1 measurements.
 
 ## Prepare native source-DCT inference
 
 The full-frequency block-major representation is built from those same source
 JPEGs. With DCTNet installed, the existing source preparation command writes
-the shards, verifies their coefficients and builds the access index:
+complete containers and verifies their coefficients and embedded geometry:
 
 ```bash
 python -m fastlens.benchmarks.dct_models.prepare_online_source \
-  --output-dir "$FASTLENS_DATA/compressed/imagenet512_val_block_major"
+  --output-dir "$FASTLENS_DATA/compressed/imagenet512_val_release_v1"
 ```
 
-Before native inference, materialize the GPU access schedule using the
-[block-major run guide](../system_dct_major/docs/RUN_GUIDE.md#build-and-prepare-access-metadata).
-The compact and block-major stores above share sorted-path image IDs, so they
-can use the same `labels.json`. Generate a native ViT reference with all 64
-source frequencies:
+Before native inference, inspect the containers using the
+[block-major run guide](../system_dct_major/docs/RUN_GUIDE.md#build-and-validate-containers).
+Keep the generated `labels.json` paired with its store. Generate a native ViT
+reference with all 64 source frequencies:
 
 ```bash
 python -m fastlens.benchmarks.system_dct_major.run \
   --preset e2e --workload evaluation \
   --pipelines dct_major_pushdown rgbnomore \
-  --dct-major-manifest "$FASTLENS_DATA/compressed/imagenet512_val_block_major/manifest.bin" \
-  --dct-major-label-map "$FASTLENS_DATA/compressed/imagenet512_val_compact_v3/labels.json" \
-  --block-major-access-dir "$FASTLENS_DATA/compressed/imagenet512_val_block_major/geometry" \
+  --dct-major-manifest "$FASTLENS_DATA/compressed/imagenet512_val_release_v1/manifest.bin" \
+  --dct-major-label-map "$FASTLENS_DATA/compressed/imagenet512_val_release_v1/labels.json" \
   --dct-coeffs all --sample-count 50000 --batch-size 50 \
   --warmup-batches 0 --measurement-batches 1000 --semantic-samples 32 --repeats 1 \
   --output-dir "$FASTLENS_RUNS/vitti_native"

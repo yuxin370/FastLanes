@@ -57,7 +57,7 @@ def set_arg(command, flag, value):
 
 def training_inputs(job, command):
     if job['pipeline'] == 'FastLens':
-        manifest = ROOT / 'fastlens/data/compressed/imagenet512_train_block_major_premixed/dct/manifest.bin'
+        manifest = ROOT / 'fastlens/data/compressed/imagenet512_train_release_v1_premixed/dct/manifest.bin'
         return [Path(s['fls_path']) for s in parse_manifest(manifest)['shards']]
     if job['pipeline'] == 'FFCV':
         root = (Path(command[command.index('--ffcv-root')+1]) if '--ffcv-root' in command
@@ -80,7 +80,7 @@ def inference_inputs(job, command, destination):
         if 'contract' in reference:
             contract = read(reference['contract'])
     if job['pipeline'] == 'FastLens':
-        manifest = ROOT / 'fastlens/data/compressed/imagenet512_val_block_major/manifest.bin'
+        manifest = ROOT / 'fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin'
         return [Path(s['fls_path']) for s in parse_manifest(manifest)['shards']]
     if job['pipeline'] == 'FFCV':
         return [Path(contract['pipelines']['ffcv']['beton'])]

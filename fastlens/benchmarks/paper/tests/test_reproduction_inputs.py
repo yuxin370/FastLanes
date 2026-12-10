@@ -121,13 +121,12 @@ class ReproductionInputsTest(unittest.TestCase):
         access_dir = self.root / 'geometry'
         gate = dict(correctness_passed=True, protocol=resident_training_window.PROTOCOL,
                     gpu_key='H100', model='mobilenet24', path='imagelanes_basic',
-                    native_manifest=str(native_root / 'dct/manifest.bin'),
-                    block_major_access_dir=str(access_dir))
-        for field in ('native_manifest', 'block_major_access_dir'):
+                    native_manifest=str(native_root / 'dct/manifest.bin'))
+        for field in ('native_manifest',):
             with self.subTest(field=field):
                 report = self.write('check.json', dict(gate, **{field: str(self.root / 'other')}))
                 argv = ['run', '--gpu', 'H100', '--model', 'mobilenet24', '--path', 'fastlens_basic',
-                        '--native-root', str(native_root), '--block-major-access-dir', str(access_dir),
+                        '--native-root', str(native_root),
                         '--correctness-report', str(report), '--output', str(self.root / 'run')]
                 with patch.object(sys, 'argv', argv), self.assertRaisesRegex(AssertionError, field):
                     resident_training_window.main()

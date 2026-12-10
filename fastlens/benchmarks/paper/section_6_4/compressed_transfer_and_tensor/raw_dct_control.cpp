@@ -1,12 +1,13 @@
 // CPU preparation for the paper's matched compressed/raw-int16 transfer control.
-#include "format/read_columns.hpp"
-#include "format/descriptor_slice.hpp"
 #include "fls/connection.hpp"
 #include "fls/file/file_footer.hpp"
 #include "fls/footer/table_descriptor.hpp"
 #include "fls/io/file.hpp"
 #include "fls/json/nlohmann/json.hpp"
 #include "fls/table/memory_table.hpp"
+#include "format/descriptor_slice.hpp"
+#include "format/read_columns.hpp"
+#include "jpeg/jpeg_dct_container.hpp"
 #include "jpeg/jpeg_dct_shard_reader.hpp"
 #include <algorithm>
 #include <array>
@@ -28,16 +29,45 @@ fastlanes::TableDescriptorHandle descriptor(const std::filesystem::path& path) {
 
 int main(int argc, char** argv) try {
 	if (argc == 2 && std::string_view(argv[1]) == "--help") {
-		std::cout << "Usage: fastlens_raw_dct_control SOURCE.fls NEW_OUTPUT.fls\n";
+		std::cout
+		    << "Usage: fastlens_raw_dct_control MANIFEST SOURCE_ID OUTPUT NEW_ID FIRST_IMAGE SOURCE_SHA256 raw|copy\n";
 		return 0;
 	}
-	if (argc != 3) {
-		throw std::runtime_error("expected SOURCE.fls NEW_OUTPUT.fls");
+	if (argc != 8) {
+		throw std::runtime_error("expected MANIFEST SOURCE_ID OUTPUT NEW_ID FIRST_IMAGE SOURCE_SHA256 raw|copy");
 	}
-	const std::filesystem::path source(argv[1]), output(argv[2]);
+	namespace jpeg   = fastlens::jpeg;
+	namespace detail = fastlens::jpeg::detail;
+	const std::filesystem::path manifest_path(argv[1]), output(argv[3]);
+	auto                        manifest = detail::read_container_manifest(manifest_path);
+	auto                        entry    = manifest.shards.at(std::stoul(argv[2]));
+	const auto                  source   = manifest_path.parent_path() / entry.fls_file_name;
 	if (std::filesystem::exists(output)) {
 		throw std::runtime_error("refusing to replace output: " + output.string());
 	}
+	entry.shard_id                 = static_cast<uint32_t>(std::stoul(argv[4]));
+	entry.first_global_image_index = std::stoull(argv[5]);
+	entry.payload_crc64            = 0;
+	const std::string digest(argv[6]);
+	if (digest.size() != 64)
+		throw std::runtime_error("expected source-order SHA256");
+	for (size_t i = 0; i < 32; ++i)
+		manifest.source_order_sha256[i] = static_cast<uint8_t>(std::stoul(digest.substr(2 * i, 2), nullptr, 16));
+	const auto metadata    = detail::read_container_metadata(source);
+	const auto directory   = detail::read_container_directory(source);
+	const auto jpeg_header = detail::read_container_region(source, {directory.sections[2].offset, 12});
+	const jpeg::JpegDctMetadataWriterOptions options {static_cast<jpeg::JpegMetadataProfile>(jpeg_header[10])};
+	const auto                               publish = [&] {
+        detail::append_partition_container(output, manifest, entry, metadata, options);
+	};
+	if (std::string_view(argv[7]) == "copy") {
+		std::filesystem::copy_file(source, output);
+		std::filesystem::resize_file(output, directory.sections[0].size);
+		publish();
+		return 0;
+	}
+	if (std::string_view(argv[7]) != "raw")
+		throw std::runtime_error("mode must be raw or copy");
 	const auto  input  = descriptor(source);
 	const auto* groups = input->m_rowgroup_descriptors();
 	if (groups->size() == 0U) {
@@ -45,7 +75,6 @@ int main(int argc, char** argv) try {
 	}
 	std::array<std::vector<int16_t>, 64>                       columns;
 	std::vector<fastlanes::n_t>                                rows;
-	fastlanes::n_t                                             capacity = 0U;
 	fastlens::jpeg::detail::JpegDctSelectedVectorProfileReader reader(source);
 	for (uint32_t group = 0U; group < groups->size(); ++group) {
 		const auto* record = groups->Get(group);
@@ -55,7 +84,6 @@ int main(int argc, char** argv) try {
 		const auto start = columns.front().size();
 		reader.AppendFullRowgroup(group, columns);
 		rows.push_back(record->m_n_tuples());
-		capacity = std::max(capacity, record->m_n_vec());
 		for (auto& column : columns) {
 			column.resize(start + static_cast<size_t>(record->m_n_tuples()));
 		}
@@ -69,7 +97,7 @@ int main(int argc, char** argv) try {
 	fastlanes::Connection writer;
 	writer.force_schema(
 	    fastlanes::vector<fastlanes::OperatorToken>(columns.size(), fastlanes::OperatorToken::EXP_UNCOMPRESSED_I16));
-	fastlens::format::read_columns(writer, inputs, capacity, rows);
+	fastlens::format::read_columns(writer, inputs, manifest.rowgroup_vectors, rows);
 	writer.inline_footer();
 	writer.to_fls(output);
 	const auto encoded = descriptor(output);
@@ -95,6 +123,7 @@ int main(int argc, char** argv) try {
 		}
 		offset += count;
 	}
+	publish();
 	std::cout << nlohmann::json({{"source", source.string()},
 	                             {"destination", output.string()},
 	                             {"coefficients_and_rowgroups_exact", true},

@@ -37,7 +37,7 @@ export CUDA_VISIBLE_DEVICES=0
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export TMPDIR="$HOME/tmp" MPLCONFIGDIR="$HOME/tmp/matplotlib"
 mkdir -p "$TMPDIR" "$MPLCONFIGDIR"
-SOURCE=fastlens/data/compressed/imagenet512_val_block_major
+SOURCE=fastlens/data/compressed/imagenet512_val_release_v1
 python -m fastlens.benchmarks.dct_models.prepare_online_source \
   --output-dir "$SOURCE"
 python -m fastlens.benchmarks.dct_models.online_crop_suite \

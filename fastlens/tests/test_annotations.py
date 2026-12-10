@@ -1,6 +1,7 @@
 """Annotation identity, completeness and publication contracts; CPU/stdlib only."""
 
 import csv
+import struct
 import json
 import shutil
 from pathlib import Path
@@ -20,11 +21,10 @@ class AnnotationTests(unittest.TestCase):
         self.paths = [self.images / "zebra/a.jpg", self.images / "ant/b.jpg", self.images / "zebra/c.jpg"]
         self.store = self.root / "store"
         self.store.mkdir()
-        (self.store / "manifest.bin").write_bytes(b"test manifest identity")
         (self.store / "conversion").mkdir()
         (self.store / "conversion/sources.txt").write_text("".join(f"{path}\n" for path in self.paths))
-        (self.store / "geometry").mkdir()
-        (self.store / ann.SOURCE_ORDER).write_text(ann.file_sha256(self.store / "conversion/sources.txt") + "\n")
+        digest = bytes.fromhex(ann.file_sha256(self.store / "conversion/sources.txt"))
+        (self.store / "manifest.bin").write_bytes(struct.pack("<8sIQ32sIQIQQ", b"FLXMAN01", 1, 3, digest, 0, 0, 3, 0, 0))
         self.rows = [{"path": str(path), "sample_id": f"sample-{index}", "label": index}
                      for index, path in enumerate(self.paths)]
         self.table = self.root / "labels.jsonl"
@@ -118,7 +118,6 @@ class AnnotationTests(unittest.TestCase):
     def test_binding_detects_wrong_store_order_samples_and_class_map(self):
         self.publish()
         for relative, message in (("manifest.bin", "manifest"),
-                                  (ann.SOURCE_ORDER, "invalid SHA-256"),
                                   ("annotations/samples.jsonl", "samples"),
                                   ("annotations/class_to_idx.json", "class mapping")):
             path = self.store / relative
@@ -142,20 +141,22 @@ class AnnotationTests(unittest.TestCase):
         self.assertEqual([row["label"] for row in samples], [1, 0, 1])
         with self.assertRaisesRegex(ValueError, "missing conversion/sources.txt"):
             ann.physical_paths(self.store, 3)
-        metadata["schema_version"] = "fastlens-samples-v1"
+        metadata["schema_version"] = "fastlens-samples-v0"
         (self.store / "annotations/metadata.json").write_text(json.dumps(metadata))
         with self.assertRaisesRegex(ValueError, "unsupported samples metadata schema"):
             ann.load_annotations(self.store)
 
-    def test_copied_annotations_reject_different_physical_order_with_identical_manifest(self):
+    def test_copied_annotations_reject_different_physical_order_with_different_binding(self):
         self.publish()
         other = self.root / "other-store"
         shutil.copytree(self.store, other)
         source = other / "conversion/sources.txt"
         source.write_text("".join(f"{path}\n" for path in reversed(self.paths)))
-        (other / ann.SOURCE_ORDER).write_text(ann.file_sha256(source) + "\n")
+        manifest = bytearray((other / "manifest.bin").read_bytes())
+        manifest[20:52] = bytes.fromhex(ann.file_sha256(source))
+        (other / "manifest.bin").write_bytes(manifest)
         shutil.rmtree(other / "conversion")
-        self.assertEqual((other / "manifest.bin").read_bytes(), (self.store / "manifest.bin").read_bytes())
+        self.assertNotEqual((other / "manifest.bin").read_bytes(), (self.store / "manifest.bin").read_bytes())
         with self.assertRaisesRegex(ValueError, "physical source order"):
             ann.load_annotations(other)
 

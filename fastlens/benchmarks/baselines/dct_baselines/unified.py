@@ -98,12 +98,13 @@ def native_source_frequencies(root, profile):
     from fastlens.benchmarks.system_dct_major.common import parse_manifest, ZIGZAG_COLUMN_TO_NATURAL_INDEX
     orders = set()
     for shard in parse_manifest(Path(root))["shards"]:
-        with Path(shard["metadata_path"]).open("rb") as stream:
-            header = stream.read(18)
-        layout = {b"GJDCTMD1": (1, 14), b"GJDCTMD3": (3, 16)}.get(header[:8])
-        if layout is None or len(header) < layout[1]+2 or int.from_bytes(header[8:10], "little") != layout[0]:
-            raise ValueError("unsupported FLS metadata header for source frequency selection")
-        orders.add(bool(int.from_bytes(header[layout[1]:layout[1]+2], "little") & 1))
+        from fastlens.format import read_directory, read_region
+        member = Path(shard["fls_path"])
+        offset, _ = read_directory(member)[2]
+        header = read_region(member, offset, 18)
+        if header[:8] != b"GJDCTMD1" or int.from_bytes(header[8:10], "little") != 1:
+            raise ValueError("unsupported release v1 JPEG configuration")
+        orders.add(bool(int.from_bytes(header[16:18], "little") & 1))
     if len(orders) != 1:
         raise ValueError("partial source selection requires a common coefficient order across FLS shards")
     natural = set(profile["source_frequencies"][0])

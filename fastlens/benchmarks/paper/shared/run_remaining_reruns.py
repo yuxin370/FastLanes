@@ -22,7 +22,7 @@ def read(path):
 
 
 def boundary_sweep(output, env, library, bandwidth, trials=3, crops=(448, 160), rates=(125, 500, 2000), verify=True):
-    source = ROOT / 'fastlens/data/compressed/imagenet512_val_block_major'
+    source = ROOT / 'fastlens/data/compressed/imagenet512_val_release_v1'
     paths = [Path(s['fls_path']) for s in parse_manifest(source / 'manifest.bin')['shards']
              if s['first_global_image_index'] < 16384]
     rows = []
@@ -39,7 +39,7 @@ def boundary_sweep(output, env, library, bandwidth, trials=3, crops=(448, 160), 
                     command = [sys.executable, 'fastlens/benchmarks/paper/shared/boundary_control.py',
                         '--control-library', str(library), '--staging', 'source' if arm == 'source' else 'compact',
                         '--read-mbps', str(rate), '--crop-size', str(crop), '--source-coefficients', '64',
-                        '--new-data', str(source), '--input-geometry', 'source512', '--pushdown', 'off',
+                        '--data', str(source), '--input-geometry', 'source512', '--pushdown', 'off',
                         '--crop-execution-mode', 'full-source-decode' if arm == 'full' else 'vector-range-read-selected-decode',
                         '--output-layout', 'projected', '--native-runtime', 'b6', '--shards-per-activation', '1',
                         '--physical-prefix', '--batch-size', '64', '--model-threads', '8', '--warmup-batches', '20',

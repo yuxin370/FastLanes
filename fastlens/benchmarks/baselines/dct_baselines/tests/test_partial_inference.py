@@ -145,22 +145,22 @@ class NativePartialSelectionTests(TemporaryTest):
         from fastlens.benchmarks.baselines.dct_baselines.unified import native_source_frequencies
         frequencies = list(source_diagonal_frequencies(4))
         profile = dict(source_diagonals=4, source_frequencies=[frequencies]*3)
-        paths = [self.root/'natural.meta.bin', self.root/'zigzag.meta.bin']
-        for version, offset in ((1, 14), (3, 16)):
-            for path, zigzag in zip(paths, (False, True)):
-                header = bytearray(18)
-                header[:8] = f'GJDCTMD{version}'.encode()
-                header[8:10] = version.to_bytes(2, 'little')
-                header[offset:offset+2] = int(zigzag).to_bytes(2, 'little')
-                path.write_bytes(header)
-            for path, expected in zip(paths, (tuple(frequencies), tuple(range(len(frequencies))))):
-                with patch('fastlens.benchmarks.system_dct_major.common.parse_manifest',
-                           return_value=dict(shards=[dict(metadata_path=str(path))])):
-                    self.assertEqual(native_source_frequencies('/unused', profile), expected)
-        with patch('fastlens.benchmarks.system_dct_major.common.parse_manifest',
-                   return_value=dict(shards=[dict(metadata_path=str(path)) for path in paths])):
-            with self.assertRaisesRegex(ValueError, 'common coefficient order'):
-                native_source_frequencies('/unused', profile)
+        from fastlens.tests.test_container import write_manifest_fixture
+        from fastlens.format import read_directory
+        manifest = self.root / "manifest.bin"
+        write_manifest_fixture(manifest, (2, 2))
+        paths = sorted((self.root / "partitions").glob("*.container"))
+        for path, zigzag in zip(paths, (False, True)):
+            offset, _ = read_directory(path)[2]
+            data = bytearray(path.read_bytes())
+            data[offset+16:offset+18] = int(zigzag).to_bytes(2, "little")
+            path.write_bytes(data)
+        for path, expected in zip(paths, (tuple(frequencies), tuple(range(len(frequencies))))):
+            with patch('fastlens.benchmarks.system_dct_major.common.parse_manifest',
+                       return_value=dict(shards=[dict(fls_path=str(path))])):
+                self.assertEqual(native_source_frequencies('/unused', profile), expected)
+        with self.assertRaisesRegex(ValueError, 'common coefficient order'):
+            native_source_frequencies(manifest, profile)
         with patch('fastlens.benchmarks.system_dct_major.common.parse_manifest', side_effect=AssertionError('all64 changed')):
             self.assertEqual(native_source_frequencies('/unused', {}), 'all')
 

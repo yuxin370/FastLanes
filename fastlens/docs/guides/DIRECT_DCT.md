@@ -109,4 +109,4 @@ for batch in batches:  # Your DirectDctReader iterator; IDs may be nonsequential
 
 The sidecar format is documented in [Annotations](ANNOTATIONS.md). Native
 manifest inputs and the published Store boundary are described in
-[Store format](../spec/STORE.md#standard-store-and-native-manifest-apis).
+[Store format](../spec/STORE.md).

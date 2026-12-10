@@ -21,7 +21,6 @@ enum class JpegDctShardPreset {
 	kCropLatency,
 	kBalanced,
 	kThroughput,
-	kRandomAccess,
 };
 
 struct JpegDctShardOptions {
@@ -37,7 +36,7 @@ struct JpegDctShardOptions {
 	JpegDctPhysicalLayout physical_layout               = JpegDctPhysicalLayout::kSpatialMajorImageMinor;
 	bool                  physical_layout_specified     = false;
 
-	// Independent pipeline controls. `threads` remains the legacy layout/decode
+	// Independent pipeline controls. `threads` is the shared layout/decode
 	// control and is mapped to both values when explicitly selected.
 	size_t layout_threads                     = 1;
 	size_t shard_decode_threads               = 1;
@@ -49,6 +48,10 @@ struct JpegDctShardOptions {
 };
 
 struct JpegDctShardManifestEntry {
+	uint64_t    geometry_file_size       = 0;
+	uint64_t    block_group_file_size    = 0;
+	uint64_t    metadata_crc64           = 0;
+	uint64_t    block_group_crc64        = 0;
 	uint32_t    shard_id                 = 0;
 	uint64_t    first_global_image_index = 0;
 	uint32_t    image_count              = 0;
@@ -59,33 +62,21 @@ struct JpegDctShardManifestEntry {
 	uint32_t    block_group_count        = 0;
 	uint64_t    fls_file_size            = 0;
 	uint64_t    metadata_file_size       = 0;
-	uint64_t    payload_size             = 0;
 	uint64_t    payload_crc64            = 0;
-	uint64_t    compact_descriptor_size  = 0;
-	uint64_t    source_descriptor_size   = 0;
 	std::string fls_file_name;
 	std::string metadata_file_name;
 };
 
 struct JpegDctShardManifest {
+	std::array<uint8_t, 32>                source_order_sha256 {};
 	uint32_t                               version             = 1;
 	uint32_t                               rowgroup_vectors    = 128;
 	uint32_t                               rowgroups_per_shard = 256;
 	uint64_t                               image_count         = 0;
 	std::string                            physical_layout;
-	std::string                            descriptor_kind;
 	uint32_t                               vector_size = 1024U;
-	std::string                            spatial_order_name;
-	JpegDctSpatialOrder                    spatial_order = JpegDctSpatialOrder::kRaster;
 	std::vector<JpegDctShardManifestEntry> shards;
 
-	[[nodiscard]] bool uses_independent_vector_rowgroups() const noexcept {
-		return version == 3U;
-	}
-
-	[[nodiscard]] bool uses_compact_descriptor() const noexcept {
-		return version == 3U && descriptor_kind == "galp-compact-v1";
-	}
 };
 
 using JpegDctCoefficientRow = std::array<int16_t, 64>;
@@ -191,37 +182,6 @@ private:
 JpegDctTable read_jpeg_dct_file(const std::filesystem::path& path, const JpegDctReaderOptions& options = {});
 JpegDctTable read_jpeg_dct_dataset(const std::vector<std::filesystem::path>& paths,
                                    const JpegDctReaderOptions&               options = {});
-
-void write_jpeg_dct_metadata(const JpegDctDatasetMetadata& metadata, const std::filesystem::path& output_path);
-void write_jpeg_dct_metadata(const JpegDctDatasetMetadata&       metadata,
-                             const std::filesystem::path&        output_path,
-                             const JpegDctMetadataWriterOptions& options);
-
-void compress_jpeg_dct_to_fls(const JpegDctTable&          table,
-                              const std::filesystem::path& fls_output_path,
-                              const std::filesystem::path& metadata_output_path);
-void compress_jpeg_dct_to_fls(const JpegDctTable&                 table,
-                              const std::filesystem::path&        fls_output_path,
-                              const std::filesystem::path&        metadata_output_path,
-                              const JpegDctMetadataWriterOptions& metadata_options);
-void compress_jpeg_dct_file_to_fls(const std::filesystem::path& jpeg_path,
-                                   const std::filesystem::path& fls_output_path,
-                                   const std::filesystem::path& metadata_output_path,
-                                   const JpegDctReaderOptions&  options = {});
-void compress_jpeg_dct_file_to_fls(const std::filesystem::path&        jpeg_path,
-                                   const std::filesystem::path&        fls_output_path,
-                                   const std::filesystem::path&        metadata_output_path,
-                                   const JpegDctReaderOptions&         options,
-                                   const JpegDctMetadataWriterOptions& metadata_options);
-void compress_jpeg_dct_dataset_to_fls(const std::vector<std::filesystem::path>& jpeg_paths,
-                                      const std::filesystem::path&              fls_output_path,
-                                      const std::filesystem::path&              metadata_output_path,
-                                      const JpegDctReaderOptions&               options = {});
-void compress_jpeg_dct_dataset_to_fls(const std::vector<std::filesystem::path>& jpeg_paths,
-                                      const std::filesystem::path&              fls_output_path,
-                                      const std::filesystem::path&              metadata_output_path,
-                                      const JpegDctReaderOptions&               options,
-                                      const JpegDctMetadataWriterOptions&       metadata_options);
 
 void write_jpeg_dct_shard_manifest(const JpegDctShardManifest& manifest, const std::filesystem::path& output_path);
 // Public, read-only manifest entry point. Production schedulers need the

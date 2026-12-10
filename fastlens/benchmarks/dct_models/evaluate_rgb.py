@@ -131,7 +131,7 @@ def main():
                   preprocessing=dict(resize=256, crop=224, color="RGB", mean=rgb.MEAN, std=rgb.STD,
                                      interpolation=rgb.INTERPOLATION.value, antialias=True,
                                      note="Torchvision EfficientNet_B0_Weights.IMAGENET1K_V1" if B.PROFILE == "efun"
-                                     else "legacy PyTorch RGB reference; no independent RGB eval script in DCTNet"),
+                                     else "PyTorch RGB reference; no independent RGB eval script in DCTNet"),
                   read_worker_seconds=read_work if args.route=="pytorch" else None,
                   decode_worker_seconds=decode_work if args.route=="pytorch" else None,
                   transform_worker_seconds=transform_work if args.route=="pytorch" else None,

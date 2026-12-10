@@ -14,9 +14,7 @@
 
 namespace fastlens::jpeg {
 
-// Physical order of spatial DCT blocks inside each component of an image-major
-// record. Tiles are measured in DCT blocks, not pixels. The image-major rowgroup
-// remains the storage/decode atom for every mode.
+// Spatial DCT block traversal. Tiles are measured in DCT blocks, not pixels.
 enum class JpegDctSpatialOrder {
 	kRaster,
 	kTiledRaster32,
@@ -63,8 +61,6 @@ struct JpegDctReaderOptions {
 	JpegCompressionPartitionPolicy compression_partition_policy = JpegCompressionPartitionPolicy::kBySemanticSlot;
 	JpegDctCoefficientEncoding     coefficient_encoding         = JpegDctCoefficientEncoding::kDense64FastLanes;
 	bool                           capture_metadata_markers     = false;
-	// Kept last to preserve legacy positional aggregate initialization.
-	JpegDctSpatialOrder image_major_spatial_order = JpegDctSpatialOrder::kTiledZ32;
 };
 
 struct JpegDctMetadataWriterOptions {
@@ -123,36 +119,17 @@ struct JpegImageMetadata {
 enum class JpegDctRowOrdering {
 	kSingleImageComponentMajorBlockMajor,
 	kDatasetComponentMajorBlockMajorImageMinor,
-	kDatasetImageMajorComponentBlockMajor,
 };
 
 enum class JpegDctPhysicalLayout {
 	kSpatialMajorImageMinor,
-	kImageMajor,
-	// Canonical manifest-v3 layout: image-major rows remain contiguous, every
-	// FastLanes vector is an independently addressable rowgroup, and FASTLENS's
-	// compact descriptor supplies crop and coefficient-range locality without
-	// a sparse-vector sidecar.
-	kImageMajorVectorRowgroups,
 };
-
-[[nodiscard]] constexpr bool is_image_major_physical_layout(const JpegDctPhysicalLayout layout) noexcept {
-	return layout == JpegDctPhysicalLayout::kImageMajor || layout == JpegDctPhysicalLayout::kImageMajorVectorRowgroups;
-}
 
 struct JpegDctBlockGroupIndex {
 	uint32_t semantic_slot_id      = 0;
 	uint32_t z_order_index         = 0;
 	uint32_t block_x               = 0;
 	uint32_t block_y               = 0;
-	uint64_t row_start             = 0;
-	uint32_t row_count             = 0;
-	uint32_t fls_rowgroup_index    = 0;
-	uint32_t row_start_in_rowgroup = 0;
-};
-
-struct JpegDctImageGroupIndex {
-	uint32_t local_image_index     = 0;
 	uint64_t row_start             = 0;
 	uint32_t row_count             = 0;
 	uint32_t fls_rowgroup_index    = 0;
@@ -171,8 +148,6 @@ struct JpegDctDatasetMetadata {
 	std::vector<JpegDctBlockGroupIndex>      block_group_index;
 	JpegCompressionPartitionPolicy      compression_partition_policy = JpegCompressionPartitionPolicy::kBySemanticSlot;
 	JpegDctCoefficientEncoding          coefficient_encoding         = JpegDctCoefficientEncoding::kDense64FastLanes;
-	std::vector<JpegDctImageGroupIndex> image_group_index;
-	JpegDctSpatialOrder                 image_major_spatial_order = JpegDctSpatialOrder::kRaster;
 };
 
 struct JpegDctTable {

@@ -30,7 +30,6 @@ def main():
     from fastlens.benchmarks.baselines.system_rgbnomore.shared.common import sha256_file
 
     torch.set_num_threads(8)
-    os.environ['FASTLENS_BLOCK_MAJOR_ACCESS_DIR'] = str(DATA / 'imagenet512_val_block_major/geometry')
     os.environ['FASTLENS_PHASE6_NATIVE_PHYSICAL'] = '1' if args.arm == 'block' else '0'
     contract = json.loads(args.contract.read_text())
     samples = sorted(json.loads(Path(contract['dataset']['sample_manifest']).read_text())['samples'],
@@ -38,8 +37,8 @@ def main():
     for i, s in enumerate(samples):
         assert s['galp_image_id'] == i
         s['ordinal'] = i
-    stored = json.loads((DATA / 'imagenet512_val_block_major/samples.json').read_text())
-    with (DATA / 'imagenet512_val_compact_v3/index.csv').open() as f:
+    stored = json.loads((DATA / 'imagenet512_val_release_v1/samples.json').read_text())
+    with (DATA / 'imagenet512_val_release_v1/index.csv').open() as f:
         compact_samples = list(csv.DictReader(f))
     assert all(s['sample_id'] == stored[i]['logical_sample_id'] == compact_samples[i]['Filepath']
                for i, s in enumerate(samples))
@@ -56,7 +55,7 @@ def main():
     device = torch.device('cuda:0')
 
     def reader(arm):
-        directory = 'imagenet512_val_block_major' if arm == 'block' else 'imagenet512_val_compact_v3'
+        directory = 'imagenet512_val_release_v1' if arm == 'block' else 'imagenet512_val_release_v1'
         return DirectDctReader(DATA / directory / 'manifest.bin')
 
     if args.check:

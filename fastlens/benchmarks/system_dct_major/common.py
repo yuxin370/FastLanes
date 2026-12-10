@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Sequence
 
 from fastlens.benchmarks.common import sha256_file
+from fastlens.format import parse_manifest
 
 
 CONTRACT_SCHEMA = "galp_dct_major_contract_v1"
@@ -62,11 +63,7 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[2]
 RGBNOMORE_BENCHMARK_ROOT = REPO_ROOT / "fastlens/benchmarks/baselines/system_rgbnomore"
 
-from fastlens.benchmarks.baselines.system_rgbnomore.shared.manifest_contract import (  # noqa: E402
-    JPEG_DCT_MANIFEST_CONTRACTS,
-    MANIFEST_MAGIC,
-    canonical_extension_fields,
-)
+
 
 
 def canonical_json_bytes(value: Any) -> bytes:
@@ -202,167 +199,13 @@ def source_fingerprints(paths: Iterable[Path]) -> dict[str, dict[str, Any]]:
     return result
 
 
-def parse_manifest(manifest_path: Path) -> dict[str, Any]:
-    """Parse the stable sharded JPEG-DCT manifest without loading CUDA."""
-
-    manifest_path = manifest_path.resolve(strict=True)
-    data = manifest_path.read_bytes()
-    require(data[: len(MANIFEST_MAGIC)] == MANIFEST_MAGIC, f"unexpected FASTLENS manifest magic: {manifest_path}")
-    offset = 8
-
-    def take(fmt: str) -> tuple[int, ...]:
-        nonlocal offset
-        size = struct.calcsize(fmt)
-        require(offset + size <= len(data), f"truncated FASTLENS manifest: {manifest_path}")
-        values = struct.unpack_from(fmt, data, offset)
-        offset += size
-        return values
-
-    def take_string() -> str:
-        nonlocal offset
-        (size,) = take("<I")
-        require(offset + size <= len(data), f"truncated FASTLENS manifest string: {manifest_path}")
-        value = data[offset : offset + size].decode("utf-8")
-        offset += size
-        return value
-
-    version, _reserved, rowgroup_vectors, rowgroups_per_shard, image_count = take("<IHIIQ")
-    (shard_count,) = take("<I")
-    shards: list[dict[str, Any]] = []
-    root = manifest_path.parent
-    for _ in range(shard_count):
-        (
-            shard_id,
-            first_global_image_index,
-            shard_image_count,
-            real_row_count,
-            padding_row_count,
-            physical_row_count,
-            rowgroup_count,
-            block_group_count,
-        ) = take("<IQIQQQII")
-        fls_file_size, metadata_file_size = take("<QQ")
-        fls_file_name = take_string()
-        metadata_file_name = take_string()
-        for name in (fls_file_name, metadata_file_name):
-            member = Path(name)
-            require(bool(name) and not member.is_absolute() and ".." not in member.parts,
-                    f"unsafe manifest member path: {name}")
-        fls_path = (root / fls_file_name).resolve()
-        metadata_path = (root / metadata_file_name).resolve()
-        require(fls_path.is_relative_to(root), f"FLS payload escapes manifest root: {fls_file_name}")
-        require(metadata_path.is_relative_to(root), f"metadata payload escapes manifest root: {metadata_file_name}")
-        shards.append(
-            {
-                "shard_id": shard_id,
-                "first_global_image_index": first_global_image_index,
-                "image_count": shard_image_count,
-                "real_row_count": real_row_count,
-                "padding_row_count": padding_row_count,
-                "physical_row_count": physical_row_count,
-                "rowgroup_count": rowgroup_count,
-                "block_group_count": block_group_count,
-                "fls_file_size": fls_file_size,
-                "metadata_file_size": metadata_file_size,
-                "fls_file_name": fls_file_name,
-                "metadata_file_name": metadata_file_name,
-                "fls_path": str(fls_path),
-                "metadata_path": str(metadata_path),
-            }
-        )
-    version_contract = JPEG_DCT_MANIFEST_CONTRACTS.get(version)
-    physical_layout = version_contract.physical_layout if version_contract is not None else "unknown"
-    compact: dict[str, Any] | None = None
-    if version_contract is not None and version_contract.required_extension_magic is not None:
-        require(
-            offset < len(data),
-            f"FASTLENS manifest version {version} requires its canonical Compact-v3 descriptor extension: {manifest_path}",
-        )
-    if offset < len(data):
-        require(
-            version_contract is not None and version_contract.required_extension_magic is not None,
-            f"unexpected FASTLENS manifest extension for version {version}: {manifest_path}",
-        )
-        extension_magic = version_contract.required_extension_magic
-        require(
-            offset + len(extension_magic) <= len(data),
-            f"truncated FASTLENS Compact-v3 manifest extension: {manifest_path}",
-        )
-        require(
-            data[offset : offset + len(extension_magic)] == extension_magic,
-            f"unexpected FASTLENS Compact-v3 manifest extension: {manifest_path}",
-        )
-        offset += len(extension_magic)
-        declared_physical_layout = take_string()
-        descriptor_kind = take_string()
-        (vector_size,) = take("<I")
-        spatial_order = take_string()
-        (spatial_order_id,) = take("<H")
-        (extension_shard_count,) = take("<I")
-        require(
-            extension_shard_count == shard_count,
-            f"FASTLENS Compact-v3 extension shard count mismatch: {manifest_path}",
-        )
-        shard_contracts: list[dict[str, int]] = []
-        for expected in shards:
-            shard_id, payload_size, payload_crc64, compact_size, source_size = take("<IQQQQ")
-            require(
-                shard_id == int(expected["shard_id"]),
-                f"FASTLENS Compact-v3 extension shard id mismatch: {manifest_path}",
-            )
-            shard_contracts.append(
-                {
-                    "shard_id": shard_id,
-                    "compressed_payload_bytes": payload_size,
-                    "compressed_payload_crc64": payload_crc64,
-                    "compact_descriptor_bytes": compact_size,
-                    "source_descriptor_bytes": source_size,
-                }
-            )
-        for label, actual, expected_value in canonical_extension_fields(
-            version_contract,
-            physical_layout=declared_physical_layout,
-            descriptor_kind=descriptor_kind,
-            vector_size=vector_size,
-            spatial_order=spatial_order,
-            spatial_order_id=spatial_order_id,
-            rowgroup_vectors=rowgroup_vectors,
-        ):
-            if expected_value is not None:
-                require(
-                    actual == expected_value,
-                    f"FASTLENS manifest version {version} has non-canonical {label}: "
-                    f"expected {expected_value!r}, got {actual!r}: {manifest_path}",
-                )
-        compact = {
-            "physical_layout": declared_physical_layout,
-            "descriptor_kind": descriptor_kind,
-            "vector_size": vector_size,
-            "spatial_order": spatial_order,
-            "spatial_order_id": spatial_order_id,
-            "shards": shard_contracts,
-        }
-    require(offset == len(data), f"FASTLENS manifest has trailing bytes: {manifest_path}")
-    return {
-        "path": str(manifest_path),
-        "version": version,
-        "physical_layout": physical_layout,
-        "rowgroup_vectors": rowgroup_vectors,
-        "rowgroups_per_shard": rowgroups_per_shard,
-        "image_count": image_count,
-        "shard_count": shard_count,
-        "shards": shards,
-        "compact": compact,
-    }
-
 
 def manifest_snapshot(manifest_path: Path, *, hash_payloads: bool) -> dict[str, Any]:
     parsed = parse_manifest(manifest_path)
     payloads: list[dict[str, Any]] = []
     for shard in parsed["shards"]:
         for kind, path_key, size_key in (
-            ("fls", "fls_path", "fls_file_size"),
-            ("metadata", "metadata_path", "metadata_file_size"),
+            ("container", "fls_path", "fls_file_size"),
         ):
             path = Path(shard[path_key])
             require(path.is_file(), f"FASTLENS {kind} payload is missing: {path}")
@@ -374,17 +217,6 @@ def manifest_snapshot(manifest_path: Path, *, hash_payloads: bool) -> dict[str, 
             item = fingerprint_file(path, hash_contents=hash_payloads)
             item.update({"kind": kind, "shard_id": int(shard["shard_id"])})
             payloads.append(item)
-        if int(parsed["version"]) == 2:
-            vector_bundle = Path(shard["fls_path"]).with_suffix(".svb")
-            if vector_bundle.is_file():
-                item = fingerprint_file(vector_bundle, hash_contents=hash_payloads)
-                item.update(
-                    {
-                        "kind": "legacy-v2-sparse-vector-bundle",
-                        "shard_id": int(shard["shard_id"]),
-                    }
-                )
-                payloads.append(item)
     return {
         "manifest": fingerprint_file(Path(parsed["path"])),
         "header": {key: value for key, value in parsed.items() if key not in {"path", "shards"}},
@@ -650,7 +482,6 @@ def load_contract(path: Path) -> dict[str, Any]:
             "manifest",
             "torch_binding_artifact",
             "preprocess",
-            "block_major_access_dir",
             "model_key",
             "checkpoint_sha256",
         ):

@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -13,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(ROOT))
 from fastlens.benchmarks.system_dct_major.common import parse_manifest
 from fastlens.cli import positive_int
+from fastlens.format import MANIFEST, ENTRY, read_directory
 
 
 def select_shards(manifest, image_count, start_image=0, shard_ids=None):
@@ -84,15 +86,14 @@ def main():
     samples = all_samples[first:first + args.image_count]
     build = args.build_dir.resolve()
     raw_tool = build / 'fastlens/benchmarks/fastlens_raw_dct_control'
-    merge_tool = build / 'fastlens/benchmarks/fastlens_dct_storage'
     index_tool = build / 'fastlens/tools/jpeg_dct/fastlens_block_major_access_tool'
-    for tool in (raw_tool, merge_tool, index_tool):
+    for tool in (raw_tool, index_tool):
         if not tool.is_file() or not os.access(tool, os.X_OK):
             parser.error(f'build required native target first: {tool}')
     output_root.mkdir(parents=True, exist_ok=False)
     compressed, raw = (output_root / name for name in ('compressed', 'raw_int16'))
     for directory in (compressed, raw):
-        directory.mkdir()
+        (directory / "partitions").mkdir(parents=True)
         (directory / 'samples.json').write_text(json.dumps(samples) + '\n')
         shutil.copyfile(source_root / 'profile.json', directory / 'profile.json')
 
@@ -100,23 +101,27 @@ def main():
         subprocess.run([sys.executable, str(ROOT / 'fastlens/benchmarks/execution/run_logged.py'),
                         '--log', str(log), '--', *map(str, command)], check=True)
 
-    names = [f'shard_{index:06d}' for index in range(len(selected))]
+    digest = hashlib.sha256("".join(str(Path(s["path"]).resolve()) + "\n" for s in samples).encode()).hexdigest()
 
     def prepare_partition(item):
-        shard, name = item
-        source = Path(shard['fls_path'])
-        os.link(source, compressed / (name + '.fls'))
-        for directory in (compressed, raw):
-            shutil.copyfile(shard['metadata_path'], directory / (name + '.meta.bin'))
-        run([raw_tool, source, raw / (name + '.fls')], raw / (name + '.log'))
+        index, shard = item
+        for directory, mode in ((compressed, "copy"), (raw, "raw")):
+            target = directory / "partitions" / f"{index:06d}.container"
+            run([raw_tool, source_root / "manifest.bin", shard["shard_id"], target, index,
+                 shard["first_global_image_index"] - first, digest, mode],
+                directory / f"{index:06d}.log")
 
     with ThreadPoolExecutor(max_workers=min(args.workers, len(selected))) as pool:
-        list(pool.map(prepare_partition, zip(selected, names)))
+        list(pool.map(prepare_partition, enumerate(selected)))
 
     def finalize(directory):
-        run([merge_tool, 'merge-block', directory, *names], directory / 'manifest.log')
-        run([index_tool, directory / 'manifest.bin', '--output-dir', directory / 'geometry',
-             '--output-json', directory / 'geometry/build.json'], directory / 'index.log')
+        data = bytearray(MANIFEST.pack(b"FLXMAN01", len(selected), len(samples), bytes.fromhex(digest)))
+        for index, shard in enumerate(selected):
+            target = directory / "partitions" / f"{index:06d}.container"
+            data.extend(ENTRY.pack(index, shard["first_global_image_index"] - first,
+                                   shard["image_count"], target.stat().st_size, read_directory(target)[3][1]))
+        (directory / "manifest.bin").write_bytes(data)
+        run([index_tool, "--inspect-manifest", directory / "manifest.bin"], directory / "inspection.log")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(finalize, (compressed, raw)))
@@ -126,7 +131,7 @@ def main():
         source_shard_ids=[shard['shard_id'] for shard in selected], source_image_start=first,
         samples=len(samples), compressed=str(compressed), raw_int16=str(raw),
         coefficient_and_rowgroup_verification='raw writer verifies all real coefficients and rowgroup boundaries',
-        metadata='byte-identical copies; same subset manifest builder and geometry indexer',
+        metadata='release v1 JPEG configuration; geometry rebound to subset image IDs and source order',
         scope='contiguous source subset; all four controls use the prepared sample order'), indent=2) + '\n')
     prepared_controls(result)
     print(result)

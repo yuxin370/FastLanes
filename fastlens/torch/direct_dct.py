@@ -25,7 +25,7 @@ BINDING_SCHEMA = "galp-direct-dct-binding-v2"
 
 
 class _NotProvided:
-    """Sentinel that lets the facade distinguish omitted compatibility args."""
+    """Sentinel that lets the facade distinguish omitted selection arguments."""
 
     __slots__ = ("_public_default",)
 
@@ -119,8 +119,7 @@ def _normalize_coefficients(
     ):
         raise TypeError("coefficients and dct_coeffs are mutually exclusive")
     if dct_coeffs is not _DCT_COEFFS_NOT_PROVIDED:
-        # Preserve the legacy path exactly: validation remains in the existing
-        # binding/native coefficient parser.
+        # String requests are validated by the binding/native coefficient parser.
         return dct_coeffs  # type: ignore[return-value]
     if coefficients is _COEFFICIENTS_NOT_PROVIDED or coefficients is None:
         return "all"
@@ -575,7 +574,7 @@ class DirectDctReader:
     Native scheduling, allocator, I/O, cache, and launch settings are
     intentionally absent from this API.
 
-    ``module_path`` and ``native_module`` are development/testing compatibility
+    ``module_path`` and ``native_module`` are development/testing
     parameters. Installed applications should normally pass only the manifest.
     """
 
@@ -633,7 +632,7 @@ class DirectDctReader:
 
         ``coefficients`` is the recommended Python API. ``None`` selects all
         coefficients; an iterable preserves its explicit order. ``dct_coeffs``
-        remains supported as the legacy string API. Supplying both is an error.
+        accepts the string representation of the same selection. Supplying both is an error.
         """
 
         canonical_coefficients = _normalize_coefficients(
@@ -662,8 +661,8 @@ class DirectDctReader:
         """Read one logical batch through the existing native read path.
 
         ``coefficients`` is normalized to the binding's established
-        ``all``/``first:N``/``list:...`` representation. ``dct_coeffs`` remains
-        a compatibility parameter and cannot be combined with it.
+        ``all``/``first:N``/``list:...`` representation. ``dct_coeffs`` accepts that string representation
+        directly and cannot be combined with ``coefficients``.
         """
 
         canonical_coefficients = _normalize_coefficients(

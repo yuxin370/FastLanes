@@ -5,7 +5,7 @@ Build the tools and run a baseline/candidate comparison with fixed ordering and 
 ```bash
 cmake --build build --target fastlens_fls_metadata_tool fastlens_fls_metadata_benchmark -j2
 python3 -m fastlens.benchmarks.metadata.run \
-  --baseline /path/to/legacy.fls \
+  --baseline /path/to/baseline.fls \
   --candidate /path/to/compacted.fls \
   --output-dir /tmp/fastlens-fls-metadata-benchmark \
   --repeats 5 --cache-state warm --cpu-list 0-3

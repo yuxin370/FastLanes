@@ -1,6 +1,6 @@
 # Annotation format
 
-Normative. Current schema identifier: `fastlens-samples-v2`.
+Normative. Schema identifier: `fastlens-samples-v1`.
 [Format index](README.md); [annotation commands](../guides/ANNOTATIONS.md).
 
 `annotations/samples.jsonl` is UTF-8 JSON Lines. Each row has `image_id` (consecutive
@@ -14,10 +14,10 @@ folder-label inputs use nonnegative integer class IDs.
 
 | Field | Meaning |
 | --- | --- |
-| `schema_version` | `fastlens-samples-v2` |
+| `schema_version` | `fastlens-samples-v1` |
 | `image_count` | Number of samples, equal to manifest image count |
 | `manifest_sha256` | SHA-256 of complete `manifest.bin` bytes |
-| `source_order_sha256` | Value retained in `geometry/source_order.sha256` |
+| `source_order_sha256` | Hex encoding of manifest bytes 20–51 |
 | `samples_sha256` | SHA-256 of complete `samples.jsonl` bytes |
 | `sample_order_sha256` | Ordered sample-ID digest defined below |
 | `label_source` | `folders`, `csv`, `jsonl`, or null for unlabelled premixing |
@@ -29,8 +29,7 @@ Hashes are lowercase hexadecimal SHA-256. The sample-order digest concatenates,
 for each sample ID, its UTF-8 byte length as unsigned 64-bit **big-endian** followed
 by those bytes, and hashes the resulting stream. The source-order digest instead
 hashes the exact UTF-8 absolute JPEG path list, one path plus `\n` per image in
-physical order. These are different contracts. The retained source-order file
-contains 64 lowercase hex characters, normally followed by a newline.
+physical order. These are different contracts. The manifest and geometry retain this digest as 32 raw bytes.
 
 The optional class-map JSON object maps class names to distinct nonnegative
 integer IDs. It may include classes absent from this Store. Existing class IDs

@@ -30,7 +30,7 @@ def main():
     if args.output.exists():
         raise FileExistsError(args.output)
     torch.set_num_threads(8)
-    root=ROOT/'fastlens/data/compressed/imagenet512_train_block_major_premixed'
+    root=ROOT/'fastlens/data/compressed/imagenet512_train_release_v1_premixed'
     material=json.loads((root/'materialization_contract.json').read_text())
     mapping=Path(material['ordered_mapping'])
     from fastlens.benchmarks.dct_models import backend as B

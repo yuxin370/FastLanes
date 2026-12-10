@@ -2,8 +2,10 @@
 #include "fastlens/jpeg_dct_block_major_plan.hpp"
 #include "fastlens/jpeg_dct_storage.hpp"
 #include "fastlens/profiles/rgbnomore.hpp"
-#include "jpeg/jpeg_dct_order.hpp"
+#include "format/read_columns.hpp"
 #include "jpeg/jpeg_dct_active_output_schedule.hpp"
+#include "jpeg/jpeg_dct_container.hpp"
+#include "jpeg/jpeg_dct_order.hpp"
 #include "jpeg/jpeg_dct_plan_types.hpp"
 #include <algorithm>
 #include <array>
@@ -13,6 +15,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <fls/connection.hpp>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <limits>
@@ -56,18 +59,23 @@ SyntheticDataset make_synthetic_dataset(const std::filesystem::path& directory) 
 	using namespace fastlens::jpeg;
 	SyntheticDataset result;
 	result.manifest_path = directory / "manifest.bin";
-	result.metadata_path = directory / "shard_000000.meta.bin";
-	result.fls_path      = directory / "shard_000000.fls";
+	std::filesystem::create_directories(directory / "partitions");
+	result.fls_path      = directory / "partitions/000000.container";
+	result.metadata_path = result.fls_path;
 
 	JpegEncodingProfileMetadata profile;
 	profile.profile_id              = 7U;
 	profile.h_samp_factor           = 1;
 	profile.v_samp_factor           = 1;
 	profile.quant_tbl_no            = 0;
-	profile.quant_table_fingerprint = UINT64_C(0x123456789abcdef0);
+	profile.quant_table_fingerprint = UINT64_C(1469598103934665603);
 	for (size_t index = 0U; index < profile.quant_table_values.size(); ++index) {
 		profile.quant_table_values[index] = static_cast<uint16_t>(index + 1U);
 	}
+	for (const auto value : profile.quant_table_values)
+		for (unsigned shift : {0U, 8U})
+			profile.quant_table_fingerprint =
+			    (profile.quant_table_fingerprint ^ ((value >> shift) & 255U)) * UINT64_C(1099511628211);
 	result.metadata.encoding_profiles.push_back(profile);
 	result.metadata.row_ordering = JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor;
 	result.metadata.z_curve_block_order = true;
@@ -148,16 +156,11 @@ SyntheticDataset make_synthetic_dataset(const std::filesystem::path& directory) 
 			row_cursor += row_count;
 		}
 	}
-	write_jpeg_dct_metadata(result.metadata,
-	                        result.metadata_path,
-	                        JpegDctMetadataWriterOptions {JpegMetadataProfile::kReconstructableJpeg});
-	{
-		std::ofstream fls(result.fls_path, std::ios::binary);
-		std::vector<uint8_t> dummy_fls(1024U * 1024U, 0U);
-		const std::array<uint8_t, 9> marker {{'s', 'y', 'n', 't', 'h', 'e', 't', 'i', 'c'}};
-		std::copy(marker.begin(), marker.end(), dummy_fls.begin());
-		fls.write(reinterpret_cast<const char*>(dummy_fls.data()), static_cast<std::streamsize>(dummy_fls.size()));
-	}
+	std::vector<uint32_t>                      dummy(static_cast<size_t>(row_cursor), 0U);
+	const std::vector<fastlanes::MemoryColumn> columns {{"test", std::span<const uint32_t>(dummy)}};
+	fastlanes::Connection                      connection;
+	connection.inline_footer();
+	fastlens::format::read_columns(connection, columns, 1).to_fls(result.fls_path);
 	JpegDctShardManifestEntry entry;
 	entry.shard_id                 = 0U;
 	entry.first_global_image_index = 0U;
@@ -167,12 +170,12 @@ SyntheticDataset make_synthetic_dataset(const std::filesystem::path& directory) 
 	entry.rowgroup_count           = 1U;
 	entry.block_group_count        = static_cast<uint32_t>(result.metadata.block_group_index.size());
 	entry.fls_file_size            = std::filesystem::file_size(result.fls_path);
-	entry.metadata_file_size       = std::filesystem::file_size(result.metadata_path);
-	entry.fls_file_name            = result.fls_path.filename().string();
-	entry.metadata_file_name       = result.metadata_path.filename().string();
+	entry.fls_file_name              = "partitions/000000.container";
+	entry.metadata_file_name         = entry.fls_file_name;
 	result.manifest.version          = 1U;
 	result.manifest.rowgroup_vectors = 1U;
 	result.manifest.image_count      = result.metadata.images.size();
+	detail::append_partition_container(result.fls_path, result.manifest, entry, result.metadata, {});
 	result.manifest.shards.push_back(entry);
 	write_jpeg_dct_shard_manifest(result.manifest, result.manifest_path);
 	return result;
@@ -183,10 +186,15 @@ SyntheticDataset make_two_shard_synthetic_dataset(const std::filesystem::path& d
 	auto second = result.manifest.shards.front();
 	second.shard_id = 1U;
 	second.first_global_image_index = second.image_count;
-	second.fls_file_name      = "shard_000001.fls";
-	second.metadata_file_name = "shard_000001.meta.bin";
-	std::filesystem::copy_file(result.fls_path, directory / second.fls_file_name);
-	std::filesystem::copy_file(result.metadata_path, directory / second.metadata_file_name);
+	second.fls_file_name = second.metadata_file_name = "partitions/000001.container";
+	const auto dir  = fastlens::jpeg::detail::read_container_directory(result.fls_path);
+	const auto dct  = fastlens::jpeg::detail::read_container_region(result.fls_path, dir.sections[0]);
+	const auto path = directory / second.fls_file_name;
+	{
+		std::ofstream out(path, std::ios::binary);
+		out.write(reinterpret_cast<const char*>(dct.data()), static_cast<std::streamsize>(dct.size()));
+	}
+	fastlens::jpeg::detail::append_partition_container(path, result.manifest, second, result.metadata, {});
 	result.manifest.shards.push_back(second);
 	result.manifest.image_count += second.image_count;
 	fastlens::jpeg::write_jpeg_dct_shard_manifest(result.manifest, result.manifest_path);
@@ -216,7 +224,7 @@ const fastlens::jpeg::JpegDctBlockGroupIndex& find_test_group(
 			return group;
 		}
 	}
-	throw std::runtime_error("synthetic legacy group was not found");
+	throw std::runtime_error("synthetic metadata group was not found");
 }
 
 std::set<SelectedPhysicalRow> expected_physical_rows(
@@ -501,25 +509,14 @@ fastlens::jpeg::detail::JpegDctDeviceBlockMajorActiveOutputSchedule reference_ac
 	return schedule;
 }
 
-TEST(JpegDctBlockMajorAccess, MmapRankSelectAndTopologyMatchLegacyMetadata) {
+TEST(JpegDctBlockMajorAccess, MmapRankSelectAndTopologyMatchMetadata) {
 	BlockMajorTemporaryDirectory temporary;
 	const auto source = make_synthetic_dataset(temporary.path());
-	const auto descriptor_path = temporary.path() / "access" / "000000.bin";
-	fastlens::jpeg::JpegDctBlockMajorAccessBuildOptions options;
-	options.rank_checkpoint_images          = 8U;
-	options.topology_checkpoint_coordinates = 3U;
-	options.exhaustive_rank_validation       = true;
-	const auto report = fastlens::jpeg::build_jpeg_dct_block_major_access_descriptor(
-	    source.manifest_path, source.manifest, source.manifest.shards.front(), descriptor_path, options);
-	EXPECT_EQ(report.validation.images_checked, 8U);
-	EXPECT_EQ(report.validation.groups_checked, source.metadata.block_group_index.size());
-	EXPECT_GT(report.all_present_cells, 0U);
-	EXPECT_GT(report.sparse_cells, 0U);
-	EXPECT_GT(report.missing_cells, 0U);
-	EXPECT_GT(report.bitmap_cells, 0U);
-	EXPECT_GT(report.empty_cells, 0U);
-
-	auto descriptor = fastlens::jpeg::JpegDctBlockMajorAccessDescriptor::Open(descriptor_path);
+	const auto                   descriptor_path = source.fls_path;
+	auto                         descriptor = fastlens::jpeg::JpegDctBlockMajorAccessDescriptor::Open(descriptor_path);
+	const auto                   report     = descriptor.ValidateAgainstMetadata(source.metadata, true);
+	EXPECT_EQ(report.images_checked, 8U);
+	EXPECT_EQ(report.groups_checked, source.metadata.block_group_index.size());
 	descriptor.ValidateSource(
 	    source.manifest_path, source.manifest.shards.front(), source.metadata_path, source.fls_path);
 	const auto all = descriptor.Rank(0U, 0U, 0U, 6U);
@@ -535,22 +532,22 @@ TEST(JpegDctBlockMajorAccess, MmapRankSelectAndTopologyMatchLegacyMetadata) {
 	EXPECT_EQ(descriptor.Select(0U, 3U, 0U, 1U), 6U);
 	EXPECT_FALSE(descriptor.FindGroup(0U, 3U, 3U).has_value());
 	for (uint32_t group_index = 0U; group_index < source.metadata.block_group_index.size(); ++group_index) {
-		const auto& legacy = source.metadata.block_group_index[group_index];
-		const auto compact = descriptor.FindGroup(legacy.semantic_slot_id, legacy.block_x, legacy.block_y);
+		const auto& group = source.metadata.block_group_index[group_index];
+		const auto compact = descriptor.FindGroup(group.semantic_slot_id, group.block_x, group.block_y);
 		ASSERT_TRUE(compact.has_value());
 		EXPECT_EQ(compact->group_id, group_index);
-		EXPECT_EQ(compact->row_start, legacy.row_start);
-		EXPECT_EQ(compact->row_count, legacy.row_count);
-		EXPECT_EQ(compact->fls_rowgroup_index, legacy.fls_rowgroup_index);
-		EXPECT_EQ(compact->row_start_in_rowgroup, legacy.row_start_in_rowgroup);
+		EXPECT_EQ(compact->row_start, group.row_start);
+		EXPECT_EQ(compact->row_count, group.row_count);
+		EXPECT_EQ(compact->fls_rowgroup_index, group.fls_rowgroup_index);
+		EXPECT_EQ(compact->row_start_in_rowgroup, group.row_start_in_rowgroup);
 		const auto exported = descriptor.rank_cell(compact->rank_cell_id);
 		for (uint32_t rank = 0U; rank < compact->row_count; ++rank) {
 			EXPECT_EQ(descriptor.SelectCell(compact->rank_cell_id, rank),
-			          descriptor.Select(legacy.semantic_slot_id, legacy.block_x, legacy.block_y, rank));
+			          descriptor.Select(group.semantic_slot_id, group.block_x, group.block_y, rank));
 		}
 		EXPECT_FALSE(descriptor.SelectCell(compact->rank_cell_id, compact->row_count).has_value());
 		for (uint32_t image = 0U; image < source.metadata.images.size(); ++image) {
-			const auto expected = descriptor.Rank(legacy.semantic_slot_id, legacy.block_x, legacy.block_y, image);
+			const auto expected = descriptor.Rank(group.semantic_slot_id, group.block_x, group.block_y, image);
 			const auto actual   = decode_exported_rank_cell(exported, image);
 			EXPECT_EQ(actual.cell_id, expected.cell_id);
 			EXPECT_EQ(actual.rank, expected.rank);
@@ -562,11 +559,11 @@ TEST(JpegDctBlockMajorAccess, MmapRankSelectAndTopologyMatchLegacyMetadata) {
 				const auto expected_begin = begin == source.metadata.images.size()
 				                                ? compact->row_count
 				                                : descriptor.Rank(
-				                                      legacy.semantic_slot_id, legacy.block_x, legacy.block_y, begin).rank;
+				                                      group.semantic_slot_id, group.block_x, group.block_y, begin).rank;
 				const auto expected_end = end == source.metadata.images.size()
 				                              ? compact->row_count
 				                              : descriptor.Rank(
-				                                    legacy.semantic_slot_id, legacy.block_x, legacy.block_y, end).rank;
+				                                    group.semantic_slot_id, group.block_x, group.block_y, end).rank;
 				EXPECT_EQ(interval.rank_begin, expected_begin);
 				EXPECT_EQ(interval.rank_end, expected_end);
 			}
@@ -579,51 +576,14 @@ TEST(JpegDctBlockMajorAccess, MmapRankSelectAndTopologyMatchLegacyMetadata) {
 	EXPECT_EQ(quant.values, source.metadata.encoding_profiles.front().quant_table_values);
 }
 
-TEST(JpegDctBlockMajorAccess, DatasetBuilderPublishesCompanionIndexAndStorageGates) {
-	BlockMajorTemporaryDirectory temporary;
-	const auto source = make_synthetic_dataset(temporary.path());
-	fastlens::jpeg::JpegDctBlockMajorAccessBuildOptions options;
-	options.validate_after_write = true;
-	const auto report = fastlens::jpeg::build_jpeg_dct_block_major_access_dataset(
-	    source.manifest_path, temporary.path() / "sidecars", options);
-	ASSERT_EQ(report.shards.size(), 1U);
-	EXPECT_TRUE(report.passes_one_percent);
-	EXPECT_TRUE(report.passes_half_percent);
-	EXPECT_TRUE(std::filesystem::exists(report.index_path));
-	EXPECT_EQ(std::filesystem::file_size(report.index_path), report.index_bytes);
-	EXPECT_TRUE(std::filesystem::exists(report.shards.front().descriptor_path));
-	EXPECT_EQ(std::filesystem::file_size(report.shards.front().descriptor_path),
-	          report.shards.front().descriptor_bytes);
-	EXPECT_GT(report.shards.front().presence_payload_bytes, 0U);
-	const auto companion = fastlens::jpeg::read_jpeg_dct_block_major_access_index(
-	    report.index_path, source.manifest_path, source.manifest);
-	ASSERT_EQ(companion.shards.size(), 1U);
-	EXPECT_EQ(companion.index_bytes, report.index_bytes);
-	EXPECT_EQ(companion.shards.front().descriptor_bytes, report.shards.front().descriptor_bytes);
-	{
-		std::fstream bytes(report.index_path, std::ios::binary | std::ios::in | std::ios::out);
-		bytes.seekg(63);
-		char value = 0;
-		bytes.read(&value, 1);
-		value ^= 0x5a;
-		bytes.seekp(63);
-		bytes.write(&value, 1);
-	}
-	EXPECT_THROW((void)fastlens::jpeg::read_jpeg_dct_block_major_access_index(
-	                 report.index_path, source.manifest_path, source.manifest),
-	             std::runtime_error);
-}
-
 TEST(JpegDctBlockMajorAccess, RejectsCorruptionAndWrongSourceIdentity) {
 	BlockMajorTemporaryDirectory temporary;
 	auto source = make_synthetic_dataset(temporary.path());
-	const auto descriptor_path = temporary.path() / "access.bin";
-	fastlens::jpeg::build_jpeg_dct_block_major_access_descriptor(
-	    source.manifest_path, source.manifest, source.manifest.shards.front(), descriptor_path);
+	const auto                   descriptor_path = source.fls_path;
 	{
 		auto descriptor = fastlens::jpeg::JpegDctBlockMajorAccessDescriptor::Open(descriptor_path);
 		auto wrong_manifest = source.manifest;
-		++wrong_manifest.rowgroups_per_shard;
+		++wrong_manifest.source_order_sha256[0];
 		const auto wrong_path = temporary.path() / "wrong_manifest.bin";
 		fastlens::jpeg::write_jpeg_dct_shard_manifest(wrong_manifest, wrong_path);
 		EXPECT_THROW(descriptor.ValidateSource(
@@ -632,21 +592,21 @@ TEST(JpegDctBlockMajorAccess, RejectsCorruptionAndWrongSourceIdentity) {
 	}
 	{
 		std::fstream bytes(descriptor_path, std::ios::binary | std::ios::in | std::ios::out);
-		bytes.seekg(300);
+		const auto   directory = fastlens::jpeg::detail::read_container_directory(descriptor_path);
+		bytes.seekg(static_cast<std::streamoff>(directory.sections[3].offset + 215));
 		char value = 0;
 		bytes.read(&value, 1);
 		value ^= 0x5a;
-		bytes.seekp(300);
+		bytes.seekp(static_cast<std::streamoff>(directory.sections[3].offset + 215));
 		bytes.write(&value, 1);
 	}
 	EXPECT_THROW(fastlens::jpeg::JpegDctBlockMajorAccessDescriptor::Open(descriptor_path), std::runtime_error);
 }
 
-TEST(JpegDctBlockMajorPlan, RandomDuplicateCrossShardRowsAndVectorsMatchLegacyMapping) {
+TEST(JpegDctBlockMajorPlan, RandomDuplicateCrossShardRowsAndVectorsMatchBlockMapping) {
 	BlockMajorTemporaryDirectory temporary;
 	const auto source = make_two_shard_synthetic_dataset(temporary.path());
 	const auto sidecars = temporary.path() / "sidecars";
-	fastlens::jpeg::build_jpeg_dct_block_major_access_dataset(source.manifest_path, sidecars);
 	fastlens::jpeg::JpegDctBlockMajorCompactPlanner planner(source.manifest_path, sidecars);
 	std::vector<fastlens::jpeg::JpegDctImageCropRequest> requests {
 	    {10U, {1U, 1U, 8U, 7U}, false, "ten", "a"},
@@ -709,7 +669,6 @@ TEST(JpegDctBlockMajorPlan, DescriptorCacheLoadsOnlyTouchedShardsAndIsConcurrent
 	BlockMajorTemporaryDirectory temporary;
 	const auto source = make_two_shard_synthetic_dataset(temporary.path());
 	const auto sidecars = temporary.path() / "sidecars";
-	fastlens::jpeg::build_jpeg_dct_block_major_access_dataset(source.manifest_path, sidecars);
 	fastlens::jpeg::JpegDctBlockMajorCompactPlanner planner(source.manifest_path, sidecars);
 	EXPECT_EQ(planner.loaded_descriptor_count(), 0U);
 	EXPECT_EQ(planner.loaded_descriptor_bytes(), 0U);
@@ -752,7 +711,6 @@ TEST(JpegDctBlockMajorPlan, SequentialFixedCropUsesRequestRunsWithoutExpandedIte
 	BlockMajorTemporaryDirectory temporary;
 	const auto source = make_two_shard_synthetic_dataset(temporary.path());
 	const auto sidecars = temporary.path() / "sidecars";
-	fastlens::jpeg::build_jpeg_dct_block_major_access_dataset(source.manifest_path, sidecars);
 	fastlens::jpeg::JpegDctBlockMajorCompactPlanner planner(source.manifest_path, sidecars);
 	std::vector<fastlens::jpeg::JpegDctImageCropRequest> requests;
 	for (const auto image : {1U, 2U, 4U, 5U, 6U, 7U, 9U, 10U, 12U, 13U, 14U, 15U}) {
@@ -811,7 +769,6 @@ TEST(JpegDctBlockMajorPlan, CanonicalTemplateRoundTripsWithStableHitMissDigest) 
 	BlockMajorTemporaryDirectory temporary;
 	const auto source = make_synthetic_dataset(temporary.path());
 	const auto sidecars = temporary.path() / "sidecars";
-	fastlens::jpeg::build_jpeg_dct_block_major_access_dataset(source.manifest_path, sidecars);
 	fastlens::jpeg::JpegDctBlockMajorCompactPlanner planner(source.manifest_path, sidecars);
 	const auto transform = fastlens::profiles::rgbnomore_val_dct_grid_transform();
 	std::vector<fastlens::jpeg::JpegDctImageCropRequest> requests;
@@ -1642,7 +1599,6 @@ TEST(JpegDctBlockMajorPlan, ProductionPreviewSelectsCompactPlanlessPath) {
 	BlockMajorTemporaryDirectory temporary;
 	const auto source = make_two_shard_synthetic_dataset(temporary.path());
 	const auto sidecars = temporary.path() / "geometry";
-	fastlens::jpeg::build_jpeg_dct_block_major_access_dataset(source.manifest_path, sidecars);
 	std::vector<fastlens::jpeg::JpegDctImageCropRequest> requests;
 	for (const auto image : {0U, 1U, 2U, 3U, 4U, 9U, 10U, 12U, 15U}) {
 		requests.push_back({image, {}, false, std::to_string(image), "production"});
@@ -1722,12 +1678,6 @@ TEST(JpegDctBlockMajorPlan, ProductionPreviewSelectsCompactPlanlessPath) {
 	EXPECT_GT(legacy_preview.host_expanded_transform_items_created, 0U);
 }
 
-TEST(JpegDctBlockMajorPlan, MissingSidecarSelectsExplicitLegacyFallbackBoundary) {
-	BlockMajorTemporaryDirectory temporary;
-	const auto source = make_synthetic_dataset(temporary.path());
-	EXPECT_THROW(fastlens::jpeg::JpegDctBlockMajorCompactPlanner(source.manifest_path, temporary.path() / "missing"),
-	             std::runtime_error);
-}
 
 } // namespace
 

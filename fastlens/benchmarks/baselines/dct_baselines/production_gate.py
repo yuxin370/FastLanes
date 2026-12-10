@@ -23,7 +23,7 @@ from .unified import microbatches
 REPO = Path(__file__).resolve().parents[4]
 SELECTION = REPO/"fastlens/data/system_rgbnomore/e2e_v3/training_manifests_official_v3/val.json"
 ORIGINAL = REPO/"fastlens/data/system_rgbnomore/e2e_v2/imagenet"
-MANIFEST = REPO/"fastlens/data/compressed/imagenet512_val_block_major/manifest.bin"
+MANIFEST = REPO/"fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin"
 COUNT = 8194
 
 
@@ -96,8 +96,7 @@ def prepare(output, *, model, selection=SELECTION, original_root=ORIGINAL):
     output.mkdir(parents=True, exist_ok=False)
     recipe = verify_producer(entries, original_root)
     recipe.update(selection=artifact(selection),
-                  training_producer=artifact(REPO/"fastlens/benchmarks/baselines/system_rgbnomore/training/prepare_imagenet512_v3_train.py"),
-                  training_generation_log=artifact(REPO/"fastlens/data/system_rgbnomore/e2e_v3/prepare_imagenet512_v3_train.full.log"))
+                  training_producer=artifact(REPO/"fastlens/benchmarks/dct_models/prepare_online_source.py"))
     write_json(output/"source_recipe.json", recipe)
     contract_dir = output/"contract"
     command(output, "prepare", "prepare", "--selection", selection, "--source-recipe", output/"source_recipe.json",
@@ -132,7 +131,6 @@ def prepare(output, *, model, selection=SELECTION, original_root=ORIGINAL):
 
 def run(output, *, model, manifest=MANIFEST, prepared=None):
     output = Path(output).resolve()
-    os.environ["FASTLENS_BLOCK_MAJOR_ACCESS_DIR"] = str(Path(manifest).parent/"geometry")
     if prepared is None:
         config = prepare(output, model=model)
         prepared = output

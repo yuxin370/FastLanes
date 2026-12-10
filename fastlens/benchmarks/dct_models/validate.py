@@ -17,7 +17,6 @@ def validate_block_major(data, samples, info, ref, net):
     from fastlens.benchmarks.dct_models.evaluate_shards import native_options, organize_batch
     sys.path.insert(0, str(B.REPO / "build/fastlens/torch"))
     import _fastlens_direct_dct as native
-    os.environ["FASTLENS_BLOCK_MAJOR_ACCESS_DIR"] = str(data.resolve() / "geometry")
     reader = native.DirectDctReader(str(data.resolve() / "manifest.bin"))
     net = net.cuda()
     torch.backends.cuda.matmul.allow_tf32 = False
@@ -78,41 +77,14 @@ def main():
     assert cursor == len(samples)
     torch.set_num_threads(8)
     ref, net = B.Reference(), B.model()
-    if info["version"] == 1:
-        checks = validate_block_major(args.data, samples, info, ref, net)
-        result = dict(samples=len(samples), shards=info["shard_count"], failed_shards=0,
-                      physical_layout=info["physical_layout"], mapping_matches_existing_manifest=True,
-                      coefficients_and_qtables_exact=True, sampled_reads=checks,
-                      fls_bytes=sum(s["fls_bytes"] for s in info["shards"]),
-                      metadata_bytes=sum(s["metadata_bytes"] for s in info["shards"]))
-        (args.data/"validation.json").write_text(json.dumps(result, indent=2))
-        print(json.dumps(result, indent=2))
-        return
-    indices = sorted({0, min(511,len(samples)-1), min(512,len(samples)-1),
-                      len(samples)//3, len(samples)//2, len(samples)-1})
-    checks = []
-    with Reader(args.data/"manifest.bin") as reader, torch.inference_mode():
-        for index in indices:
-            sample = samples[index]
-            actual, tables = reader.read(index)
-            expected, qt, _ = ref.coefficients(sample["path"], verify=True)
-            np.testing.assert_array_equal(actual, expected)
-            np.testing.assert_array_equal(tables, qt)
-            r = ref(sample["path"])
-            n = B.organize([a.astype("float32")*q for a,q in zip(actual,tables)])
-            torch.testing.assert_close(r,n,rtol=0,atol=0)
-            output = net(torch.stack([r,n]))
-            torch.testing.assert_close(output[0],output[1],rtol=1e-5,atol=1e-5)
-            checks.append(dict(index=index, galp_image_id=sample["galp_image_id"],
-                               input_max_abs=float((r-n).abs().max()),
-                               logits_max_abs=float((output[0]-output[1]).abs().max())))
+    checks = validate_block_major(args.data, samples, info, ref, net)
     result = dict(samples=len(samples), shards=info["shard_count"], failed_shards=0,
-                  mapping_matches_existing_manifest=True, coefficients_and_qtables_exact=True,
-                  sampled_reads=checks, fls_bytes=sum(s["fls_bytes"] for s in info["shards"]),
-                  metadata_bytes=sum(s["metadata_bytes"] for s in info["shards"]),
-                  payload_bytes=sum(s["payload_size"] for s in info["shards"]))
-    (args.data/"validation.json").write_text(json.dumps(result,indent=2))
-    print(json.dumps(result,indent=2))
+                  physical_layout=info["physical_layout"], mapping_matches_existing_manifest=True,
+                  coefficients_and_qtables_exact=True, sampled_reads=checks,
+                  fls_bytes=sum(s["fls_bytes"] for s in info["shards"]),
+                  metadata_bytes=sum(s["metadata_bytes"] for s in info["shards"]))
+    (args.data/"validation.json").write_text(json.dumps(result, indent=2))
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

@@ -29,7 +29,6 @@ namespace {
 
 struct Options {
 	std::filesystem::path manifest;
-	std::filesystem::path descriptor_directory;
 	std::filesystem::path output_json;
 	std::filesystem::path sparse_recipe_directory;
 	std::filesystem::path gap_replay_json;
@@ -44,7 +43,7 @@ struct Options {
 	std::string pattern = "sequential";
 	std::vector<uint32_t> image_ids;
 	bool rgbnomore_production_fp32 = false;
-	bool compare_legacy = false;
+	bool compare_expanded = false;
 	bool execute = false;
 	bool explicit_crops = false;
 	bool require_grayscale = false;
@@ -53,10 +52,10 @@ struct Options {
 
 void usage(const char* program) {
 	std::cerr << "Usage: " << program
-	          << " MANIFEST --descriptor-dir DIR [--start N] [--count N]"
+	          << " MANIFEST [--start N] [--count N]"
 	             " [--pattern sequential|reverse|random|duplicates] [--seed N]"
 	             " [--image-ids N,N,...] [--explicit-crops] [--require-grayscale] [--require-cross-shard]"
-	             " [--compare-legacy] [--execute] [--decode-batch-rowgroups N]"
+	             " [--compare-expanded] [--execute] [--decode-batch-rowgroups N]"
 	             " [--prefetch-workers N] [--workset-capacity-mib N] [--crop-reference-blocks N]"
 	             " [--rgbnomore-production-fp32]"
 	             " [--write-sparse-recipe-dir DIR]"
@@ -109,9 +108,7 @@ Options parse_options(const int argc, char** argv) {
 			usage(argv[0]);
 			std::exit(0);
 		}
-		if (argument == "--descriptor-dir") {
-			options.descriptor_directory = require_value(argument);
-		} else if (argument == "--write-sparse-recipe-dir") {
+		if (argument == "--write-sparse-recipe-dir") {
 			options.sparse_recipe_directory = require_value(argument);
 		} else if (argument == "--gap-replay-json") {
 			options.gap_replay_json = require_value(argument);
@@ -145,11 +142,11 @@ Options parse_options(const int argc, char** argv) {
 			options.require_grayscale = true;
 		} else if (argument == "--require-cross-shard") {
 			options.require_cross_shard = true;
-		} else if (argument == "--compare-legacy") {
-			options.compare_legacy = true;
+		} else if (argument == "--compare-expanded") {
+			options.compare_expanded = true;
 		} else if (argument == "--execute") {
 			options.execute        = true;
-			options.compare_legacy = true;
+			options.compare_expanded = true;
 		} else if (!argument.empty() && argument.front() == '-') {
 			throw std::runtime_error("unknown option: " + std::string(argument));
 		} else if (options.manifest.empty()) {
@@ -158,11 +155,10 @@ Options parse_options(const int argc, char** argv) {
 			throw std::runtime_error("multiple manifest paths were supplied");
 		}
 	}
-	if (options.manifest.empty() || options.descriptor_directory.empty() || options.count == 0U ||
-	    options.decode_batch_rowgroups == 0U || options.workset_capacity_mib == 0U ||
-	    options.crop_reference_blocks == 0U) {
+	if (options.manifest.empty() || options.count == 0U || options.decode_batch_rowgroups == 0U ||
+	    options.workset_capacity_mib == 0U || options.crop_reference_blocks == 0U) {
 		usage(argv[0]);
-		throw std::runtime_error("manifest, descriptor directory, and positive count are required");
+		throw std::runtime_error("manifest and positive count are required");
 	}
 	if (options.pattern != "sequential" && options.pattern != "reverse" && options.pattern != "random" &&
 	    options.pattern != "duplicates") {
@@ -186,7 +182,7 @@ std::set<SelectedVector> compact_vectors(const fastlens::jpeg::JpegDctBlockMajor
 	return result;
 }
 
-std::set<SelectedVector> legacy_vectors(const fastlens::jpeg::JpegDctDeviceBatchPlanPreview& preview) {
+std::set<SelectedVector> expanded_vectors(const fastlens::jpeg::JpegDctDeviceBatchPlanPreview& preview) {
 	std::set<SelectedVector> result;
 	for (const auto& rowgroup : preview.rowgroup_vector_plans) {
 		for (const auto vector : rowgroup.selected_vectors) {
@@ -597,7 +593,8 @@ private:
 int main(const int argc, char** argv) try {
 	const auto options = parse_options(argc, argv);
 	const auto load_begin = std::chrono::steady_clock::now();
-	fastlens::jpeg::JpegDctBlockMajorCompactPlanner planner(options.manifest, options.descriptor_directory);
+	fastlens::jpeg::JpegDctBlockMajorCompactPlanner planner(options.manifest,
+	                                                        std::filesystem::absolute(options.manifest).parent_path());
 	const auto load_end = std::chrono::steady_clock::now();
 	if (options.image_ids.empty() &&
 	    (options.start >= planner.image_count() || options.count > planner.image_count())) {
@@ -780,27 +777,27 @@ int main(const int argc, char** argv) try {
 		throw std::runtime_error("--require-cross-shard request set touches fewer than two shards");
 	}
 
-	double legacy_ms = 0.0;
+	double expanded_ms = 0.0;
 	bool vectors_equal = true;
-	size_t legacy_selected_vectors = 0U;
-	size_t legacy_expanded_items = 0U;
-	size_t legacy_sort_items = 0U;
-	if (options.compare_legacy) {
-		fastlens::jpeg::JpegDctShardDatasetReader legacy(options.manifest);
-		fastlens::jpeg::JpegDctDeviceBatchOptions legacy_options;
-		legacy_options.layout = fastlens::jpeg::JpegDctDeviceLayout::kTransformedDctGrid;
-		legacy_options.grid_transform = transform;
-		legacy_options.enable_planless_execution = false;
-		legacy_options.crop_execution_mode = fastlens::jpeg::JpegDctCropExecutionMode::kRowgroupReadSelectedDecode;
-		const auto legacy_begin = std::chrono::steady_clock::now();
-		const auto preview = legacy.PlanDeviceDctBatch(requests, legacy_options);
-		const auto legacy_end = std::chrono::steady_clock::now();
-		legacy_ms = std::chrono::duration<double, std::milli>(legacy_end - legacy_begin).count();
-		const auto legacy_selected = legacy_vectors(preview);
-		vectors_equal = legacy_selected == compact_selected;
-		legacy_selected_vectors = legacy_selected.size();
-		legacy_expanded_items = preview.host_expanded_transform_items_created;
-		legacy_sort_items = preview.host_global_transform_sort_items;
+	size_t expanded_selected_vectors = 0U;
+	size_t expanded_transform_items = 0U;
+	size_t expanded_sort_items = 0U;
+	if (options.compare_expanded) {
+		fastlens::jpeg::JpegDctShardDatasetReader expanded(options.manifest);
+		fastlens::jpeg::JpegDctDeviceBatchOptions expanded_options;
+		expanded_options.layout = fastlens::jpeg::JpegDctDeviceLayout::kTransformedDctGrid;
+		expanded_options.grid_transform = transform;
+		expanded_options.enable_planless_execution = false;
+		expanded_options.crop_execution_mode = fastlens::jpeg::JpegDctCropExecutionMode::kRowgroupReadSelectedDecode;
+		const auto expanded_begin = std::chrono::steady_clock::now();
+		const auto preview = expanded.PlanDeviceDctBatch(requests, expanded_options);
+		const auto expanded_end = std::chrono::steady_clock::now();
+		expanded_ms = std::chrono::duration<double, std::milli>(expanded_end - expanded_begin).count();
+		const auto expanded_selected = expanded_vectors(preview);
+		vectors_equal = expanded_selected == compact_selected;
+		expanded_selected_vectors = expanded_selected.size();
+		expanded_transform_items = preview.host_expanded_transform_items_created;
+		expanded_sort_items = preview.host_global_transform_sort_items;
 	}
 
 	bool execution_selected = false;
@@ -817,22 +814,18 @@ int main(const int argc, char** argv) try {
 	bool execution_cache_contract_valid = false;
 	double planless_wall_ms = 0.0;
 	double repeat_wall_ms = 0.0;
-	double legacy_wall_ms = 0.0;
+	double expanded_wall_ms = 0.0;
 	std::string planless_hash;
 	std::string repeat_hash;
-	std::string legacy_hash;
-	Difference planless_legacy_difference;
+	std::string expanded_hash;
+	Difference planless_expanded_difference;
 	fastlens::jpeg::JpegDctDeviceExecutionStats planless_execution_stats;
-	fastlens::jpeg::JpegDctDeviceExecutionStats legacy_execution_stats;
+	fastlens::jpeg::JpegDctDeviceExecutionStats expanded_execution_stats;
 	fastlens::jpeg::JpegDctDeviceCacheStats     planless_cache_stats;
 	if (options.execute) {
 		int device_count = 0;
 		if (cudaGetDeviceCount(&device_count) != cudaSuccess || device_count == 0) {
 			throw std::runtime_error("--execute requested but CUDA device is unavailable");
-		}
-		const auto descriptor_path = std::filesystem::absolute(options.descriptor_directory).string();
-		if (setenv("FASTLENS_BLOCK_MAJOR_ACCESS_DIR", descriptor_path.c_str(), 1) != 0) {
-			throw std::runtime_error("failed to set FASTLENS_BLOCK_MAJOR_ACCESS_DIR");
 		}
 		fastlens::jpeg::JpegDctDeviceBatchOptions device_options;
 		device_options.layout                    = fastlens::jpeg::JpegDctDeviceLayout::kTransformedDctGrid;
@@ -860,25 +853,22 @@ int main(const int argc, char** argv) try {
 			planless = execute_device_batch(planless_reader, requests, device_options);
 			repeat   = execute_device_batch(planless_reader, requests, device_options);
 		}
-		if (unsetenv("FASTLENS_BLOCK_MAJOR_ACCESS_DIR") != 0) {
-			throw std::runtime_error("failed to clear FASTLENS_BLOCK_MAJOR_ACCESS_DIR before legacy control");
-		}
-		auto legacy_options                      = device_options;
-		legacy_options.enable_planless_execution = false;
-		fastlens::jpeg::JpegDctShardDatasetReader legacy_reader(options.manifest);
-		auto legacy = execute_device_batch(legacy_reader, requests, legacy_options);
+		auto expanded_options                      = device_options;
+		expanded_options.enable_planless_execution = false;
+		fastlens::jpeg::JpegDctShardDatasetReader expanded_reader(options.manifest);
+		auto expanded = execute_device_batch(expanded_reader, requests, expanded_options);
 
 		planless_wall_ms = planless.wall_ms;
 		repeat_wall_ms   = repeat.wall_ms;
-		legacy_wall_ms   = legacy.wall_ms;
+		expanded_wall_ms   = expanded.wall_ms;
 		planless_hash    = grid_hash(planless.grid);
 		repeat_hash      = grid_hash(repeat.grid);
-		legacy_hash      = grid_hash(legacy.grid);
+		expanded_hash      = grid_hash(expanded.grid);
 		execution_deterministic = planless.grid.y == repeat.grid.y && planless.grid.cbcr == repeat.grid.cbcr;
-		planless_legacy_difference = difference(planless.grid, legacy.grid);
-		execution_within_tolerance = planless_legacy_difference.max_abs <= 1;
+		planless_expanded_difference = difference(planless.grid, expanded.grid);
+		execution_within_tolerance = planless_expanded_difference.max_abs <= 1;
 		planless_execution_stats = planless.stats;
-		legacy_execution_stats   = legacy.stats;
+		expanded_execution_stats   = expanded.stats;
 		planless_cache_stats      = planless.cache_stats;
 		execution_zero_expansion = execution_zero_expansion &&
 		                           planless.stats.host_expanded_transform_items_created == 0U &&
@@ -993,18 +983,18 @@ int main(const int argc, char** argv) try {
 		     << ",\"touched_quant_tables\":" << plan.stats.touched_quant_tables
 	     << ",\"expanded_transform_items\":" << plan.stats.expanded_transform_items
 	     << ",\"global_transform_sort_items\":" << plan.stats.global_transform_sort_items
-	     << ",\"legacy_compared\":" << (options.compare_legacy ? "true" : "false")
-	     << ",\"legacy_planning_ms\":" << legacy_ms << ",\"legacy_selected_vectors\":"
-	     << legacy_selected_vectors << ",\"legacy_expanded_transform_items\":" << legacy_expanded_items
-	     << ",\"legacy_sort_items\":" << legacy_sort_items << ",\"selected_vectors_equal\":"
+	     << ",\"expanded_compared\":" << (options.compare_expanded ? "true" : "false")
+	     << ",\"expanded_planning_ms\":" << expanded_ms << ",\"expanded_selected_vectors\":"
+	     << expanded_selected_vectors << ",\"expanded_reference_transform_items\":" << expanded_transform_items
+	     << ",\"expanded_sort_items\":" << expanded_sort_items << ",\"selected_vectors_equal\":"
 	     << (vectors_equal ? "true" : "false") << ",\"execution_requested\":"
 	     << (options.execute ? "true" : "false") << ",\"planless_execution_selected\":"
 	     << (execution_selected ? "true" : "false") << ",\"planless_zero_expansion\":"
 	     << (execution_zero_expansion ? "true" : "false") << ",\"planless_repeat_deterministic\":"
-	     << (execution_deterministic ? "true" : "false") << ",\"planless_legacy_within_tolerance\":"
-	     << (execution_within_tolerance ? "true" : "false") << ",\"planless_legacy_mismatch_count\":"
-	     << planless_legacy_difference.mismatches << ",\"planless_legacy_max_abs_difference\":"
-	     << planless_legacy_difference.max_abs << ",\"execution_kernel_launched\":"
+	     << (execution_deterministic ? "true" : "false") << ",\"planless_expanded_within_tolerance\":"
+	     << (execution_within_tolerance ? "true" : "false") << ",\"planless_expanded_mismatch_count\":"
+	     << planless_expanded_difference.mismatches << ",\"planless_expanded_max_abs_difference\":"
+	     << planless_expanded_difference.max_abs << ",\"execution_kernel_launched\":"
 	     << (execution_kernel_launched ? "true" : "false")
 	     << ",\"execution_strategy_accounting_valid\":"
 	     << (execution_strategy_accounting_valid ? "true" : "false")
@@ -1016,9 +1006,9 @@ int main(const int argc, char** argv) try {
 	     << (execution_active_output_schedule_valid ? "true" : "false")
 	     << ",\"execution_cache_contract_valid\":"
 	     << (execution_cache_contract_valid ? "true" : "false") << ",\"planless_wall_ms\":" << planless_wall_ms
-	     << ",\"planless_repeat_wall_ms\":" << repeat_wall_ms << ",\"legacy_wall_ms\":" << legacy_wall_ms
+	     << ",\"planless_repeat_wall_ms\":" << repeat_wall_ms << ",\"expanded_wall_ms\":" << expanded_wall_ms
 	     << ",\"planless_hash\":\"" << planless_hash << "\",\"planless_repeat_hash\":\"" << repeat_hash
-	     << "\",\"legacy_hash\":\"" << legacy_hash << "\",\"execution_rowgroups\":"
+	     << "\",\"expanded_hash\":\"" << expanded_hash << "\",\"execution_rowgroups\":"
 	     << planless_execution_stats.rowgroup_count << ",\"execution_worksets\":"
 	     << planless_execution_stats.workset_count
 	     << ",\"execution_planless_image_descriptor_count\":"
@@ -1056,9 +1046,9 @@ int main(const int argc, char** argv) try {
 	     << planless_execution_stats.physical_read_order_inversions
 	     << ",\"execution_gpu_peak_bytes\":" << planless_execution_stats.fastlens_native_device_peak_in_use_bytes
 	     << ",\"execution_pinned_peak_bytes\":" << planless_execution_stats.fastlens_native_pinned_peak_in_use_bytes
-	     << ",\"legacy_execution_gpu_peak_bytes\":" << legacy_execution_stats.fastlens_native_device_peak_in_use_bytes
-	     << ",\"legacy_execution_pinned_peak_bytes\":"
-	     << legacy_execution_stats.fastlens_native_pinned_peak_in_use_bytes
+	     << ",\"expanded_execution_gpu_peak_bytes\":" << expanded_execution_stats.fastlens_native_device_peak_in_use_bytes
+	     << ",\"expanded_execution_pinned_peak_bytes\":"
+	     << expanded_execution_stats.fastlens_native_pinned_peak_in_use_bytes
 	     << ",\"execution_decode_workset_capacity_bytes\":"
 	     << planless_execution_stats.decode_workset_capacity_bytes
 	     << ",\"execution_max_estimated_decode_workset_bytes\":"

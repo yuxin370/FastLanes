@@ -16,11 +16,11 @@ import psutil
 HERE = Path(__file__).resolve().parent
 PROFILES = ("efun", "mobilenet24", "mobilenet32", "resnet24", "resnet64")
 MODES = {"crop_off": "full-source-decode", "crop_on": "vector-range-read-selected-decode"}
-CANDIDATES = (("legacy", 1), ("b6", 1), ("b6", 2), ("b6", 4))
+CANDIDATES = (("standard", 1), ("b6", 1), ("b6", 2), ("b6", 4))
 
 
 def commands(source, count=50000):
-    return [(f"{crop}/{layout}", ["--new-data", str(source), "--input-geometry", "source512",
+    return [(f"{crop}/{layout}", ["--data", str(source), "--input-geometry", "source512",
              "--pushdown", "off", "--crop-execution-mode", mode, "--output-layout", layout,
              "--count", str(count), "--batch-size", "64"])
             for crop, mode in MODES.items() for layout in ("grid", "projected")]
@@ -111,7 +111,7 @@ def calibrate(source, root, driver, env, gpu, profile):
             runtime, size = candidate["runtime"], candidate["shards_per_activation"]
             name = f"{runtime}_m{size}"
             out = root / "calibration" / name / f"repeat_{repeat}"
-            command = ["--new-data", source, "--input-geometry", "source512", "--pushdown", "off",
+            command = ["--data", source, "--input-geometry", "source512", "--pushdown", "off",
                        "--crop-execution-mode", MODES["crop_on"], "--output-layout", "projected",
                        "--physical-prefix", "--count", "8192", "--batch-size", "64",
                        "--native-runtime", runtime, "--shards-per-activation", str(size)]
@@ -176,7 +176,7 @@ def summarize(root, profiles, repeats):
         "- Existing source images are 512px JPEGs. This is not original-resolution ImageNet or cold-disk throughput.",
         "- GPU process sampling must contain only this test's processes; an external process stops the suite."]
     lines += ["- Runtime/activation size is selected by three 8192-image trials, then fixed across all four ablations.",
-              "- Candidates include the old reader and B6 bounded io_uring/async/limited-overlap settings with M=1/2/4; oversized grid controls are excluded.",
+              "- Candidates include standard runtime settings and B6 bounded io_uring/async/limited-overlap settings with M=1/2/4; oversized grid controls are excluded.",
               "- Selected settings are the fastest among the measured candidates, not a claim of a global optimum."]
     (root / "report.md").write_text("\n".join(lines) + "\n")
 

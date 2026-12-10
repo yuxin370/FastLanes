@@ -23,8 +23,8 @@ TOOL_NAMES = ("fastlens_jpeg_dct_tool", "fastlens_block_major_access_tool")
 REPORT_NAME = "conversion/report.json"
 PHYSICAL_LAYOUT = "spatial-major-image-minor"
 JPEG_EXTENSIONS = {".jpg", ".jpeg", ".jpe"}
-PAYLOAD_CRC_FILE = "geometry/fls_crc64.txt"
-PAYLOAD_CRC_FORMAT = "fastlens-fls-crc64-ecma-1"
+PAYLOAD_CRC_FILE = "container_crc64.txt"
+PAYLOAD_CRC_FORMAT = "fastlens-container-crc64-ecma-1"
 
 
 class ConversionError(RuntimeError):
@@ -76,18 +76,18 @@ def make_parser() -> argparse.ArgumentParser:
     ):
         convert.add_argument(f"--{option}", type=positive_int, help=description)
     convert.add_argument("--verify", choices=["full", "none"], default="full", help="exact native DCT comparison (default: full)")
-    convert.add_argument("--record-payload-crc", action="store_true", help="save complete FLS file CRC64 values for later inspection")
+    convert.add_argument("--record-payload-crc", action="store_true", help="save complete container file CRC64 values for later inspection")
     convert.add_argument("--build-dir", type=Path, help="native CMake build directory; overrides FASTLENS_BUILD_DIR")
     convert.add_argument("--dry-run", action="store_true", help="check paths/tools and print plan; do not decode JPEGs or write files")
     convert.add_argument("--report", type=Path, help="also save the report at a new external path")
     inspect = commands.add_parser(
         "inspect", help="read metadata and check index compatibility (not full payload integrity)",
-        description="Check dataset structure and index compatibility without decoding or checksumming the full FLS payload.",
+        description="Check dataset structure and index compatibility without decoding or checksumming the full container payload.",
     )
     inspect.add_argument("store", type=Path)
     inspect.add_argument("--build-dir", type=Path)
     inspect.add_argument("--json", action="store_true", help="emit machine-readable inspection results")
-    inspect.add_argument("--check-payload", action="store_true", help="scan complete FLS files against geometry/fls_crc64.txt")
+    inspect.add_argument("--check-payload", action="store_true", help="scan complete container files against container_crc64.txt")
     annotation = commands.add_parser("annotations", help="build or validate task annotations without recompression")
     actions = annotation.add_subparsers(dest="annotation_command", required=True)
     build = actions.add_parser("build", help="add annotations to an existing store, preserving physical order")
@@ -214,7 +214,7 @@ def run_native(command: list[str], log: Path, phase: str) -> None:
 def native_inspect(store: Path, tool: Path) -> dict:
     result = subprocess.run([str(tool), "--inspect", str(store / "manifest.bin")], capture_output=True, text=True)
     if result.returncode:
-        raise ConversionError(f"native inspection failed: {result.stderr.strip()}\nRebuild fastlens_block_major_access_tool if it lacks --inspect.")
+        raise ConversionError(f"native inspection failed: {result.stderr.strip()}\nBuild fastlens_block_major_access_tool from this source checkout.")
     return json.loads(result.stdout)
 
 
@@ -225,10 +225,7 @@ def inspect_standard_store(store: Path, tool: Path) -> dict:
     sources = store / "conversion/sources.txt"
     if sources.exists() and annotations.file_sha256(sources) != info["source_order_sha256"]:
         raise ConversionError("conversion/sources.txt disagrees with the store's physical source order")
-    info["source_order_bytes"] = (store / annotations.SOURCE_ORDER).stat().st_size
-    info["core_storage_bytes"] = sum(info[key] for key in (
-        "manifest_bytes", "coefficient_bytes", "metadata_bytes", "index_bytes", "source_order_bytes",
-    ))
+    info["core_storage_bytes"] = info["manifest_bytes"] + info["container_bytes"]
     return info
 
 
@@ -239,7 +236,7 @@ def annotation_source(args: argparse.Namespace) -> str | None:
 def payload_crcs(store: Path, tool: Path, partition_count: int, workers: int) -> list[str]:
     """Hash the contiguous partition set already validated by native inspection."""
     def checksum(partition: int) -> str:
-        path = store / "partitions" / f"{partition:06d}.fls"
+        path = store / "partitions" / f"{partition:06d}.container"
         result = subprocess.run([str(tool), "--file-crc64", str(path)], capture_output=True, text=True)
         if result.returncode:
             raise ConversionError(f"CRC64 failed for {path}: {result.stderr.strip()}")
@@ -258,27 +255,23 @@ def check_payload(store: Path, tool: Path, partition_count: int) -> None:
         raise ConversionError(f"payload check unavailable: missing {path}; record CRC64 during conversion with --record-payload-crc")
     lines = path.read_text(encoding="ascii").splitlines()
     if not lines or lines[0] != PAYLOAD_CRC_FORMAT or len(lines) != partition_count + 1:
-        raise ConversionError("invalid FLS CRC64 format or partition set")
+        raise ConversionError("invalid container CRC64 format or partition set")
     expected = []
     for partition, line in enumerate(lines[1:]):
         match = re.fullmatch(r"([0-9]+) ([0-9a-f]{16})", line)
         if match is None or int(match[1]) != partition:
-            raise ConversionError("FLS CRC64 records must match every manifest partition in order")
+            raise ConversionError("container CRC64 records must match every manifest partition in order")
         expected.append(match[2])
     workers = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
     actual = payload_crcs(store, tool, partition_count, workers)
     for partition, (wanted, found) in enumerate(zip(expected, actual, strict=True)):
         if wanted != found:
-            raise ConversionError(f"payload CRC64 mismatch: partitions/{partition:06d}.fls (expected {wanted}, got {found})")
+            raise ConversionError(f"payload CRC64 mismatch: partitions/{partition:06d}.container (expected {wanted}, got {found})")
 
 
 def annotations_command(args: argparse.Namespace) -> int:
-    tools = find_tools(args.build_dir, (TOOL_NAMES[1],))
-    result = subprocess.run([str(tools[TOOL_NAMES[1]]), "--inspect-manifest", str(args.store / "manifest.bin")],
-                            capture_output=True, text=True)
-    if result.returncode:
-        raise ConversionError(f"native manifest inspection failed: {result.stderr.strip()}; rebuild {TOOL_NAMES[1]}")
-    count = json.loads(result.stdout)["image_count"]
+    from fastlens.format import read_manifest
+    count = read_manifest(args.store / "manifest.bin")["image_count"]
     if args.annotation_command == "build":
         destination = args.store / annotations.DIRECTORY
         if destination.exists() or destination.is_symlink():
@@ -406,10 +399,6 @@ def convert(args: argparse.Namespace) -> int:
         run_native(command, log, "Compression")
         times["compression_seconds"] = time.perf_counter() - phase
         phase = time.perf_counter()
-        run_native([str(tools[TOOL_NAMES[1]]), "--finalize-store", str(stage / "manifest.bin")], log, "Store layout")
-        times["layout_finalization_seconds"] = time.perf_counter() - phase
-        phase = time.perf_counter()
-        run_native([str(tools[TOOL_NAMES[1]]), str(stage / "manifest.bin"), "--output-dir", str(stage / "geometry")], log, "Geometry index")
         info = native_inspect(stage, tools[TOOL_NAMES[1]])
         if (info["manifest_version"] != 1 or info["physical_layout"] != PHYSICAL_LAYOUT
                 or not info["index"]["compatible"] or info["image_count"] != len(inputs)):
@@ -417,7 +406,7 @@ def convert(args: argparse.Namespace) -> int:
         if info["jpeg_warning_image_ids"]:
             bad = inputs[info["jpeg_warning_image_ids"][0]]
             raise ConversionError(f"invalid JPEG: libjpeg reported corruption/recovery warnings for {bad}; repair or remove the source and retry")
-        times["index_seconds"] = time.perf_counter() - phase
+        times["inspection_seconds"] = time.perf_counter() - phase
         times["verification_seconds"] = 0.0
         if args.verify == "full":
             phase = time.perf_counter()
@@ -431,10 +420,9 @@ def convert(args: argparse.Namespace) -> int:
                 PAYLOAD_CRC_FORMAT + "\n" + "".join(f"{i} {crc}\n" for i, crc in enumerate(checksums)), encoding="ascii")
             times["payload_crc_seconds"] = time.perf_counter() - phase
         log.unlink()
-        # Preserve the native input order independently of annotations and the
-        # removable conversion records, including stores labelled later.
         source_order_sha256 = annotations.file_sha256(ordered_list)
-        (stage / annotations.SOURCE_ORDER).write_text(source_order_sha256 + "\n", encoding="ascii")
+        if annotations.read_source_order(stage) != source_order_sha256:
+            raise ConversionError("native manifest source order disagrees with conversion input")
         if records is not None:
             phase = time.perf_counter()
             annotations.publish_annotations(stage, records, classes, label_source=label_source, shuffle=shuffle)
@@ -504,14 +492,13 @@ def inspect_store(args: argparse.Namespace) -> int:
     else:
         print(f"Manifest v{info['manifest_version']}; layout={info['physical_layout']}")
         print(f"Images: {info['image_count']}; partitions: {info['shard_count']}")
-        print(f"Coefficients: {info['coefficient_file_count']} files, {info['coefficient_bytes']:,} bytes; "
-              f"metadata: {info['metadata_file_count']} files, {info['metadata_bytes']:,} bytes")
-        print(f"Geometry index: {'compatible v1' if info['index']['compatible'] else 'absent'}; "
-              f"{info['index_file_count']} files, {info['index_bytes']:,} bytes")
+        print(f"Containers: {info['container_file_count']} files, {info['container_bytes']:,} bytes")
+        print(f"Sections: DCT {info['coefficient_bytes']:,}; groups {info['block_group_bytes']:,}; "
+              f"JPEG configuration {info['metadata_bytes']:,}; geometry {info['index_bytes']:,} bytes")
         print(f"Core storage: {info['core_storage_bytes']:,} bytes; annotations: {info['annotation_bytes']:,} bytes; "
               f"conversion records: {info['conversion_record_bytes']:,} bytes")
         print("Check scope: metadata and index compatibility; " +
-              ("complete FLS file CRC64 passed." if args.check_payload else "full FLS payload integrity is not checked."))
+              ("complete container file CRC64 passed." if args.check_payload else "full container payload integrity is not checked."))
         print(f"Total stored: {info['total_stored_bytes']:,} bytes; "
               + (f"source JPEGs: {source_bytes:,} bytes; source/output={info['source_to_output_ratio']:.3f}" if source_bytes is not None else "source JPEG bytes: unknown"))
     return 0

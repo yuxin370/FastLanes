@@ -164,20 +164,19 @@ class ConvertedStoreTests(unittest.TestCase):
                 self.assertEqual(report["train_smoke"], training)
                 self.assertTrue(math.isfinite(report["final_loss"]))
 
-            for name in ("index.bin", "000000.bin"):
-                path = output / "geometry" / name
-                original = path.read_bytes()
-                for damaged in (None, original[:-1] + bytes([original[-1] ^ 1])):
-                    with self.subTest(geometry=name, missing=damaged is None):
-                        if damaged is None:
-                            path.unlink()
-                        else:
-                            path.write_bytes(damaged)
-                        with self.assertRaises(RuntimeError):
-                            damaged_reader = DirectDctReader(output / "manifest.bin", native_module=native)
-                            with damaged_reader.iter_batches([[0]], profile=VALIDATION) as batches:
-                                next(batches)
-                        path.write_bytes(original)
+            from fastlens.format import read_directory
+            path = output / "partitions/000000.container"
+            original = path.read_bytes()
+            offset, size = read_directory(path)[3]
+            damaged = bytearray(original)
+            damaged[offset + size - 1] ^= 1
+            path.write_bytes(damaged)
+            with self.assertRaises(RuntimeError):
+                damaged_reader = DirectDctReader(output / "manifest.bin", native_module=native)
+                with damaged_reader.iter_batches([[0]], profile=VALIDATION) as batches:
+                    next(batches)
+            path.write_bytes(original)
+
 
 
 if __name__ == "__main__":

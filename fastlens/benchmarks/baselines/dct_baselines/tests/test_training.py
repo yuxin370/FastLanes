@@ -505,14 +505,14 @@ class CompatibilityReportTests(TemporaryTest):
             self.assertFalse(report["headline_eligible"])
 
 
-@unittest.skipUnless((REPO/"fastlens/data/compressed/imagenet512_val_block_major/manifest.bin").exists(), "local block-major source unavailable")
+@unittest.skipUnless((REPO/"fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin").exists(), "local block-major source unavailable")
 class NativeSourceTests(unittest.TestCase):
     def test_block_major_integer_q_tables_and_repeated_source_ids(self):
         from fastlens.benchmarks.dct_models.storage import Reader
         from fastlens.benchmarks.baselines.dct_baselines.source import read_jpeg
         selection = REPO/"fastlens/data/system_rgbnomore/e2e_v3/training_manifests_official_v3/val.json"
         rows = json.loads(selection.read_text())["samples"][:3]
-        manifest = REPO/"fastlens/data/compressed/imagenet512_val_block_major/manifest.bin"
+        manifest = REPO/"fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin"
         with Reader(manifest, command="read-source-manifest") as reader:
             for index in (2, 0, 2):
                 row = rows[index]

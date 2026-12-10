@@ -15,9 +15,9 @@ def main():
     p.add_argument('--microbatch', type=int, default=64)
     p.add_argument('--global-batch', type=int, default=1024)
     p.add_argument('--manifest', type=Path,
-                   default=DATA / 'compressed/imagenet512_train_block_major_premixed/dct/manifest.bin')
+                   default=DATA / 'compressed/imagenet512_train_release_v1_premixed/dct/manifest.bin')
     p.add_argument('--mapping', type=Path,
-                   default=DATA / 'compressed/imagenet512_train_block_major_premixed/ordered_mapping.csv')
+                   default=DATA / 'compressed/imagenet512_train_release_v1_premixed/ordered_mapping.csv')
     p.add_argument('--validation-root', type=Path, default=DATA / 'compressed')
     args = p.parse_args()
     if args.action == 'plot':
@@ -25,8 +25,8 @@ def main():
         return
     mapping_hash = '<SHA256 of mapping>' if args.dry_run else hashlib.sha256(args.mapping.read_bytes()).hexdigest()
     for model in args.models:
-        validation = ('imagenet512_val_block_major' if model == 'swinv2'
-                      else 'backup/offline_model_input/imagenet512_val_mobilenet112_block_major')
+        validation = ('imagenet512_val_release_v1' if model == 'swinv2'
+                      else 'backup/offline_model_input/imagenet512_val_mobilenet112_release_v1')
         for policy in args.crop_policies:
             execute([*PYTHON, '-m', 'torch.distributed.run', '--standalone',
                      '--nproc-per-node', args.nproc_per_node, '-m', 'fastlens.benchmarks.training_pls.distributed',

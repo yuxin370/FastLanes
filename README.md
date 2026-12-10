@@ -98,7 +98,7 @@ quantization tables with the source before publication.
 python -m fastlens inspect fastlens/data/example-fastlens
 ```
 
-A published Store contains `manifest.bin`, `partitions/` and `geometry/`, with
+A published Store contains `manifest.bin` and `partitions/*.container`, with
 optional `annotations/` and removable `conversion/` records. Inspection checks
 structure, metadata, indexes and source-order bindings; it does not checksum
 all FLS payload bytes. Details are in [Store format](fastlens/docs/spec/STORE.md).

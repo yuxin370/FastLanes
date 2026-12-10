@@ -62,89 +62,22 @@ def _fls_reader_open_metadata(path: Path) -> dict[str, int]:
 
 
 def _parse_manifest(path: Path) -> dict[str, Any]:
-    path = path.resolve()
-    data = path.read_bytes()
-    offset = 0
-
-    def take(fmt: str) -> tuple[int, ...]:
-        nonlocal offset
-        size = struct.calcsize(fmt)
-        _require(offset + size <= len(data), f"truncated FASTLENS shard manifest: {path}")
-        values = struct.unpack_from(fmt, data, offset)
-        offset += size
-        return values
-
-    def take_string() -> str:
-        nonlocal offset
-        (size,) = take("<I")
-        _require(offset + size <= len(data), f"truncated FASTLENS shard manifest string: {path}")
-        value = data[offset : offset + size].decode("utf-8")
-        offset += size
-        return value
-
-    _require(data[:8] == b"GJDCTSH1", f"unexpected FASTLENS shard manifest format: {path}")
-    offset = 8
-    version, _reserved, rowgroup_vectors, rowgroups_per_shard, image_count = take("<IHIIQ")
-    (shard_count,) = take("<I")
-    shards: list[dict[str, Any]] = []
-    root = path.parent
-    for _ in range(shard_count):
-        (
-            shard_id,
-            first_global_image_index,
-            shard_image_count,
-            real_row_count,
-            padding_row_count,
-            physical_row_count,
-            rowgroup_count,
-            block_group_count,
-        ) = take("<IQIQQQII")
-        fls_file_size, metadata_file_size = take("<QQ")
-        fls_name = take_string()
-        metadata_name = take_string()
-        fls_path = (root / fls_name).resolve()
-        metadata_path = (root / metadata_name).resolve()
-        _require(fls_path.is_relative_to(root), f"FLS path escapes manifest root: {fls_name}")
-        _require(metadata_path.is_relative_to(root), f"metadata path escapes manifest root: {metadata_name}")
-        _require(fls_path.stat().st_size == fls_file_size, f"FLS size disagrees with manifest: {fls_path}")
-        _require(
-            metadata_path.stat().st_size == metadata_file_size,
-            f"metadata size disagrees with manifest: {metadata_path}",
-        )
-        fls_reader_metadata = _fls_reader_open_metadata(fls_path)
-        shards.append(
-            {
-                "shard_id": shard_id,
-                "first_global_image_index": first_global_image_index,
-                "image_count": shard_image_count,
-                "real_row_count": real_row_count,
-                "padding_row_count": padding_row_count,
-                "physical_row_count": physical_row_count,
-                "rowgroup_count": rowgroup_count,
-                "block_group_count": block_group_count,
-                "fls_file_size": fls_file_size,
-                "metadata_file_size": metadata_file_size,
-                "fls_file": str(fls_path),
-                "metadata_file": str(metadata_path),
-                "fls_reader_open_metadata": fls_reader_metadata,
-            }
-        )
-    _require(offset == len(data), f"FASTLENS shard manifest has trailing bytes: {path}")
-    return {
-        "path": str(path),
-        "version": version,
-        "rowgroup_vectors": rowgroup_vectors,
-        "rowgroups_per_shard": rowgroups_per_shard,
-        "image_count": image_count,
-        "shards": shards,
-        "manifest_bytes": len(data),
-    }
+    from fastlens.format import parse_manifest
+    manifest = parse_manifest(path)
+    manifest["manifest_bytes"] = path.stat().st_size
+    for shard in manifest["shards"]:
+        shard.update(fls_file=shard["fls_path"], metadata_file=shard["metadata_path"],
+                     fls_reader_open_metadata=_fls_reader_open_metadata(Path(shard["fls_path"])))
+    return manifest
 
 
 def _persistent_audit(path: Path) -> dict[str, Any]:
     manifest = _parse_manifest(path)
     real_rows = sum(int(shard["real_row_count"]) for shard in manifest["shards"])
-    fls_container_bytes = sum(int(shard["fls_file_size"]) for shard in manifest["shards"])
+    container_bytes = sum(int(shard["fls_file_size"]) for shard in manifest["shards"])
+    fls_container_bytes = sum(int(shard["coefficient_bytes"]) for shard in manifest["shards"])
+    geometry_bytes = sum(int(shard["geometry_file_size"]) for shard in manifest["shards"])
+    group_bytes = sum(int(shard["block_group_file_size"]) for shard in manifest["shards"])
     jpeg_image_index_bytes = sum(int(shard["metadata_file_size"]) for shard in manifest["shards"])
     fls_table_descriptor_bytes = sum(
         int(shard["fls_reader_open_metadata"]["table_descriptor_bytes"])
@@ -158,19 +91,13 @@ def _persistent_audit(path: Path) -> dict[str, Any]:
     compressed_coefficient_payload_bytes = (
         fls_container_bytes - fls_table_descriptor_bytes - fls_format_framing_bytes
     )
-    index_bytes = jpeg_image_index_bytes + fls_table_descriptor_bytes
+    index_bytes = jpeg_image_index_bytes + fls_table_descriptor_bytes + geometry_bytes + group_bytes
     manifest_bytes = int(manifest["manifest_bytes"])
     # Every real row carries all 64 signed 16-bit coefficient columns before compression.
     raw_dct_bytes = real_rows * 64 * 2
     execution_metadata_bytes = 0
-    auxiliary_bytes = fls_format_framing_bytes
-    total_bytes = (
-        compressed_coefficient_payload_bytes
-        + index_bytes
-        + manifest_bytes
-        + execution_metadata_bytes
-        + auxiliary_bytes
-    )
+    auxiliary_bytes = container_bytes - compressed_coefficient_payload_bytes - index_bytes
+    total_bytes = container_bytes + manifest_bytes
     return {
         "manifest": manifest["path"],
         "manifest_version": manifest["version"],
@@ -179,6 +106,9 @@ def _persistent_audit(path: Path) -> dict[str, Any]:
         "real_coefficient_rows": real_rows,
         "raw_dct_bytes": raw_dct_bytes,
         "fls_container_bytes": fls_container_bytes,
+        "container_bytes": container_bytes,
+        "geometry_bytes": geometry_bytes,
+        "block_group_fls_bytes": group_bytes,
         "compressed_coefficient_payload_bytes": compressed_coefficient_payload_bytes,
         "compressed_coefficient_payload_scope": "sum_of_all_compressed_FLS_rowgroup_records",
         "manifest_bytes": manifest_bytes,

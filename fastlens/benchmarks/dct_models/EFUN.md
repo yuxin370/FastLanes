@@ -57,11 +57,11 @@ torch.hub.download_url_to_file(w.url, str(root / w.url.rsplit('/', 1)[-1]), hash
 PY
 $PYTHON -m unittest -v fastlens.benchmarks.dct_models.tests.test_efun
 $PYTHON "$EXP/efun.py" generate --count 8 --workers 1 --encoding-threads 1 \
-  --shard-images 4 --layout compact --output-dir "$DATA/dct_efun_smoke_cpu"
+  --shard-images 4 --layout block-major --output-dir "$DATA/dct_efun_smoke_cpu"
 $PYTHON "$EXP/efun.py" validate "$DATA/dct_efun_smoke_cpu"
 for route in R N; do
   $PYTHON "$EXP/efun.py" evaluate --route "$route" --device cpu --count 8 \
-    --batch-size 2 --workers 0 --model-threads 2 --new-data "$DATA/dct_efun_smoke_cpu" \
+    --batch-size 2 --workers 0 --model-threads 2 --data "$DATA/dct_efun_smoke_cpu" \
     --output-dir "$DATA/runs/efun/cpu_smoke"
 done
 ```
@@ -84,18 +84,17 @@ nvidia-smi
 export CUDA_VISIBLE_DEVICES=GPU-SELECTED-UUID
 $PYTHON "$EXP/efun.py" generate --count 50000 --layout block-major \
   --shard-images 1024 --workers 8 --shard-workers 2 --encoding-threads 4 \
-  --output-dir "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_block_major"
+  --output-dir "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_release_v1"
 build/fastlens/tools/jpeg_dct/fastlens_block_major_access_tool \
-  "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_block_major/manifest.bin" --output-dir "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_block_major/geometry" \
-  --output-json "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_block_major/access.json"
-$PYTHON "$EXP/efun.py" validate "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_block_major"
+  --inspect "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_release_v1/manifest.bin"
+$PYTHON "$EXP/efun.py" validate "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_release_v1"
 OUT="$DATA/runs/efun/inference"
 $PYTHON "$EXP/efun.py" evaluate --route R --device cuda --count 50000 \
   --batch-size 64 --workers 16 --output-dir "$OUT"
 for variant in grid_off projected_off projected_on; do
   layout=${variant%_*}; mode=${variant##*_}
   $PYTHON "$EXP/efun.py" evaluate_shards --count 50000 --batch-size 64 \
-    --new-data "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_block_major" --output-layout "$layout" --pushdown "$mode" \
+    --data "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_release_v1" --output-layout "$layout" --pushdown "$mode" \
     --baseline-dir "$OUT" --output-dir "$OUT/$variant"
 done
 ```
@@ -171,7 +170,7 @@ DCT-domain contract. It is not a reproduction of the author's training recipe.
 Validation uses the eFUN target storage generated above.
 
 ```bash
-PHYSICAL=./fastlens/data/compressed/imagenet512_train_block_major_premixed
+PHYSICAL=./fastlens/data/compressed/imagenet512_train_release_v1_premixed
 mapfile -t INPUTS < <("$PYTHON" - "$PHYSICAL/materialization_contract.json" <<'PY'
 import json, sys
 from pathlib import Path
@@ -188,7 +187,7 @@ for spec in jpeg:A0 native:A0 native:B6; do
   $PYTHON "$EXP/efun.py" training_pls --manifest "${INPUTS[0]}" \
     --mapping "${INPUTS[1]}" --mapping-sha256 "${INPUTS[2]}" \
     --condition "$condition" --input-backend "$backend" --segments-per-pool 4 \
-    --epochs 2 --validation-data "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_block_major" \
+    --epochs 2 --validation-data "fastlens/data/compressed/backup/offline_model_input/imagenet512_val_efun28_release_v1" \
     --output-dir "$DATA/runs/efun/training/${backend}_${condition}"
 done
 $PYTHON "$EXP/efun.py" training_model_only \

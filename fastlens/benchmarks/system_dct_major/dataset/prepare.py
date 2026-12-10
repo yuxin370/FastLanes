@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare native comparison data, not a published FastLens Store.
-
-Both layouts retain native generation paths and experimental encoding options.
-Use python -m fastlens convert for the standard block-major Store.
-"""
+"""Prepare release v1 data with explicit benchmark encoding options."""
 
 from __future__ import annotations
 
@@ -20,7 +16,7 @@ DEFAULT_TOOL = REPO_ROOT / "build/fastlens/tools/jpeg_dct/fastlens_jpeg_dct_tool
 
 
 def build_command(args: argparse.Namespace) -> list[str]:
-    layout = "spatial-major" if args.layout == "dct-major" else "image-major"
+    layout = "spatial-major"
     command = [
         str(args.tool.resolve()),
         "--shard",
@@ -50,9 +46,9 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--layout", choices=("dct-major", "image-major"), required=True)
+    parser.add_argument("--layout", choices=("dct-major",), default="dct-major")
     parser.add_argument("--tool", type=Path, default=DEFAULT_TOOL)
-    parser.add_argument("--preset", choices=("crop-latency", "balanced", "throughput", "random-access"), default="throughput")
+    parser.add_argument("--preset", choices=("crop-latency", "balanced", "throughput"), default="throughput")
     parser.add_argument("--shard-images", type=int)
     parser.add_argument("--rowgroup-vectors", type=int)
     parser.add_argument("--rowgroups-per-shard", type=int)

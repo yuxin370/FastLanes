@@ -107,7 +107,7 @@ def main() -> int:
     pipeline.close()
 
     swinv2_info = reader.profile_info(SWINV2_VALIDATION)
-    if swinv2_info["runtime_policy_id"] != "compact-v3-planless-limited-o512-c512-v1":
+    if swinv2_info["runtime_policy_id"] != "block-major-planless-limited-o512-c512-v1":
         raise RuntimeError("SwinV2 validation must use the compact runtime policy")
     with reader.pipeline(SWINV2_VALIDATION).start([image_ids]) as swinv2_pipeline:
         _validate_batch(next(swinv2_pipeline), len(image_ids), 32, 16)

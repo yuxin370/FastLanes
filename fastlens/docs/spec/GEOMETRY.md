@@ -1,109 +1,50 @@
-# Geometry access specification
+# Release v1 geometry
 
-Normative. Binary descriptor and dataset-index version: 1.
-See the [format index](README.md) for layout and entry-point compatibility.
+Normative. [Format index](README.md). The fourth container section starts on a
+4096-byte boundary and can be mapped independently. Its 216-byte header is
+followed by five spatial-index sections. Image records and quantization matrices
+are read from [JPEG configuration](IMAGE_METADATA.md), not duplicated here.
 
-`geometry` is a read-only sidecar for manifest-v1
-`spatial-major-image-minor` shards. It does not replace the FLS table
-descriptor and does not contain coefficient data. Building it leaves the
-manifest, metadata, FLS header/footer, compressed rowgroups, and coefficient
-payload unchanged.
-
-The builder reports the 0.5% and 1% storage targets as measurements. Exceeding
-them does not invalidate an index; small datasets often have larger relative
-sidecar overhead.
-
-The dataset builder publishes one
-`NNNNNN.bin` per partition plus
-`index.bin` in a separate output directory. Published Converter stores require the index and every descriptor. Missing or
-incompatible files are errors; the standard store path never falls back to a
-planner without geometry indexes. Binary descriptor version 1 is unchanged.
-
-## Byte order and integrity
-
-All integers are little-endian. Each partition descriptor is independently mmap-able
-and starts with a 256-byte header. The dataset index has a separate 64-byte header.
-CRCs use CRC64-ECMA polynomial
-`0x42f0e1eba9ea3693`, initial value zero, no reflection, no final xor. The descriptor checksum
-field is treated as eight zero bytes while hashing.
+CRC64-ECMA uses polynomial `0x42f0e1eba9ea3693`, initial zero, no reflection or
+final xor. Geometry CRC is calculated over the entire geometry section with
+bytes 24–31 treated as zero. JPEG and group CRCs cover complete section bytes.
 
 | Offset | Type | Meaning |
 | ---: | --- | --- |
 | 0 | byte[8] | `GALPBMA\0` |
-| 8 | u16 | format version, currently 1 |
-| 10 | u16 | header bytes, 256 |
-| 12 | u32 | required format flags |
-| 16 | u64 | complete sidecar bytes |
-| 24 | u64 | complete sidecar CRC64 |
-| 32 | u64 | source manifest CRC64 |
-| 40 | u64 | source manifest bytes |
-| 48 | u64 | source shard metadata CRC64 |
-| 56 | u64 | source shard metadata bytes |
-| 64 | u64 | source FLS payload CRC64 when available, otherwise zero |
-| 72 | u64 | source FLS bytes |
-| 80 | u64 | first global image index |
-| 88 | u32 | shard id |
+| 8 | u16 | format version, 1 |
+| 10 | u16 | header bytes, 216 |
+| 12 | u32 | required flags, 15 |
+| 16 | u64 | complete geometry bytes |
+| 24 | u64 | geometry CRC64 |
+| 32 | byte[32] | source-order SHA-256, identical to manifest |
+| 64 | u64 | optional DCT payload CRC64, zero when unavailable |
+| 72 | u64 | complete embedded DCT FLS section bytes |
+| 80 | u64 | first global image ID |
+| 88 | u32 | partition ID |
 | 92 | u32 | local image count |
-| 96 | u32 | vectors per source rowgroup |
-| 100 | u32 | FastLanes vector size, currently 1024 |
-| 104 | u32 | source rowgroup count |
-| 108 | u32 | semantic-slot count |
-| 112 | u32 | present-component record count |
-| 116 | u32 | quant dictionary count |
-| 120 | u32 | positive block-group count |
-| 124 | u32 | dense coordinate-position count |
-| 128 | u32 | shared threshold-cell count |
-| 132 | u32 | topology-checkpoint count |
-| 136 | u16 | bitmap rank-checkpoint image stride |
-| 138 | u16 | topology coordinate stride |
-| 140 | byte[4] | reserved, zero |
-| 144..200 | u64[8] | offsets of slots, thresholds, cells, rank payload, topology, images, components, and quant tables |
-| 208 | byte[48] | reserved, zero |
+| 96 | u32 | vectors per DCT rowgroup |
+| 100 | u32 | FastLanes vector size, 1024 |
+| 104 | u32 | DCT rowgroup count |
+| 108 | u32 | semantic slot count |
+| 112 | u32 | positive block-group count |
+| 116 | u32 | rank-cell count |
+| 120 | u32 | topology-checkpoint count |
+| 124 | u16 | bitmap rank checkpoint stride, 256 |
+| 126 | u16 | topology coordinate stride, 128 |
+| 128 | u64[5] | offsets of slots, thresholds, cells, rank payload, topology |
+| 168 | u64 | real coefficient rows |
+| 176 | u64 | physical coefficient rows |
+| 184 | u64 | JPEG configuration CRC64 |
+| 192 | u64 | JPEG configuration bytes |
+| 200 | u64 | block-group FLS CRC64 |
+| 208 | u64 | block-group FLS bytes |
 
-Section offsets are monotonic. Fixed-record section byte counts must agree
-exactly with header counts. The loader validates the descriptor checksum,
-source identities, section bounds, cell encodings, threshold monotonicity, and
-all referenced ranges before exposing records.
-
-Flags are bits 0–3: little-endian, CRC64-ECMA, shared threshold/rank cells, and
-topology checkpoints. All four are required (`0x0f`); other bits are rejected.
-Offsets are descriptor-relative. The last section ends at complete sidecar bytes.
-Threshold and rank-payload sections can end with zero padding to 8-byte alignment;
-fixed-record sections have exactly `count * record_bytes` bytes.
-
-## Dataset index
-
-`geometry/index.bin` has a **64-byte header**, followed by one **32-byte record**
-per manifest partition in the same order. It contains no paths. Descriptor names
-are the partition ID as at least six decimal digits followed by `.bin`.
-
-| Offset | Type | Meaning |
-| ---: | --- | --- |
-| 0 | byte[8] | `GALPBMI\0` |
-| 8 | u16 | version, 1 |
-| 10 | u16 | header bytes, 64 |
-| 12 | u32 | flags, `0x03` (little-endian and CRC64-ECMA) |
-| 16 | u64 | complete manifest CRC64 |
-| 24 | u64 | complete manifest bytes |
-| 32 | u32 | partition count |
-| 36 | byte[4] | reserved, zero |
-| 40 | u64 | complete index bytes, `64 + 32 * partition_count` |
-| 48 | u64 | index CRC64; bytes 48–55 are zero while hashing |
-| 56 | byte[8] | reserved, zero |
-
-Partition record offsets are relative to the record start:
-
-| Offset | Type | Meaning |
-| ---: | --- | --- |
-| 0 | u32 | partition ID |
-| 4 | u32 | local image count |
-| 8 | u64 | first global physical image ID |
-| 16 | u64 | descriptor bytes |
-| 24 | u64 | descriptor checksum from its header at byte 24 |
-
-The last checksum is the descriptor CRC calculated with its checksum field zeroed,
-not the CRC of the already-checksummed file. Index length, record order, counts,
-manifest identity, descriptor lengths and checksums must agree before access.
+Flags 0–3 mean little-endian, CRC64, shared threshold/rank cells and topology
+checkpoints. All are required; other bits are rejected. Offsets are relative to
+geometry, monotonic, and bounded by the section size. Threshold and rank payload
+sections may end with zero padding for 8-byte alignment. Fixed sections have exact
+record counts. There is no external dataset index.
 
 ## Shared presence/rank cells
 
@@ -142,7 +83,7 @@ AllPresent consume no payload.
 Each 64-byte semantic-slot record stores maximum block dimensions, threshold
 ranges, cell ranges, coordinate/group ranges, topology-checkpoint ranges, and
 the raster/Morton order flag. Zero-presence coordinates are omitted exactly as
-they are in legacy metadata.
+they are in the block-group table.
 
 A 24-byte checkpoint stores, before one bounded coordinate interval, the
 positive-group rank, cumulative physical row, FLS rowgroup, and row within that
@@ -152,23 +93,11 @@ cells. Applying the original block-group-aligned rowgroup capacity reconstructs
 `group_id`, `row_start`, `row_count`, `fls_rowgroup_index`, and
 `row_start_in_rowgroup` without a per-group record array.
 
-The source metadata's legacy `z_order_index` can contain gaps inherited from a
+The source metadata's `z_order_index` can contain gaps inherited from a
 global maximum grid. It is not persisted: coordinate order and every physical
 row/rowgroup field are validated directly.
 
-## Image, component, and quant records
-
-The descriptor stores one 24-byte image record and one 24-byte record for each
-present component. Missing chroma appears only as a missing bit/record, allowing
-the runtime to fill Cb/Cr with zero while still reading Y for grayscale JPEGs.
-Component records contain block and padded dimensions, sampling factors,
-semantic slot, component/profile IDs, quant table number, and a quant dictionary
-reference. Quant tables are deduplicated per shard; each record is an 8-byte
-fingerprint followed by 64 u16 values.
-
-## Build an index
-
-Fixed record fields are packed in this order:
+## Spatial records
 
 | Section | Record fields | Bytes |
 | --- | --- | ---: |
@@ -176,22 +105,8 @@ Fixed record fields are packed in this order:
 | Thresholds | `u16` widths/heights, referenced by element index from each slot | 2 |
 | Cells | `u16 present_count`; `u8 encoding,reserved`; `u32 payload_offset` | 8 |
 | Topology | `u32 positive_before,reserved`; `u64 row_start`; `u32 rowgroup,row_in_rowgroup` | 24 |
-| Images | `u32 width,height,first_component`; `u16 component_count,present_slot_mask`; `u8 precision,reserved`; `i16 color_space`; `u32 reserved` | 24 |
-| Components | `u16 slot,local_component,width,height,padded_width,padded_height`; `u8 h_sampling,v_sampling`; `u16 quant_dictionary_id`; `u32 profile_id`; `i16 component_id,quant_table_number` | 24 |
-| Quant tables | `u64 fingerprint`; `u16 values[64]` in natural order | 136 |
 
-Slot `z_order` is 0 for raster and 1 for Morton order. Quant dictionary ID 65535
-means no dictionary reference; other IDs index the quant section. Every reserved
-field written by the builder is zero.
-
-```bash
-./build/fastlens/tools/jpeg_dct/fastlens_block_major_access_tool \
-  /path/to/manifest.bin \
-  --output-dir "$HOME/tmp/block-major-access" \
-  --output-json "$HOME/tmp/block-major-access.json" \
-  --exhaustive-rank-validation
-```
-
-The report contains descriptor sizes and topology validation results. See the
-[diagnostic guide](../../benchmarks/development/README.md#geometry-index-footprint)
-for an ImageNet-50K measurement.
+Slot `z_order` is 0 for raster and 1 for Morton order. Reserved bytes are zero.
+The native writer builds these sections as part of each container; no separate
+index-building command is needed. `fastlens inspect` validates the spatial
+mapping against the compressed block-group table.

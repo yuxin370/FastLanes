@@ -1473,7 +1473,7 @@ __global__ void transformed_dct_grid_grouped_kernel(const DeviceCoeffBinding* __
 			const auto value          = normalize_reference_down2_value(sum, factor_product);
 			const auto stored_value   = target.horizontal_flip != 0U && (lane % 8U) % 2U != 0U ? -value : value;
 			if (target.component == 0U && y_accum != nullptr) {
-				// Grouped launches are ordered on one transform stream. A legacy spatial-major output group can
+				// Grouped launches are ordered on one transform stream. A spatial-major output group can
 				// span decode worksets, so retain the deterministic partial sum from every earlier launch.
 				y_accum[target.output_block_index * 64U + lane] += stored_value;
 			} else if (target.component != 0U && cbcr_accum != nullptr) {

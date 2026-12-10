@@ -26,10 +26,7 @@ def standard_store_indexes(manifest_path):
     """Fail on incomplete/nonstandard Stores before recording storage costs."""
     tool = cli.find_tools(None, (cli.TOOL_NAMES[1],))[cli.TOOL_NAMES[1]]
     info = cli.inspect_standard_store(manifest_path.parent, tool)
-    geometry = manifest_path.parent / "geometry"
-    return ([geometry / "index.bin", manifest_path.parent / annotations.SOURCE_ORDER,
-             *[geometry / f"{index:06d}.bin" for index in range(info["shard_count"])]],
-            info["core_storage_bytes"])
+    return [], info["core_storage_bytes"]
 
 
 def main():
@@ -59,19 +56,17 @@ def main():
             raise FileNotFoundError(f"no JPEGs found: {path}")
         add("jpeg", view, split, files, sample_count=len(files), conversion_scope="source dataset; conversion not measured")
     for name, split, path in (
-        ("imagelanes_source", "val", compressed / "imagenet512_val_block_major/manifest.bin"),
-        ("cpu_stored_dct_optional", "val", compressed / "imagenet512_val_compact_v3/manifest.bin"),
-        ("imagelanes_source", "train", compressed / "imagenet512_train_block_major_premixed/dct/manifest.bin")):
+        ("imagelanes_source", "val", compressed / "imagenet512_val_release_v1/manifest.bin"),
+        ("imagelanes_source", "train", compressed / "imagenet512_train_release_v1_premixed/dct/manifest.bin")):
         manifest = parse_manifest(path)
         payload = [Path(shard["fls_path"]) for shard in manifest["shards"]]
-        metadata = [path, *[Path(shard["metadata_path"]) for shard in manifest["shards"]]]
+        metadata = [path]
         metadata += [path.parent / name for name in ("samples.json", "profile.json", "labels.json")
                      if (path.parent / name).is_file()]
         add(name, "imagenet512", split, payload, metadata, sample_count=manifest["image_count"])
         if name == "imagelanes_source":
             indexes, core_storage_bytes = standard_store_indexes(path)
             if split == "val":
-                indexes += [compressed / "imagenet512_val_compact_v3/labels.json"]
                 conversion_path = path.parent / "generation.json"
             else:
                 indexes += [path.parent.parent / "ordered_mapping.csv"]

@@ -24,6 +24,16 @@ from fastlens.benchmarks.system_dct_major.run_suite import (  # noqa: E402
 
 
 class CompleteSuiteTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        from fastlens.tests.test_container import write_manifest_fixture
+        manifest = Path(temporary.name) / "manifest.bin"
+        write_manifest_fixture(manifest, (1024,))
+        patcher = mock.patch("fastlens.benchmarks.system_dct_major.run_suite.DEFAULT_DCT_MAJOR_MANIFEST", manifest)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_coordl_is_added_to_smoke_and_formal_with_explicit_cache_budget(self) -> None:
         args = self._args("--coordl-cache-size", "512", "--coordl-python", "/opt/coordl/bin/python")
         output = Path("/unused-coordl-suite")
@@ -49,8 +59,6 @@ class CompleteSuiteTest(unittest.TestCase):
             [
                 "--output-dir",
                 "/tmp/unused-dct-major-suite",
-                "--block-major-access-dir",
-                "/tmp/unused-block-major-access",
                 "--raw-mask-oracle-dir",
                 "/tmp/unused-raw-mask-oracle",
                 *extra,
@@ -62,7 +70,6 @@ class CompleteSuiteTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 parse_args([
                     "--output-dir", "/tmp/unused-dct-major-suite",
-                    "--block-major-access-dir", "/tmp/unused-block-major-access",
                 ])
         self.assertIn("first:32 evaluation requires --raw-mask-oracle-dir", error.getvalue())
 
@@ -124,8 +131,6 @@ class CompleteSuiteTest(unittest.TestCase):
                 [
                     "--output-dir",
                     str(output),
-                    "--block-major-access-dir",
-                    str(access_dir),
                     "--raw-mask-oracle-dir",
                     str(root / "oracle"),
                     "--python",
@@ -144,7 +149,7 @@ class CompleteSuiteTest(unittest.TestCase):
             self.assertEqual(plan["phases"][1]["name"], "00_ffcv_dataset")
             self.assertEqual(plan["phases"][2]["name"], "01_coefficient_semantics")
             commands = [item for phase in plan["phases"] for item in phase["command"]]
-            self.assertNotIn("--compare-legacy", commands)
+            self.assertNotIn("--compare-expanded", commands)
             self.assertNotIn("--segment-sizes", commands)
 
     def test_execution_runs_the_eleven_production_phases(self) -> None:
@@ -157,8 +162,6 @@ class CompleteSuiteTest(unittest.TestCase):
                 [
                     "--output-dir",
                     str(output),
-                    "--block-major-access-dir",
-                    str(access_dir),
                     "--raw-mask-oracle-dir",
                     str(root / "oracle"),
                     "--python",

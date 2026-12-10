@@ -6,7 +6,6 @@ export PYTHON="${PYTHON:-python3}"
 export CUDA_VISIBLE_DEVICES=GPU-40c637bd-acf5-ea1a-0df8-617138228467
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export TMPDIR="$HOME/tmp"
-export FASTLENS_BLOCK_MAJOR_ACCESS_DIR="$PWD/fastlens/data/compressed/imagenet512_val_block_major/geometry"
 
 old="$HOME/tmp/dct-p0-pilot-4090-20261012-150553/resnet24"
 output="$HOME/tmp/dct-p0-fastlens-retry-4090-$(date +%Y%m%d-%H%M%S)"
@@ -37,7 +36,7 @@ taskset -c "$cpus" "$PYTHON" -B -m fastlens.benchmarks.dct_models.measure_proces
   --gpu-uuid "$CUDA_VISIBLE_DEVICES" --rss-limit-mib 32768 -- \
   "$PYTHON" -B -m fastlens.benchmarks.baselines.dct_baselines bench \
   --config "$contract" --backend fastlens \
-  --root "$PWD/fastlens/data/compressed/imagenet512_val_block_major/manifest.bin" \
+  --root "$PWD/fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin" \
   --module-path "$PWD/build/fastlens/torch" --evidence "$evidence" \
   --device cuda:0 --run-kind inference --repeats 1 \
   --warmup-seconds 60 --min-seconds 180 --observe-cache \

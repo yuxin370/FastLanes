@@ -689,8 +689,8 @@ JpegDctTable make_single_image_table(DecodedImage image, const JpegDctReaderOpti
 JpegDctTable make_dataset_table(std::vector<DecodedImage>         images,
                                 const JpegDctReaderOptions&       options,
                                 const std::vector<ComponentSlot>* global_slots,
-                                JpegDctPhysicalLayout             physical_layout,
-                                JpegDctTableBuildStats*           build_stats) {
+                                JpegDctPhysicalLayout /*physical_layout*/,
+                                JpegDctTableBuildStats* build_stats) {
 	validate_supported_layout_options(options);
 	if (global_slots == nullptr) {
 		validate_decoded_dataset(images);
@@ -706,16 +706,11 @@ JpegDctTable make_dataset_table(std::vector<DecodedImage>         images,
 		build_stats->remaining_decoded_rows     = build_stats->initial_decoded_rows;
 		build_stats->peak_coefficient_row_slots = build_stats->initial_decoded_rows;
 	}
-	table.metadata.row_ordering                 = is_image_major_physical_layout(physical_layout)
-	                                                  ? JpegDctRowOrdering::kDatasetImageMajorComponentBlockMajor
-	                                                  : JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor;
+	table.metadata.row_ordering                 = JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor;
 	table.metadata.compression_partition_policy = options.compression_partition_policy;
 	table.metadata.coefficient_encoding         = options.coefficient_encoding;
 	table.metadata.zigzag_columns               = options.use_zigzag_columns;
-	table.metadata.image_major_spatial_order    = options.image_major_spatial_order;
-	table.metadata.z_curve_block_order          = is_image_major_physical_layout(physical_layout)
-	                                                  ? options.image_major_spatial_order == JpegDctSpatialOrder::kZOrder
-	                                                  : options.use_z_curve_block_order;
+	table.metadata.z_curve_block_order          = options.use_z_curve_block_order;
 	table.metadata.image_count                  = images.size();
 	table.metadata.semantic_components          = dataset_component_metadata(layout.slots);
 	table.metadata.images.reserve(images.size());
@@ -726,35 +721,6 @@ JpegDctTable make_dataset_table(std::vector<DecodedImage>         images,
 		                                                          table.metadata.encoding_profiles));
 	}
 
-	if (is_image_major_physical_layout(physical_layout)) {
-		table.metadata.image_group_index.reserve(images.size());
-		for (size_t image_index = 0; image_index < images.size(); ++image_index) {
-			JpegDctImageGroupIndex group;
-			group.local_image_index = static_cast<uint32_t>(image_index);
-			group.row_start         = table.row_count;
-			for (size_t slot_index = 0; slot_index < layout.slots.size(); ++slot_index) {
-				const auto* component = layout.image_slot_components[image_index][slot_index];
-				if (component == nullptr) {
-					continue;
-				}
-				for (const auto& coordinate : make_block_order(component->metadata.width_in_blocks,
-				                                               component->metadata.height_in_blocks,
-				                                               options.image_major_spatial_order)) {
-					const auto* row = find_component_block(*component, coordinate.x, coordinate.y);
-					if (row == nullptr) {
-						throw std::runtime_error("JPEG DCT image-major writer found a hole in a component grid");
-					}
-					append_row(table, *row);
-					++group.row_count;
-				}
-			}
-			table.metadata.image_group_index.push_back(group);
-			update_peak_row_slots(table, build_stats);
-			release_image_storage(images[image_index], build_stats);
-		}
-		finalize_build_stats(table, reserved_capacities, expected_rows, build_stats);
-		return table;
-	}
 
 	for (size_t slot_index = 0; slot_index < layout.slots.size(); ++slot_index) {
 		const auto& slot = layout.slots[slot_index];

@@ -2,7 +2,7 @@
 #define FASTLENS_ADVANCED_DIRECT_DCT_PLS_HPP
 
 // Advanced training-data contract. This API intentionally does not participate
-// in <fastlens/stable.hpp> or the deprecated <fastlens/jpeg_dct.hpp> umbrella.
+// in <fastlens/stable.hpp> or the <fastlens/jpeg_dct.hpp> umbrella.
 
 #include "fastlens/config.hpp"
 

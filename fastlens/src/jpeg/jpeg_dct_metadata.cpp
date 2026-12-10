@@ -1,140 +1,14 @@
 #include "jpeg/jpeg_dct_metadata.hpp"
+#include "jpeg/jpeg_dct_container.hpp"
 #include <algorithm>
-#include <array>
-#include <cstddef>
-#include <cstdint>
 #include <fstream>
 #include <iterator>
-#include <limits>
+#include <map>
 #include <sstream>
 #include <stdexcept>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 namespace fastlens::jpeg {
 namespace {
-
-constexpr uint16_t kMetadataLayoutZigzagColumns       = 1U << 0U;
-constexpr uint16_t kMetadataLayoutLegacyZOrder        = 1U << 1U;
-constexpr uint16_t kMetadataLayoutSpatialOrderPresent = 1U << 2U;
-constexpr uint16_t kMetadataLayoutSpatialOrderShift   = 3U;
-constexpr uint16_t kMetadataLayoutSpatialOrderMask    = 3U << kMetadataLayoutSpatialOrderShift;
-constexpr uint16_t kMetadataLayoutKnownMask           = kMetadataLayoutZigzagColumns | kMetadataLayoutLegacyZOrder |
-                                              kMetadataLayoutSpatialOrderPresent | kMetadataLayoutSpatialOrderMask;
-constexpr uint16_t kRaggedValidationModeOnDiskId = 2;
-
-uint16_t spatial_order_id(const JpegDctSpatialOrder order) {
-	switch (order) {
-	case JpegDctSpatialOrder::kRaster:
-		return 0;
-	case JpegDctSpatialOrder::kTiledRaster32:
-		return 1;
-	case JpegDctSpatialOrder::kZOrder:
-		return 2;
-	case JpegDctSpatialOrder::kTiledZ32:
-		return 3;
-	}
-	throw std::runtime_error("unknown JPEG DCT spatial order");
-}
-
-JpegDctSpatialOrder spatial_order_from_id(const uint16_t id) {
-	switch (id) {
-	case 0:
-		return JpegDctSpatialOrder::kRaster;
-	case 1:
-		return JpegDctSpatialOrder::kTiledRaster32;
-	case 2:
-		return JpegDctSpatialOrder::kZOrder;
-	case 3:
-		return JpegDctSpatialOrder::kTiledZ32;
-	default:
-		throw std::runtime_error("unknown JPEG DCT spatial order id in metadata");
-	}
-}
-
-uint16_t metadata_layout_flags(const JpegDctDatasetMetadata& metadata, const bool sectioned) {
-	uint16_t flags = 0;
-	if (metadata.zigzag_columns) {
-		flags |= kMetadataLayoutZigzagColumns;
-	}
-	if (metadata.z_curve_block_order) {
-		flags |= kMetadataLayoutLegacyZOrder;
-	}
-	if (sectioned && metadata.row_ordering == JpegDctRowOrdering::kDatasetImageMajorComponentBlockMajor) {
-		flags |= kMetadataLayoutSpatialOrderPresent;
-		flags |= static_cast<uint16_t>(spatial_order_id(metadata.image_major_spatial_order)
-		                               << kMetadataLayoutSpatialOrderShift);
-	}
-	return flags;
-}
-
-int row_ordering_id(const JpegDctRowOrdering ordering) {
-	switch (ordering) {
-	case JpegDctRowOrdering::kSingleImageComponentMajorBlockMajor:
-		return 0;
-	case JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor:
-		return 1;
-	case JpegDctRowOrdering::kDatasetImageMajorComponentBlockMajor:
-		return 2;
-	}
-	return -1;
-}
-
-JpegDctRowOrdering row_ordering_from_id(const uint16_t id) {
-	switch (id) {
-	case 0:
-		return JpegDctRowOrdering::kSingleImageComponentMajorBlockMajor;
-	case 1:
-		return JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor;
-	case 2:
-		return JpegDctRowOrdering::kDatasetImageMajorComponentBlockMajor;
-	default:
-		throw std::runtime_error("unknown JPEG DCT row ordering id in metadata");
-	}
-}
-
-uint16_t metadata_profile_id(const JpegMetadataProfile profile) {
-	switch (profile) {
-	case JpegMetadataProfile::kDctDatasetOnly:
-		return 0;
-	case JpegMetadataProfile::kReconstructableJpeg:
-		return 1;
-	case JpegMetadataProfile::kPreserveOriginalMarkers:
-		return 2;
-	}
-	return 0;
-}
-
-JpegCompressionPartitionPolicy partition_policy_from_id(const uint16_t id) {
-	switch (id) {
-	case 0:
-		return JpegCompressionPartitionPolicy::kBySemanticSlot;
-	case 1:
-		return JpegCompressionPartitionPolicy::kByEncodingProfile;
-	default:
-		throw std::runtime_error("unknown JPEG DCT compression partition policy id in metadata");
-	}
-}
-
-JpegDctCoefficientEncoding coefficient_encoding_from_id(const uint16_t id) {
-	switch (id) {
-	case 0:
-		return JpegDctCoefficientEncoding::kDense64FastLanes;
-	case 1:
-		return JpegDctCoefficientEncoding::kExpCrossRleI16;
-	case 2:
-		return JpegDctCoefficientEncoding::kDcDeltaDense64FastLanes;
-	case 3:
-		return JpegDctCoefficientEncoding::kDcDeltaAcSparseRle;
-	case 4:
-		return JpegDctCoefficientEncoding::kJpegLikeRunLength;
-	default:
-		throw std::runtime_error("unknown JPEG DCT coefficient encoding id in metadata");
-	}
-}
-
 class BinaryWriter {
 public:
 	explicit BinaryWriter(std::ostream& output)
@@ -242,557 +116,335 @@ private:
 	size_t               position_ = 0;
 };
 
-enum class MetadataSection : uint16_t {
-	kComponentGrid            = 1,
-	kPerImageGrid             = 2,
-	kReconstructableImageInfo = 3,
-	kOriginalMarkers          = 4,
-	kEncodingProfiles         = 5,
-	kBlockGroupIndex          = 6,
-	kImageGroupIndex          = 7,
-};
-
-template <typename Function>
-std::vector<uint8_t> build_section(Function&& function) {
-	std::ostringstream payload(std::ios::binary);
-	BinaryWriter       writer(payload);
+template <class Function>
+std::vector<uint8_t> build_bytes(Function function) {
+	std::ostringstream out(std::ios::binary);
+	BinaryWriter       writer(out);
 	function(writer);
-	const auto string = payload.str();
-	return {string.begin(), string.end()};
+	const auto bytes = out.str();
+	return {bytes.begin(), bytes.end()};
 }
-
-void write_section(BinaryWriter& writer, const MetadataSection id, const std::vector<uint8_t>& payload) {
-	writer.u16(static_cast<uint16_t>(id));
-	writer.u64(static_cast<uint64_t>(payload.size()));
-	writer.bytes(payload.data(), payload.size());
+void section(BinaryWriter& writer, uint16_t id, const std::vector<uint8_t>& bytes) {
+	writer.u16(id);
+	writer.u64(bytes.size());
+	writer.bytes(bytes.data(), bytes.size());
 }
-
-std::vector<uint8_t> read_binary_file(const std::filesystem::path& path) {
-	std::ifstream input(path, std::ios::binary);
-	if (!input) {
-		throw std::runtime_error("failed to open binary file: " + path.string());
-	}
-	return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+void write_binary_file(const std::filesystem::path& path, const std::vector<uint8_t>& bytes) {
+	std::ofstream out(path, std::ios::binary);
+	out.exceptions(std::ios::failbit | std::ios::badbit);
+	out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 }
-
-void expect_magic(BinaryReader& reader, const std::array<uint8_t, 8>& expected, const char* label) {
-	for (const auto byte : expected) {
-		if (reader.u8() != byte) {
-			throw std::runtime_error(std::string("invalid ") + label + " magic");
-		}
-	}
+uint64_t fingerprint(const std::array<uint16_t, 64>& values) {
+	uint64_t value = 1469598103934665603ULL;
+	for (auto v : values)
+		for (unsigned shift : {0U, 8U})
+			value = (value ^ ((v >> shift) & 255U)) * 1099511628211ULL;
+	return value;
 }
-
-const std::vector<JpegComponentMetadata>* legacy_metadata_components(const JpegDctDatasetMetadata& metadata) {
-	if (!metadata.images.empty()) {
-		return &metadata.images.front().components;
-	}
-	return metadata.semantic_components.empty() ? nullptr : &metadata.semantic_components;
-}
-
 } // namespace
 
-void write_jpeg_dct_metadata(const JpegDctDatasetMetadata& metadata, const std::filesystem::path& output_path) {
-	std::ofstream output(output_path, std::ios::binary);
-	if (!output) {
-		throw std::runtime_error("failed to open JPEG DCT metadata output: " + output_path.string());
-	}
-	const auto*   components      = legacy_metadata_components(metadata);
-	const auto    component_count = components == nullptr ? 0 : components->size();
-	BinaryWriter  writer(output);
-	const uint8_t magic[8] {'G', 'J', 'D', 'C', 'T', 'M', 'D', '1'};
-	writer.bytes(magic, sizeof(magic));
-	writer.u16(1);
-	writer.u16(static_cast<uint16_t>(row_ordering_id(metadata.row_ordering)));
-	writer.u16(kRaggedValidationModeOnDiskId);
-	writer.u16(metadata_layout_flags(metadata, false));
-	writer.u64(static_cast<uint64_t>(metadata.image_count));
-	writer.u32(static_cast<uint32_t>(component_count));
-	for (size_t index = 0; index < component_count; ++index) {
-		const auto& component = (*components)[index];
-		writer.u32(static_cast<uint32_t>(component.component_index));
-		writer.i32(component.component_id);
-		writer.u32(component.width_in_blocks);
-		writer.u32(component.height_in_blocks);
-		writer.u32(component.padded_width_in_blocks);
-		writer.u32(component.padded_height_in_blocks);
-		writer.i32(component.h_samp_factor);
-		writer.i32(component.v_samp_factor);
-	}
-	const bool has_image_records =
-	    metadata.row_ordering == JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor ||
-	    metadata.row_ordering == JpegDctRowOrdering::kDatasetImageMajorComponentBlockMajor;
-	writer.u8(has_image_records ? 1U : 0U);
-	if (has_image_records) {
-		for (const auto& image : metadata.images) {
-			for (const auto& component : image.components) {
-				writer.u8(component.present ? 1U : 0U);
-				writer.u32(component.width_in_blocks);
-				writer.u32(component.height_in_blocks);
-			}
-		}
-	}
+std::vector<uint8_t> detail::serialize_jpeg_dct_metadata(const JpegDctDatasetMetadata&       metadata,
+                                                         const JpegDctMetadataWriterOptions& options) {
+	if (metadata.row_ordering != JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor ||
+	    metadata.images.size() != metadata.image_count || metadata.semantic_components.empty())
+		throw std::runtime_error("release v1 requires complete block-major JPEG configuration");
+	const auto                                   slots = static_cast<uint32_t>(metadata.semantic_components.size());
+	std::map<std::array<uint16_t, 64>, uint32_t> ids;
+	std::vector<std::array<uint16_t, 64>>        matrices;
+	std::vector<uint64_t>                        fingerprints;
+	const auto                                   intern = [&](const auto& values, uint64_t hash) {
+        auto [it, inserted] = ids.emplace(values, static_cast<uint32_t>(ids.size()));
+        if (inserted) {
+            matrices.push_back(values);
+            fingerprints.push_back(hash);
+        }
+        return it->second;
+	};
+	std::vector<uint32_t> profile_matrices;
+	for (const auto& profile : metadata.encoding_profiles)
+		profile_matrices.push_back(intern(profile.quant_table_values, profile.quant_table_fingerprint));
+	if (options.profile != JpegMetadataProfile::kDctDatasetOnly)
+		for (const auto& image : metadata.images)
+			for (const auto& table : image.quant_tables)
+				intern(table.values, fingerprint(table.values));
+	return build_bytes([&](BinaryWriter& writer) {
+		writer.bytes(reinterpret_cast<const uint8_t*>("GJDCTMD1"), 8);
+		writer.u16(1);
+		writer.u16(static_cast<uint16_t>(options.profile));
+		writer.u16(1);
+		writer.u16(2);
+		writer.u16(static_cast<uint16_t>((metadata.zigzag_columns ? 1 : 0) | (metadata.z_curve_block_order ? 2 : 0)));
+		writer.u64(metadata.image_count);
+		writer.u32(slots);
+		writer.u32(static_cast<uint32_t>(metadata.encoding_profiles.size()));
+		writer.u16(static_cast<uint16_t>(metadata.compression_partition_policy));
+		writer.u16(static_cast<uint16_t>(metadata.coefficient_encoding));
+		section(writer, 1, build_bytes([&](BinaryWriter& out) {
+			        for (const auto& c : metadata.semantic_components) {
+				        out.u32(c.semantic_slot_id);
+				        out.u32(static_cast<uint32_t>(c.component_index));
+				        out.i32(c.component_id);
+				        out.u32(c.width_in_blocks);
+				        out.u32(c.height_in_blocks);
+				        out.u32(c.padded_width_in_blocks);
+				        out.u32(c.padded_height_in_blocks);
+			        }
+		        }));
+		section(writer, 2, build_bytes([&](BinaryWriter& out) {
+			        out.u32(static_cast<uint32_t>(matrices.size()));
+			        for (size_t i = 0; i < metadata.encoding_profiles.size(); ++i) {
+				        const auto& p = metadata.encoding_profiles[i];
+				        out.u32(p.profile_id);
+				        out.i32(p.h_samp_factor);
+				        out.i32(p.v_samp_factor);
+				        out.i32(p.quant_tbl_no);
+				        out.u32(profile_matrices[i]);
+			        }
+			        for (size_t i = 0; i < matrices.size(); ++i) {
+				        out.u64(fingerprints[i]);
+				        for (const auto value : matrices[i])
+					        out.u16(value);
+			        }
+		        }));
+		section(writer, 3, build_bytes([&](BinaryWriter& out) {
+			        for (const auto& image : metadata.images) {
+				        if (image.components.size() != slots)
+					        throw std::runtime_error("JPEG semantic slot count");
+				        out.u32(image.image_width);
+				        out.u32(image.image_height);
+				        out.u8(image.data_precision);
+				        out.i32(image.jpeg_color_space);
+				        out.u32(image.warning_count);
+				        for (const auto& c : image.components) {
+					        out.u8(c.present ? 1 : 0);
+					        out.u32(c.semantic_slot_id);
+					        out.u32(static_cast<uint32_t>(c.local_component_index));
+					        out.i32(c.component_id);
+					        out.u32(c.width_in_blocks);
+					        out.u32(c.height_in_blocks);
+					        out.u32(c.encoding_profile_id);
+				        }
+			        }
+		        }));
+		if (options.profile != JpegMetadataProfile::kDctDatasetOnly)
+			section(writer, 4, build_bytes([&](BinaryWriter& out) {
+				        out.u8(1);
+				        out.u64(metadata.image_count);
+				        for (const auto& image : metadata.images) {
+					        out.u32(static_cast<uint32_t>(image.quant_tables.size()));
+					        for (const auto& table : image.quant_tables) {
+						        out.u8(table.table_id);
+						        out.u32(ids.at(table.values));
+					        }
+				        }
+			        }));
+		if (options.profile == JpegMetadataProfile::kPreserveOriginalMarkers)
+			section(writer, 5, build_bytes([&](BinaryWriter& out) {
+				        out.u64(metadata.image_count);
+				        for (const auto& image : metadata.images) {
+					        out.u32(static_cast<uint32_t>(image.markers.size()));
+					        for (const auto& marker : image.markers) {
+						        out.u8(marker.marker);
+						        out.u64(marker.payload.size());
+						        out.bytes(marker.payload.data(), marker.payload.size());
+					        }
+				        }
+			        }));
+	});
 }
 
-void write_jpeg_dct_metadata(const JpegDctDatasetMetadata&       metadata,
-                             const std::filesystem::path&        output_path,
-                             const JpegDctMetadataWriterOptions& options) {
-	std::ofstream output(output_path, std::ios::binary);
-	if (!output) {
-		throw std::runtime_error("failed to open JPEG DCT metadata output: " + output_path.string());
-	}
-	const auto* components = metadata.semantic_components.empty() ? nullptr : &metadata.semantic_components;
-	if (components == nullptr && !metadata.images.empty()) {
-		components = &metadata.images.front().components;
-	}
-	const auto    component_count = components == nullptr ? 0 : components->size();
-	BinaryWriter  writer(output);
-	const uint8_t magic[8] {'G', 'J', 'D', 'C', 'T', 'M', 'D', '3'};
-	writer.bytes(magic, sizeof(magic));
-	writer.u16(3);
-	writer.u16(metadata_profile_id(options.profile));
-	writer.u16(static_cast<uint16_t>(row_ordering_id(metadata.row_ordering)));
-	writer.u16(kRaggedValidationModeOnDiskId);
-	writer.u16(metadata_layout_flags(metadata, true));
-	writer.u64(static_cast<uint64_t>(metadata.image_count));
-	writer.u32(static_cast<uint32_t>(component_count));
-	writer.u32(static_cast<uint32_t>(metadata.encoding_profiles.size()));
-	writer.u16(static_cast<uint16_t>(metadata.compression_partition_policy));
-	writer.u16(static_cast<uint16_t>(metadata.coefficient_encoding));
-
-	write_section(writer, MetadataSection::kComponentGrid, build_section([&](BinaryWriter& section) {
-		              for (size_t index = 0; index < component_count; ++index) {
-			              const auto& component = (*components)[index];
-			              section.u32(component.semantic_slot_id);
-			              section.u32(static_cast<uint32_t>(component.component_index));
-			              section.i32(component.component_id);
-			              section.u32(component.width_in_blocks);
-			              section.u32(component.height_in_blocks);
-			              section.u32(component.padded_width_in_blocks);
-			              section.u32(component.padded_height_in_blocks);
-		              }
-	              }));
-	write_section(writer, MetadataSection::kEncodingProfiles, build_section([&](BinaryWriter& section) {
-		              for (const auto& profile : metadata.encoding_profiles) {
-			              section.u32(profile.profile_id);
-			              section.i32(profile.h_samp_factor);
-			              section.i32(profile.v_samp_factor);
-			              section.i32(profile.quant_tbl_no);
-			              section.u64(profile.quant_table_fingerprint);
-			              for (const auto value : profile.quant_table_values) {
-				              section.u16(value);
-			              }
-		              }
-	              }));
-	write_section(writer, MetadataSection::kBlockGroupIndex, build_section([&](BinaryWriter& section) {
-		              for (const auto& group : metadata.block_group_index) {
-			              section.u32(group.semantic_slot_id);
-			              section.u32(group.z_order_index);
-			              section.u32(group.block_x);
-			              section.u32(group.block_y);
-			              section.u64(group.row_start);
-			              section.u32(group.row_count);
-			              section.u32(group.fls_rowgroup_index);
-			              section.u32(group.row_start_in_rowgroup);
-		              }
-	              }));
-	write_section(writer, MetadataSection::kImageGroupIndex, build_section([&](BinaryWriter& section) {
-		              for (const auto& group : metadata.image_group_index) {
-			              section.u32(group.local_image_index);
-			              section.u64(group.row_start);
-			              section.u32(group.row_count);
-			              section.u32(group.fls_rowgroup_index);
-			              section.u32(group.row_start_in_rowgroup);
-		              }
-	              }));
-
-	if (!metadata.images.empty()) {
-		write_section(writer, MetadataSection::kPerImageGrid, build_section([&](BinaryWriter& section) {
-			              for (const auto& image : metadata.images) {
-				              section.u32(image.image_width);
-				              section.u32(image.image_height);
-				              section.u8(image.data_precision);
-				              section.i32(image.jpeg_color_space);
-				              section.u32(image.warning_count);
-				              for (const auto& component : image.components) {
-					              section.u8(component.present ? 1U : 0U);
-					              section.u32(component.semantic_slot_id);
-					              section.u32(static_cast<uint32_t>(component.local_component_index));
-					              section.i32(component.component_id);
-					              section.u32(component.width_in_blocks);
-					              section.u32(component.height_in_blocks);
-					              section.u32(component.encoding_profile_id);
-				              }
-			              }
-		              }));
-	}
-
-	if (options.profile == JpegMetadataProfile::kReconstructableJpeg ||
-	    options.profile == JpegMetadataProfile::kPreserveOriginalMarkers) {
-		write_section(writer, MetadataSection::kReconstructableImageInfo, build_section([&](BinaryWriter& section) {
-			              section.u64(static_cast<uint64_t>(metadata.images.size()));
-			              for (const auto& image : metadata.images) {
-				              section.u32(image.image_width);
-				              section.u32(image.image_height);
-				              section.u8(image.data_precision);
-				              section.i32(image.jpeg_color_space);
-				              section.u32(static_cast<uint32_t>(image.quant_tables.size()));
-				              for (const auto& table : image.quant_tables) {
-					              section.u8(table.table_id);
-					              for (const auto value : table.values) {
-						              section.u16(value);
-					              }
-				              }
-			              }
-		              }));
-	}
-	if (options.profile == JpegMetadataProfile::kPreserveOriginalMarkers) {
-		write_section(writer, MetadataSection::kOriginalMarkers, build_section([&](BinaryWriter& section) {
-			              section.u64(static_cast<uint64_t>(metadata.images.size()));
-			              for (const auto& image : metadata.images) {
-				              section.u32(static_cast<uint32_t>(image.markers.size()));
-				              for (const auto& marker : image.markers) {
-					              section.u8(marker.marker);
-					              section.u64(static_cast<uint64_t>(marker.payload.size()));
-					              section.bytes(marker.payload.data(), marker.payload.size());
-				              }
-			              }
-		              }));
-	}
+void write_jpeg_dct_shard_manifest(const JpegDctShardManifest& manifest, const std::filesystem::path& path) {
+	write_binary_file(path, build_bytes([&](BinaryWriter& writer) {
+		                  writer.bytes(reinterpret_cast<const uint8_t*>("FLXMAN01"), 8);
+		                  writer.u32(static_cast<uint32_t>(manifest.shards.size()));
+		                  writer.u64(manifest.image_count);
+		                  writer.bytes(manifest.source_order_sha256.data(), manifest.source_order_sha256.size());
+		                  uint64_t next = 0;
+		                  for (size_t i = 0; i < manifest.shards.size(); ++i) {
+			                  const auto& entry = manifest.shards[i];
+			                  if (entry.shard_id != i || entry.first_global_image_index != next || !entry.image_count)
+				                  throw std::runtime_error("release v1 manifest image ranges");
+			                  writer.u32(entry.shard_id);
+			                  writer.u64(next);
+			                  writer.u32(entry.image_count);
+			                  writer.u64(entry.fls_file_size);
+			                  writer.u64(entry.geometry_file_size);
+			                  next += entry.image_count;
+		                  }
+		                  if (next != manifest.image_count || !next)
+			                  throw std::runtime_error("release v1 manifest image count");
+	                  }));
 }
 
-void write_jpeg_dct_shard_manifest(const JpegDctShardManifest& manifest, const std::filesystem::path& output_path) {
-	std::ofstream output(output_path, std::ios::binary);
-	if (!output) {
-		throw std::runtime_error("failed to open JPEG DCT shard manifest output: " + output_path.string());
-	}
-	BinaryWriter  writer(output);
-	const uint8_t magic[8] {'G', 'J', 'D', 'C', 'T', 'S', 'H', '1'};
-	writer.bytes(magic, sizeof(magic));
-	writer.u32(manifest.version);
-	writer.u16(kRaggedValidationModeOnDiskId);
-	writer.u32(manifest.rowgroup_vectors);
-	writer.u32(manifest.rowgroups_per_shard);
-	writer.u64(manifest.image_count);
-	writer.u32(static_cast<uint32_t>(manifest.shards.size()));
-	for (const auto& shard : manifest.shards) {
-		writer.u32(shard.shard_id);
-		writer.u64(shard.first_global_image_index);
-		writer.u32(shard.image_count);
-		writer.u64(shard.real_row_count);
-		writer.u64(shard.padding_row_count);
-		writer.u64(shard.physical_row_count);
-		writer.u32(shard.rowgroup_count);
-		writer.u32(shard.block_group_count);
-		writer.u64(shard.fls_file_size);
-		writer.u64(shard.metadata_file_size);
-		writer.string(shard.fls_file_name);
-		writer.string(shard.metadata_file_name);
-	}
-	if (manifest.version == 3U && !manifest.descriptor_kind.empty()) {
-		const uint8_t extension_magic[8] {'G', 'J', 'D', 'C', 'C', 'V', '3', '1'};
-		writer.bytes(extension_magic, sizeof(extension_magic));
-		writer.string(manifest.physical_layout);
-		writer.string(manifest.descriptor_kind);
-		writer.u32(manifest.vector_size);
-		writer.string(manifest.spatial_order_name);
-		writer.u16(spatial_order_id(manifest.spatial_order));
-		writer.u32(static_cast<uint32_t>(manifest.shards.size()));
-		for (const auto& shard : manifest.shards) {
-			writer.u32(shard.shard_id);
-			writer.u64(shard.payload_size);
-			writer.u64(shard.payload_crc64);
-			writer.u64(shard.compact_descriptor_size);
-			writer.u64(shard.source_descriptor_size);
-		}
-	}
+JpegDctShardManifest detail::read_jpeg_dct_shard_manifest_file(const std::filesystem::path& path) {
+	return read_container_manifest(path);
 }
-
-namespace detail {
-namespace {
-
-void validate_manifest_member(const std::filesystem::path& root,
-                              const std::string&           member,
-                              const std::string_view       label) {
-	const std::filesystem::path relative(member);
-	if (relative.empty() || relative.is_absolute() ||
-	    std::any_of(relative.begin(), relative.end(), [](const auto& component) { return component == ".."; })) {
-		throw std::runtime_error("JPEG DCT manifest contains an unsafe " + std::string(label) + " path");
-	}
-	const auto dataset_root   = root.empty() ? std::filesystem::current_path() : root;
-	const auto canonical_root = std::filesystem::weakly_canonical(dataset_root);
-	const auto candidate      = std::filesystem::weakly_canonical(dataset_root / relative);
-	auto       root_it        = canonical_root.begin();
-	auto       path_it        = candidate.begin();
-	for (; root_it != canonical_root.end() && path_it != candidate.end(); ++root_it, ++path_it) {
-		if (*root_it != *path_it) {
-			throw std::runtime_error("JPEG DCT manifest " + std::string(label) + " escapes the dataset root");
-		}
-	}
-	if (root_it != canonical_root.end()) {
-		throw std::runtime_error("JPEG DCT manifest " + std::string(label) + " escapes the dataset root");
-	}
+JpegDctShardManifest read_jpeg_dct_shard_manifest(const std::filesystem::path& path) {
+	return detail::read_container_manifest(path);
 }
-
-} // namespace
-
-JpegDctShardManifest read_jpeg_dct_shard_manifest_file(const std::filesystem::path& path) {
-	BinaryReader reader(read_binary_file(path));
-	expect_magic(reader, {'G', 'J', 'D', 'C', 'T', 'S', 'H', '1'}, "JPEG DCT shard manifest");
-	JpegDctShardManifest manifest;
-	manifest.version = reader.u32();
-	static_cast<void>(reader.u16());
-	manifest.rowgroup_vectors    = reader.u32();
-	manifest.rowgroups_per_shard = reader.u32();
-	manifest.image_count         = reader.u64();
-	const auto shard_count       = reader.u32();
-	manifest.shards.reserve(shard_count);
-	for (uint32_t index = 0; index < shard_count; ++index) {
-		JpegDctShardManifestEntry entry;
-		entry.shard_id                 = reader.u32();
-		entry.first_global_image_index = reader.u64();
-		entry.image_count              = reader.u32();
-		entry.real_row_count           = reader.u64();
-		entry.padding_row_count        = reader.u64();
-		entry.physical_row_count       = reader.u64();
-		entry.rowgroup_count           = reader.u32();
-		entry.block_group_count        = reader.u32();
-		entry.fls_file_size            = reader.u64();
-		entry.metadata_file_size       = reader.u64();
-		entry.fls_file_name            = reader.string();
-		entry.metadata_file_name       = reader.string();
-		validate_manifest_member(path.parent_path(), entry.fls_file_name, "partition");
-		validate_manifest_member(path.parent_path(), entry.metadata_file_name, "metadata");
-		manifest.shards.push_back(std::move(entry));
-	}
-	if (!reader.eof()) {
-		expect_magic(reader, {'G', 'J', 'D', 'C', 'C', 'V', '3', '1'}, "JPEG DCT Compact v3 extension");
-		manifest.physical_layout = reader.string();
-		manifest.descriptor_kind = reader.string();
-		manifest.vector_size     = reader.u32();
-		manifest.spatial_order_name = reader.string();
-		manifest.spatial_order   = spatial_order_from_id(reader.u16());
-		const auto extension_shard_count = reader.u32();
-		if (extension_shard_count != manifest.shards.size()) {
-			throw std::runtime_error("JPEG DCT Compact v3 extension shard count mismatch");
-		}
-		for (uint32_t index = 0U; index < extension_shard_count; ++index) {
-			const auto shard_id = reader.u32();
-			if (shard_id != manifest.shards[index].shard_id) {
-				throw std::runtime_error("JPEG DCT Compact v3 extension shard id mismatch");
-			}
-			auto& shard                     = manifest.shards[index];
-			shard.payload_size              = reader.u64();
-			shard.payload_crc64             = reader.u64();
-			shard.compact_descriptor_size   = reader.u64();
-			shard.source_descriptor_size    = reader.u64();
-		}
-		if (!reader.eof()) {
-			throw std::runtime_error("JPEG DCT Compact v3 extension has trailing bytes");
-		}
-	}
-	// Manifest v1/v2 predate the explicit layout string carried by the v3
-	// extension. Normalize their version-defined layouts at the reader boundary
-	// so consumers cannot accidentally treat an empty legacy field as an
-	// unknown or different physical layout.
-	if (manifest.version == 1U && manifest.physical_layout.empty()) {
-		manifest.physical_layout = "dct-major/spatial-major-image-minor";
-	} else if (manifest.version == 2U && manifest.physical_layout.empty()) {
-		manifest.physical_layout = "image-major";
-	}
-	return manifest;
+JpegDctDatasetMetadata detail::read_jpeg_dct_metadata_file(const std::filesystem::path& path) {
+	return read_container_metadata(path);
 }
-
-JpegDctDatasetMetadata read_jpeg_dct_metadata_file(const std::filesystem::path& path) {
-	BinaryReader reader(read_binary_file(path));
-	expect_magic(reader, {'G', 'J', 'D', 'C', 'T', 'M', 'D', '3'}, "JPEG DCT metadata");
+JpegDctDatasetMetadata detail::read_jpeg_dct_metadata_bytes(std::vector<uint8_t> bytes) {
+	BinaryReader reader(std::move(bytes));
+	for (const char c : std::string("GJDCTMD1"))
+		if (reader.u8() != static_cast<uint8_t>(c))
+			throw std::runtime_error("unsupported JPEG configuration magic; release v1 required");
+	if (reader.u16() != 1)
+		throw std::runtime_error("unsupported JPEG configuration version");
+	const auto profile = reader.u16();
+	if (profile > 2 || reader.u16() != 1 || reader.u16() != 2)
+		throw std::runtime_error("JPEG configuration contract");
+	const auto flags = reader.u16();
+	if (flags & ~3U)
+		throw std::runtime_error("JPEG layout flags");
 	JpegDctDatasetMetadata metadata;
-	if (reader.u16() != 3U) {
-		throw std::runtime_error("unsupported JPEG DCT metadata version");
-	}
-	static_cast<void>(reader.u16());
-	metadata.row_ordering = row_ordering_from_id(reader.u16());
-	static_cast<void>(reader.u16());
-	const auto layout_flags = reader.u16();
-	if ((layout_flags & ~kMetadataLayoutKnownMask) != 0) {
-		throw std::runtime_error("JPEG DCT metadata contains unknown layout flags");
-	}
-	metadata.zigzag_columns      = (layout_flags & kMetadataLayoutZigzagColumns) != 0;
-	metadata.z_curve_block_order = (layout_flags & kMetadataLayoutLegacyZOrder) != 0;
-	if ((layout_flags & kMetadataLayoutSpatialOrderPresent) != 0) {
-		if (metadata.row_ordering != JpegDctRowOrdering::kDatasetImageMajorComponentBlockMajor) {
-			throw std::runtime_error("JPEG DCT spatial order flag is only valid for image-major metadata");
-		}
-		metadata.image_major_spatial_order = spatial_order_from_id(static_cast<uint16_t>(
-		    (layout_flags & kMetadataLayoutSpatialOrderMask) >> kMetadataLayoutSpatialOrderShift));
-	} else if (metadata.row_ordering == JpegDctRowOrdering::kDatasetImageMajorComponentBlockMajor) {
-		metadata.image_major_spatial_order = JpegDctSpatialOrder::kRaster;
-	}
-	metadata.image_count                  = reader.u64();
-	const auto component_count            = reader.u32();
-	const auto profile_count              = reader.u32();
-	metadata.compression_partition_policy = partition_policy_from_id(reader.u16());
-	metadata.coefficient_encoding         = coefficient_encoding_from_id(reader.u16());
-	metadata.encoding_profiles.reserve(profile_count);
-
+	metadata.row_ordering        = JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor;
+	metadata.zigzag_columns      = flags & 1;
+	metadata.z_curve_block_order = flags & 2;
+	metadata.image_count         = reader.u64();
+	const auto slots = reader.u32(), profiles = reader.u32();
+	const auto policy = reader.u16(), encoding = reader.u16();
+	if (policy > 1 || encoding > 4 || metadata.image_count > 65535 || slots > 16)
+		throw std::runtime_error("JPEG configuration counts or encoding");
+	metadata.compression_partition_policy = static_cast<JpegCompressionPartitionPolicy>(policy);
+	metadata.coefficient_encoding         = static_cast<JpegDctCoefficientEncoding>(encoding);
+	std::vector<JpegQuantTableMetadata> matrices;
+	std::vector<uint64_t>               fingerprints;
+	std::map<uint32_t, size_t>          profile_ids;
+	uint16_t                            previous = 0;
+	unsigned                            present  = 0;
 	while (!reader.eof()) {
-		const auto section_id   = static_cast<MetadataSection>(reader.u16());
-		const auto payload_size = reader.u64();
-		if (payload_size > std::numeric_limits<size_t>::max()) {
-			throw std::runtime_error("JPEG DCT metadata section is too large");
-		}
-		BinaryReader section(reader.bytes(static_cast<size_t>(payload_size)));
-		switch (section_id) {
-		case MetadataSection::kComponentGrid:
-			while (!section.eof()) {
-				JpegComponentMetadata component;
-				component.semantic_slot_id        = section.u32();
-				component.component_index         = section.u32();
-				component.component_id            = section.i32();
-				component.width_in_blocks         = section.u32();
-				component.height_in_blocks        = section.u32();
-				component.padded_width_in_blocks  = section.u32();
-				component.padded_height_in_blocks = section.u32();
-				metadata.semantic_components.push_back(component);
+		const auto tag    = reader.u16();
+		const auto length = reader.u64();
+		if (tag <= previous || tag > 5 || !tag || length > reader.remaining())
+			throw std::runtime_error("JPEG section directory");
+		previous = tag;
+		present |= 1U << tag;
+		BinaryReader section(reader.bytes(static_cast<size_t>(length)));
+		if (tag == 1) {
+			if (length != uint64_t(slots) * 28)
+				throw std::runtime_error("JPEG component grid size");
+			for (uint32_t i = 0; i < slots; ++i) {
+				JpegComponentMetadata c;
+				c.semantic_slot_id        = section.u32();
+				c.component_index         = section.u32();
+				c.component_id            = section.i32();
+				c.width_in_blocks         = section.u32();
+				c.height_in_blocks        = section.u32();
+				c.padded_width_in_blocks  = section.u32();
+				c.padded_height_in_blocks = section.u32();
+				metadata.semantic_components.push_back(c);
 			}
-			break;
-		case MetadataSection::kPerImageGrid:
-			metadata.images.reserve(metadata.image_count);
-			for (uint64_t image_index = 0; image_index < metadata.image_count; ++image_index) {
+		} else if (tag == 2) {
+			const auto count = section.u32();
+			if (length != 4ULL + uint64_t(profiles) * 20 + uint64_t(count) * 136)
+				throw std::runtime_error("JPEG matrix dictionary size");
+			std::vector<uint32_t> refs;
+			for (uint32_t i = 0; i < profiles; ++i) {
+				JpegEncodingProfileMetadata p;
+				p.profile_id    = section.u32();
+				p.h_samp_factor = section.i32();
+				p.v_samp_factor = section.i32();
+				p.quant_tbl_no  = section.i32();
+				refs.push_back(section.u32());
+				if (!profile_ids.emplace(p.profile_id, metadata.encoding_profiles.size()).second)
+					throw std::runtime_error("duplicate JPEG profile ID");
+				metadata.encoding_profiles.push_back(p);
+			}
+			for (uint32_t i = 0; i < count; ++i) {
+				fingerprints.push_back(section.u64());
+				JpegQuantTableMetadata q;
+				for (auto& value : q.values)
+					value = section.u16();
+				matrices.push_back(q);
+			}
+			for (size_t i = 0; i < refs.size(); ++i) {
+				if (refs[i] >= matrices.size())
+					throw std::runtime_error("JPEG profile matrix reference");
+				metadata.encoding_profiles[i].quant_table_values      = matrices[refs[i]].values;
+				metadata.encoding_profiles[i].quant_table_fingerprint = fingerprints[refs[i]];
+			}
+		} else if (tag == 3) {
+			if (length != metadata.image_count * (17ULL + uint64_t(slots) * 25))
+				throw std::runtime_error("JPEG image grid size");
+			for (uint64_t i = 0; i < metadata.image_count; ++i) {
 				JpegImageMetadata image;
 				image.image_width      = section.u32();
 				image.image_height     = section.u32();
 				image.data_precision   = section.u8();
 				image.jpeg_color_space = section.i32();
 				image.warning_count    = section.u32();
-				image.components.reserve(component_count);
-				for (uint32_t component_index = 0; component_index < component_count; ++component_index) {
-					JpegComponentMetadata component;
-					component.present               = section.u8() != 0;
-					component.semantic_slot_id      = section.u32();
-					component.local_component_index = section.u32();
-					component.component_id          = section.i32();
-					component.width_in_blocks       = section.u32();
-					component.height_in_blocks      = section.u32();
-					component.encoding_profile_id   = section.u32();
-					image.components.push_back(component);
+				for (uint32_t j = 0; j < slots; ++j) {
+					JpegComponentMetadata c;
+					c.present               = section.u8() != 0;
+					c.semantic_slot_id      = section.u32();
+					c.local_component_index = section.u32();
+					c.component_id          = section.i32();
+					c.width_in_blocks       = section.u32();
+					c.height_in_blocks      = section.u32();
+					c.encoding_profile_id   = section.u32();
+					if (c.encoding_profile_id != UINT32_MAX) {
+						const auto& p   = metadata.encoding_profiles.at(profile_ids.at(c.encoding_profile_id));
+						c.h_samp_factor = p.h_samp_factor;
+						c.v_samp_factor = p.v_samp_factor;
+						c.quant_tbl_no  = p.quant_tbl_no;
+						c.quant_table_fingerprint = p.quant_table_fingerprint;
+					}
+					image.components.push_back(c);
 				}
 				metadata.images.push_back(std::move(image));
 			}
-			break;
-		case MetadataSection::kBlockGroupIndex:
-			while (!section.eof()) {
-				JpegDctBlockGroupIndex group;
-				group.semantic_slot_id = section.u32();
-				group.z_order_index    = section.u32();
-				group.block_x          = section.u32();
-				group.block_y          = section.u32();
-				group.row_start        = section.u64();
-				group.row_count        = section.u32();
-				if (section.remaining() >= 8) {
-					group.fls_rowgroup_index    = section.u32();
-					group.row_start_in_rowgroup = section.u32();
-				}
-				metadata.block_group_index.push_back(group);
-			}
-			break;
-		case MetadataSection::kImageGroupIndex:
-			while (!section.eof()) {
-				JpegDctImageGroupIndex group;
-				group.local_image_index     = section.u32();
-				group.row_start             = section.u64();
-				group.row_count             = section.u32();
-				group.fls_rowgroup_index    = section.u32();
-				group.row_start_in_rowgroup = section.u32();
-				metadata.image_group_index.push_back(group);
-			}
-			break;
-		case MetadataSection::kEncodingProfiles:
-			while (!section.eof()) {
-				JpegEncodingProfileMetadata profile;
-				profile.profile_id              = section.u32();
-				profile.h_samp_factor           = section.i32();
-				profile.v_samp_factor           = section.i32();
-				profile.quant_tbl_no            = section.i32();
-				profile.quant_table_fingerprint = section.u64();
-				for (auto& value : profile.quant_table_values) {
-					value = section.u16();
-				}
-				metadata.encoding_profiles.push_back(profile);
-			}
-			break;
-		case MetadataSection::kReconstructableImageInfo: {
-			const auto image_count = section.u64();
-			if (image_count != metadata.image_count) {
-				throw std::runtime_error("JPEG DCT reconstructable metadata image count mismatch");
-			}
-			if (metadata.images.empty()) {
-				metadata.images.resize(static_cast<size_t>(metadata.image_count));
-			}
-			for (uint64_t image_index = 0; image_index < image_count; ++image_index) {
-				auto& image                  = metadata.images.at(static_cast<size_t>(image_index));
-				image.image_width            = section.u32();
-				image.image_height           = section.u32();
-				image.data_precision         = section.u8();
-				image.jpeg_color_space       = section.i32();
-				const auto quant_table_count = section.u32();
-				image.quant_tables.clear();
-				image.quant_tables.reserve(quant_table_count);
-				for (uint32_t table_index = 0; table_index < quant_table_count; ++table_index) {
-					JpegQuantTableMetadata table;
-					table.table_id = section.u8();
-					for (auto& value : table.values) {
-						value = section.u16();
-					}
-					image.quant_tables.push_back(table);
+		} else if (tag == 4) {
+			if (section.u8() != 1 || section.u64() != metadata.image_count ||
+			    metadata.images.size() != metadata.image_count)
+				throw std::runtime_error("JPEG reconstruction mode or image count");
+			for (auto& image : metadata.images) {
+				const auto count = section.u32();
+				for (uint32_t i = 0; i < count; ++i) {
+					const auto table = section.u8();
+					const auto id    = section.u32();
+					if (id >= matrices.size())
+						throw std::runtime_error("JPEG reconstruction matrix reference");
+					auto q     = matrices[id];
+					q.table_id = table;
+					image.quant_tables.push_back(q);
 				}
 			}
-			break;
+		} else {
+			if (section.u64() != metadata.image_count || metadata.images.size() != metadata.image_count)
+				throw std::runtime_error("JPEG marker image count");
+			for (auto& image : metadata.images) {
+				const auto count = section.u32();
+				for (uint32_t i = 0; i < count; ++i) {
+					JpegMarkerMetadata marker;
+					marker.marker   = section.u8();
+					const auto size = section.u64();
+					if (size > section.remaining())
+						throw std::runtime_error("JPEG marker length");
+					marker.payload = section.bytes(static_cast<size_t>(size));
+					image.markers.push_back(std::move(marker));
+				}
+			}
 		}
-		case MetadataSection::kOriginalMarkers:
-			break;
-		}
+		if (!section.eof())
+			throw std::runtime_error("JPEG section trailing bytes");
 	}
-
-	for (auto& image : metadata.images) {
-		for (auto& component : image.components) {
-			if (component.encoding_profile_id == std::numeric_limits<uint32_t>::max()) {
+	if ((present & 14U) != 14U || (profile && !(present & 16U)) || (profile == 2 && !(present & 32U)))
+		throw std::runtime_error("missing required JPEG configuration section");
+	for (auto& image : metadata.images)
+		for (const auto& c : image.components) {
+			if (c.encoding_profile_id == UINT32_MAX || c.quant_tbl_no < 0 || c.quant_tbl_no > 255)
 				continue;
-			}
-			const auto profile = std::find_if(metadata.encoding_profiles.begin(),
-			                                  metadata.encoding_profiles.end(),
-			                                  [&](const JpegEncodingProfileMetadata& candidate) {
-				                                  return candidate.profile_id == component.encoding_profile_id;
-			                                  });
-			if (profile == metadata.encoding_profiles.end()) {
-				continue;
-			}
-			component.h_samp_factor           = profile->h_samp_factor;
-			component.v_samp_factor           = profile->v_samp_factor;
-			component.quant_tbl_no            = profile->quant_tbl_no;
-			component.quant_table_fingerprint = profile->quant_table_fingerprint;
-			if (profile->quant_tbl_no < 0 || profile->quant_tbl_no > std::numeric_limits<uint8_t>::max()) {
-				continue;
-			}
-			const auto table_id = static_cast<uint8_t>(profile->quant_tbl_no);
-			const auto table    = std::find_if(image.quant_tables.begin(),
-                                            image.quant_tables.end(),
-                                            [&](const auto& value) { return value.table_id == table_id; });
-			if (table == image.quant_tables.end()) {
-				JpegQuantTableMetadata new_table;
-				new_table.table_id = table_id;
-				new_table.values   = profile->quant_table_values;
-				image.quant_tables.push_back(new_table);
+			if (std::none_of(image.quant_tables.begin(), image.quant_tables.end(), [&](const auto& q) {
+				    return q.table_id == c.quant_tbl_no;
+			    })) {
+				JpegQuantTableMetadata q;
+				q.table_id = static_cast<uint8_t>(c.quant_tbl_no);
+				q.values   = metadata.encoding_profiles.at(profile_ids.at(c.encoding_profile_id)).quant_table_values;
+				image.quant_tables.push_back(q);
 			}
 		}
-	}
 	return metadata;
 }
-
-} // namespace detail
-
-JpegDctShardManifest read_jpeg_dct_shard_manifest(const std::filesystem::path& path) {
-	return detail::read_jpeg_dct_shard_manifest_file(path);
-}
-
 } // namespace fastlens::jpeg

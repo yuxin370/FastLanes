@@ -67,27 +67,31 @@ struct BuildResult {
 	JpegDctTableBuildStats stats;
 	size_t                 row_count         = 0;
 	size_t                 minimum_capacity  = 0;
-	size_t                 image_group_count = 0;
+	size_t                 block_group_count = 0;
 	int16_t                first_coefficient = 0;
 	int16_t                last_coefficient  = 0;
 };
 
-BuildResult build_image_major_shard(const size_t    image_count,
+BuildResult build_block_major_shard(const size_t    image_count,
                                     const size_t    blocks_per_image,
                                     std::barrier<>* build_barrier = nullptr) {
 	fastlens::jpeg::JpegDctReaderOptions options;
-	options.image_major_spatial_order = fastlens::jpeg::JpegDctSpatialOrder::kRaster;
+	options.use_z_curve_block_order = false;
 
 	auto images = make_synthetic_shard(image_count, blocks_per_image);
 	if (build_barrier != nullptr) {
 		build_barrier->arrive_and_wait();
 	}
 	BuildResult result;
-	auto        table = fastlens::jpeg::detail::make_dataset_table(
-        std::move(images), options, nullptr, fastlens::jpeg::JpegDctPhysicalLayout::kImageMajor, &result.stats);
+	auto        table =
+	    fastlens::jpeg::detail::make_dataset_table(std::move(images),
+	                                               options,
+	                                               nullptr,
+	                                               fastlens::jpeg::JpegDctPhysicalLayout::kSpatialMajorImageMinor,
+	                                               &result.stats);
 	result.row_count         = table.row_count;
 	result.minimum_capacity  = table.columns.front().capacity();
-	result.image_group_count = table.metadata.image_group_index.size();
+	result.block_group_count = table.metadata.block_group_index.size();
 	for (const auto& column : table.columns) {
 		result.minimum_capacity = std::min(result.minimum_capacity, column.capacity());
 	}
@@ -109,18 +113,18 @@ void expect_exact_preallocation_and_early_release(const BuildResult& result,
 	EXPECT_EQ(result.stats.remaining_decoded_rows, 0U);
 	EXPECT_EQ(result.stats.column_capacity_growths, 0U);
 	EXPECT_GE(result.minimum_capacity, expected_rows);
-	EXPECT_EQ(result.stats.peak_coefficient_row_slots, expected_rows + blocks_per_image);
-	EXPECT_EQ(result.image_group_count, image_count);
+	EXPECT_EQ(result.stats.peak_coefficient_row_slots, 2U * expected_rows);
+	EXPECT_EQ(result.block_group_count, blocks_per_image);
 	EXPECT_EQ(result.first_coefficient, synthetic_coefficient(0, 0, 0));
 	EXPECT_EQ(result.last_coefficient,
 	          synthetic_coefficient(image_count - 1U, blocks_per_image - 1U, DecodedDctRow {}.size() - 1U));
 }
 
-TEST(JpegDctDecodeMemory, LargeImageMajorShardUsesOneAllocationPerCoefficientColumn) {
+TEST(JpegDctDecodeMemory, LargeBlockMajorShardUsesOneAllocationPerCoefficientColumn) {
 	constexpr size_t kImageCount     = 9;
 	constexpr size_t kBlocksPerImage = 4099;
 
-	const auto result = build_image_major_shard(kImageCount, kBlocksPerImage);
+	const auto result = build_block_major_shard(kImageCount, kBlocksPerImage);
 	expect_exact_preallocation_and_early_release(result, kImageCount, kBlocksPerImage);
 }
 
@@ -134,7 +138,7 @@ TEST(JpegDctDecodeMemory, ConcurrentLargeShardBuildsKeepTheSameMemoryBound) {
 	workers.reserve(kShardWorkers);
 	for (size_t worker = 0; worker < kShardWorkers; ++worker) {
 		workers.push_back(std::async(std::launch::async, [&build_barrier] {
-			return build_image_major_shard(kImageCount, kBlocksPerImage, &build_barrier);
+			return build_block_major_shard(kImageCount, kBlocksPerImage, &build_barrier);
 		}));
 	}
 	for (auto& worker : workers) {

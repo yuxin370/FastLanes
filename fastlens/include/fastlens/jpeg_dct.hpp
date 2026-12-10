@@ -1,8 +1,8 @@
 #ifndef FASTLENS_JPEG_DCT_HPP
 #define FASTLENS_JPEG_DCT_HPP
 
-// Backward-compatible umbrella. New code should include only the public layer
-// it uses so format/storage consumers do not inherit CUDA diagnostics churn.
+// JPEG-DCT umbrella. Include individual public headers when only format,
+// storage, device execution, or diagnostics are required.
 #include "fastlens/jpeg_dct_device.hpp"
 #include "fastlens/jpeg_dct_diagnostics.hpp"
 #include "fastlens/jpeg_dct_block_major_access.hpp"

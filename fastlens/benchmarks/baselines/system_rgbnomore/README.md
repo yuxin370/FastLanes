@@ -32,8 +32,8 @@ python -m fastlens.benchmarks.baselines.system_rgbnomore.inference.run \
   --index-csv fastlens/data/system_rgbnomore/e2e_v2/indexbase_val.csv \
   --rgb-checkpoint fastlens/data/system_rgbnomore/e2e_v2/checkpoints/imgnetRGBViTTi_ep300_74.1.pth \
   --dct-checkpoint fastlens/data/system_rgbnomore/e2e_v2/checkpoints/imgnetDCTViTTi_ep300_75.1.pth \
-  --fastlens-manifest fastlens/data/compressed/imagenet512_val_compact_v3/manifest.bin \
-  --fastlens-label-map-json fastlens/data/compressed/imagenet512_val_compact_v3/labels.json \
+  --fastlens-manifest fastlens/data/compressed/imagenet512_val_release_v1/manifest.bin \
+  --fastlens-label-map-json fastlens/data/compressed/imagenet512_val_release_v1/labels.json \
   --torch-binding-dir build/fastlens/torch
 ```
 

@@ -228,7 +228,7 @@ struct JpegDctDeviceExecutionStats {
 	size_t fastlens_native_device_cuda_allocation_bytes = 0;
 	double device_mapping_ms                        = 0.0;
 	bool   device_mapping_fused                     = false;
-	// Scheduling/stream diagnostics (appended for aggregate compatibility).
+	// Scheduling/stream diagnostics.
 	size_t      planless_transform_kernel_launch_count          = 0;
 	// Coefficient-aware planless transform diagnostics. A sparse launch keeps
 	// the model-facing 64-coefficient output dense, but binds and mixes only the
@@ -445,7 +445,7 @@ struct JpegDctDeviceExecutionStats {
 	size_t column_binding_expression_scan_count = 0U;
 	size_t column_binding_rowgroup_count         = 0U;
 	// Block-major plan-lifetime coordinate index and deterministic two-pass
-	// active-output scheduler diagnostics. Appended for aggregate compatibility.
+	// active-output scheduler diagnostics.
 	size_t coordinate_group_lookup_count          = 0U;
 	size_t coordinate_group_index_entries         = 0U;
 	size_t coordinate_group_index_populated       = 0U;
@@ -474,7 +474,7 @@ struct JpegDctDeviceExecutionStats {
 	double active_output_schedule_materialize_ms               = 0.0;
 	double active_output_schedule_persist_ms                   = 0.0;
 	// Explicitly distinguishes the event-owned asynchronous batch path from
-	// legacy executions that synchronize once before returning.
+	// synchronous executions that wait before returning.
 	size_t async_planless_completion_batch_count               = 0U;
 	// The planless resize-weight dictionary is data dependent, but its complete
 	// capacity is bounded by immutable component extents and the fixed output
