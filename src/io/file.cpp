@@ -18,6 +18,7 @@
 #endif
 #if defined(__linux__)
 #include <climits>
+#include <cstdio>
 #include <exception>
 #include <linux/io_uring.h>
 #include <sys/mman.h>
@@ -193,6 +194,7 @@ struct File::IoUringState {
 					throw std::invalid_argument("scatter read destination is null");
 				}
 				for (n_t done = 0; done < part.size;) {
+					// NOLINTNEXTLINE(misc-include-cleaner): IOV_MAX is provided by <climits> on Linux.
 					if (item.scatter.size() == IOV_MAX || item.size == max_read_size) {
 						const auto next_offset = item.offset + item.size;
 						pending.push_back(std::move(item));
@@ -283,6 +285,7 @@ struct File::IoUringState {
 				if (::syscall(SYS_io_uring_enter, ring_fd, 0U, 1U, IORING_ENTER_GETEVENTS, nullptr, 0U) < 0 &&
 				    errno != EINTR) {
 					// Returning while the kernel can still access these buffers is unsafe.
+					std::perror("io_uring drain failed");
 					std::terminate();
 				}
 			}

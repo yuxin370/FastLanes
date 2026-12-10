@@ -73,7 +73,8 @@ void Buf::UnsafeAppend(const void* data_p, const n_t sz) {
 	/**/
 	FLS_ASSERT_NOT_NULL_POINTER(data_p)
 	FLS_ASSERT_CORRECT_SZ(sz)
-	FLS_ASSERT_LE(m_off + sz, Capacity())
+	FLS_ASSERT_LE(m_off, Capacity())
+	FLS_ASSERT_LE(sz, Capacity() - m_off)
 
 	std::memcpy(m_active_p + m_off, data_p, sz);
 	m_off += sz;
@@ -106,7 +107,7 @@ void Buf::Append(const void* data_p, const n_t sz) {
 	/**/
 	FLS_ASSERT_NOT_NULL_POINTER(data_p)
 
-	if (sz > Capacity() - m_off) {
+	if (m_off > Capacity() || sz > Capacity() - m_off) {
 		throw std::length_error("buffer length exceeds capacity");
 	}
 
@@ -139,7 +140,7 @@ void Buf::Advance(const n_t byte_c) {
 	/**/
 	FLS_ASSERT_CORRECT_N(byte_c)
 
-	if (byte_c > Capacity() - m_off) {
+	if (m_off > Capacity() || byte_c > Capacity() - m_off) {
 		throw std::length_error("buffer length exceeds capacity");
 	}
 

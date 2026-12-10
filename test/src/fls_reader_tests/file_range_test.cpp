@@ -201,6 +201,21 @@ TEST(ReadSourceTest, BorrowedBufferWritesUseActiveCapacity) {
 	}
 }
 
+TEST(ReadSourceTest, BufferBoundsRejectOffsetsPastCapacity) {
+	Buf           buf(4);
+	const uint8_t value = 1;
+	buf.UnsafeAdvance(5);
+	EXPECT_THROW(buf.Append(&value, 1), std::length_error);
+	EXPECT_THROW(buf.Advance(1), std::length_error);
+	EXPECT_EQ(buf.Size(), 5U);
+#ifndef NDEBUG
+	EXPECT_DEATH(buf.UnsafeAppend(&value, 0), "Failed:");
+	buf.Reset();
+	buf.Advance(1);
+	EXPECT_DEATH(buf.UnsafeAppend(&value, std::numeric_limits<n_t>::max()), "Failed:");
+#endif
+}
+
 TEST(ReadSourceTest, EmptyBatchesDoNotOpenTheFile) {
 	TempDirectory                            temp;
 	File                                     file(temp.dir / "missing.bin");
