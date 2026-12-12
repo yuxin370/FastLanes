@@ -1281,6 +1281,7 @@ struct JpegDctDeviceScratch {
 	JpegDctDeviceScratchBuffer<uint32_t>                                   planless_vector_remap;
 	JpegDctDeviceScratchBuffer<uint32_t>                                   planless_image_vector_bindings;
 	JpegDctDeviceScratchBuffer<uint32_t>                                   planless_active_output_blocks;
+	std::optional<GPUArray<uint8_t>>                                        rgb_samples;
 	JpegDctDeviceScratchBuffer<JpegDctSplitDown2Block>                      split_down2_blocks;
 	JpegDctDeviceScratchBuffer<float>                                       split_down2_source;
 	JpegDctSplitDown2Plan                                                   host_split_down2;
@@ -1309,7 +1310,7 @@ struct JpegDctDeviceScratch {
 	std::vector<uint64_t>                                                  host_planless_active_output_offsets;
 	uint32_t                                                              host_planless_repeated_image_count = 1U;
 	bool                                                                    planless_integer_upsample          = false;
-	bool                                                                    resources_integer_upsample         = false;
+	const void*                                                             resource_kernel = nullptr;
 	std::vector<uint64_t>                                                   host_planless_output_block_counts;
 	std::vector<JpegDctDeviceActiveOutputGroup>                             host_planless_output_groups;
 	std::vector<uint64_t>                                                   host_planless_group_offsets;
@@ -1360,7 +1361,6 @@ struct JpegDctDeviceScratch {
 	std::shared_ptr<JpegDctDeviceTransformSubmissionGate>                  transform_submission_gate;
 	size_t                                                                 transform_blocks_per_launch         = 0;
 	size_t                                                                 transform_ctas_per_launch           = 0;
-	bool                                                                   planless_transform_resources_ready  = false;
 	bool                                                                   planless_transform_timing_in_flight = false;
 	size_t                                                                 planless_transform_registers_per_thread = 0;
 	size_t                                                                 planless_transform_static_shared_bytes_per_cta = 0;
@@ -1832,12 +1832,14 @@ FixedTransformPlanView fixed_transform_plan_for_workset(const std::vector<uint32
 }
 
  void record_planless_transform_resources(JpegDctDeviceScratch& scratch, JpegDctDeviceExecutionStats& stats) {
-	 const auto threads_per_cta = scratch.planless_integer_upsample ? 128U : kPlanlessTransformThreadsPerCta;
-	 if (!scratch.planless_transform_resources_ready ||
-	     scratch.resources_integer_upsample != scratch.planless_integer_upsample) {
-		 const auto*        kernel = scratch.planless_integer_upsample
-		                                 ? reinterpret_cast<const void*>(transformed_dct_grid_integer_upsample_kernel)
-		                                 : reinterpret_cast<const void*>(transformed_dct_grid_planless_kernel);
+	 const auto  threads_per_cta = scratch.rgb_samples                 ? 256U
+	                               : scratch.planless_integer_upsample ? 128U
+	                                                                   : kPlanlessTransformThreadsPerCta;
+	 const auto* kernel          = scratch.rgb_samples ? reinterpret_cast<const void*>(rgb_idct_kernel)
+	                               : scratch.planless_integer_upsample
+	                                   ? reinterpret_cast<const void*>(transformed_dct_grid_integer_upsample_kernel)
+	                                   : reinterpret_cast<const void*>(transformed_dct_grid_planless_kernel);
+	 if (scratch.resource_kernel != kernel) {
 		 cudaFuncAttributes attributes {};
 		 CUDA_SAFE_CALL(cudaFuncGetAttributes(&attributes, kernel));
 		 int max_active_ctas_per_sm = 0;
@@ -1858,8 +1860,7 @@ FixedTransformPlanView fixed_transform_plan_for_workset(const std::vector<uint32
 		 scratch.planless_transform_max_active_ctas_per_sm      = static_cast<size_t>(max_active_ctas_per_sm);
 		 scratch.cuda_max_threads_per_sm                        = static_cast<size_t>(max_threads_per_sm);
 		 scratch.cuda_warp_size                                 = static_cast<size_t>(warp_size);
-		 scratch.planless_transform_resources_ready             = true;
-		 scratch.resources_integer_upsample                     = scratch.planless_integer_upsample;
+		 scratch.resource_kernel                                = kernel;
 	 }
 	stats.planless_transform_registers_per_thread = scratch.planless_transform_registers_per_thread;
 	stats.planless_transform_static_shared_bytes_per_cta = scratch.planless_transform_static_shared_bytes_per_cta;
@@ -2184,6 +2185,19 @@ void project_planless_transformed_dct_grid_batch(const std::vector<BoundCoeffCol
 			                               selected_physical_coefficients,
 			                               column_bindings,
 			                               binding_index_by_physical);
+		} else if (transform.rgb) {
+			// Reorder 64 pointers once per rowgroup, instead of mapping zigzag
+			// frequencies independently in millions of IDCT blocks.
+			const auto& source = sources[source_idx];
+			const auto  image  = std::find_if(images.begin(), images.end(), [&](const auto& descriptor) {
+                return descriptor.shard_id == works[source_idx].shard_id;
+            });
+			column_bindings.resize(binding_base + kJpegDctCoefficientCount);
+			for (size_t i = 0; i < kJpegDctCoefficientCount; ++i) {
+				const auto natural                      = image->zigzag_columns ? kZigzagColumnToNaturalIndex[i] : i;
+				column_bindings[binding_base + natural] = {
+				    source.columns_i8[i], source.columns_i16[i], source.column_sources[i]};
+			}
 		} else {
 			append_dense_column_bindings(sources[source_idx], column_bindings, binding_index_by_physical);
 		}
@@ -2443,12 +2457,35 @@ void project_planless_transformed_dct_grid_batch(const std::vector<BoundCoeffCol
             transform_blocks_per_launch == 0 ? launch_output_blocks
                                              : std::min<uint64_t>(launch_output_blocks, limited_cta_limit));
 		const auto identity_ctas = static_cast<unsigned>((launch_output_blocks + 255U) / 256U);
+		const auto rgb_ctas      = static_cast<unsigned>((launch_output_blocks + 31U) / 32U);
 		const auto actual_launch_ctas =
-		    identity_projection
+		    transform.rgb ? std::min(rgb_ctas, launch_ctas)
+		    : identity_projection
 		        ? (transform_blocks_per_launch == 0 ? identity_ctas
 		                                            : std::min(identity_ctas, static_cast<unsigned>(limited_cta_limit)))
 		        : launch_ctas;
-		if (scratch.planless_integer_upsample) {
+		if (transform.rgb) {
+			rgb_idct_kernel<<<actual_launch_ctas, 256, 0, stream>>>(
+			    scratch.column_bindings.data,
+			    scratch.planless_image_descriptors.data,
+			    vector_remap.empty() ? nullptr : scratch.planless_vector_remap.data,
+			    active_output_blocks,
+			    active_output_blocks_per_image != 0,
+			    active_image_indices,
+			    active_output_groups,
+			    active_output_group_count,
+			    scratch.block_major_groups.data,
+			    block_groups.size(),
+			    scratch.block_major_rank_cells.data,
+			    block_major_plan->rank_cells.size(),
+			    scratch.block_major_rank_payload.data,
+			    block_major_plan->rank_payload.size(),
+			    images.size(),
+			    offset,
+			    launch_output_blocks,
+			    quant_tables,
+			    scratch.rgb_samples->get());
+		} else if (scratch.planless_integer_upsample) {
 			transformed_dct_grid_integer_upsample_kernel<<<dim3(actual_launch_ctas), dim3(128U), 0, stream>>>(
 			    scratch.column_bindings.data,
 			    scratch.planless_image_descriptors.data,
@@ -2939,7 +2976,12 @@ void round_fixed_ycbcr_grid_outputs(float*                          y_accum,
 	timing_start_event.record(stream);
 	const dim3 block(kThreads);
 	const dim3 grid(static_cast<unsigned>((total_count + kThreads - 1U) / kThreads));
-	if (scratch.output_ready_events != nullptr) {
+	if (transform.rgb) {
+		constexpr auto side = JpegDctRgbOutput::kSide;
+		const dim3     tiles(side / 32, side / 8, y_count / (3 * side * side));
+		rgb_output_kernel<<<tiles, dim3(32, 8), 0, stream>>>(
+		    scratch.rgb_samples->get(), scratch.planless_image_descriptors.data, *transform.rgb, y_accum);
+	} else if (scratch.output_ready_events != nullptr) {
 		for (size_t batch = 0; batch < scratch.output_ready_recorded.size(); ++batch)
 			if (!scratch.output_ready_recorded[batch])
 				finish_projected_output_batch(batch, y_accum, scratch, transform, stats, stream);
@@ -5568,19 +5610,17 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 				throw std::runtime_error("bounded block-major read has no source reader");
 			}
 		}
-		const auto read_chunk = [&](const size_t chunk_index) {
-			const auto                             chunk = bounded_read_chunks.at(chunk_index);
-			std::vector<DecodedRowgroupReadResult> results(chunk.end - chunk.begin);
-			// Preserve physical order and the chunk's memory bound, but amortize
-			// io_uring submissions across adjacent rowgroups from the same file.
-			for (size_t local = 0U; local < results.size();) {
+		const auto read_rows = [&](const BoundedReadChunk& chunk, std::vector<DecodedRowgroupReadResult>& results,
+		                           size_t local, const size_t limit) {
+			// Amortize io_uring submissions across adjacent rowgroups in each range.
+			while (local < limit) {
 				const auto  miss_index = chunk.begin + local;
 				const auto& rowgroup   = *misses[miss_index].rowgroup;
 				const auto* plan       = rowgroup.compiled_sparse_read_plan.get();
 				size_t      end        = local + 1;
 				if (plan && plan->backend() == fastlens::format::SparseVectorReadPlan::Backend::kBoundedSourceRanges &&
 				    plan->submission_backend() == fastlens::format::SparseVectorReadPlan::SubmissionBackend::kIoUring) {
-					while (end < results.size()) {
+					while (end < limit) {
 						const auto  next      = chunk.begin + end;
 						const auto* next_plan = misses[next].rowgroup->compiled_sparse_read_plan.get();
 						if (readers[next] != readers[miss_index] || !next_plan ||
@@ -5616,6 +5656,23 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 					results[local].rowgroup.transient_memory_accounting = transient_tracker->acquire_compressed_backing(
 					    results[local].rowgroup.backing_storage_capacity_bytes);
 				}
+			}
+		};
+		const auto read_chunk = [&](const size_t chunk_index) {
+			const auto                             chunk = bounded_read_chunks.at(chunk_index);
+			std::vector<DecodedRowgroupReadResult> results(chunk.end - chunk.begin);
+			// RGB keeps every frequency. Prepare the corresponding segment views
+			// concurrently inside the same byte-bounded chunk. The submitting
+			// worker occupies one pool slot, and only one chunk is in flight.
+			const auto parts = grid_transform.rgb ? std::min(configured_read_worker_count, results.size() / 2) : 1U;
+			if (parts > 2) {
+				std::atomic<size_t> next {0};
+				scratch.bounded_read_workers.run(parts, [&] {
+					const auto i = next.fetch_add(1, std::memory_order_relaxed);
+					read_rows(chunk, results, i * results.size() / parts, (i + 1) * results.size() / parts);
+				});
+			} else {
+				read_rows(chunk, results, 0, results.size());
 			}
 			return results;
 		};
@@ -6004,7 +6061,12 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 	    fixed_transform_source_item_offset != fixed_transform_item_order->size()) {
 		throw std::runtime_error("JPEG DCT deterministic fixed-transform plan was not fully consumed");
 	}
-	const auto actual_transient = transient_tracker->snapshot();
+	auto actual_transient = transient_tracker->snapshot();
+	if (grid_transform.rgb) {
+		const auto bytes = scratch.host_planless_image_descriptors.size() * JpegDctRgbOutput::kBlocks * 64U;
+		actual_transient.total_used_high_water_bytes += bytes;
+		actual_transient.total_allocated_high_water_bytes += bytes;
+	}
 	execution_stats.actual_transient_split_source_used_peak_bytes = std::max(
 	    execution_stats.actual_transient_split_source_used_peak_bytes, actual_transient.split_source_used_peak_bytes);
 	execution_stats.actual_transient_split_source_capacity_peak_bytes =
@@ -6779,7 +6841,7 @@ JpegDctDeviceBatch execute_jpeg_dct_device_batch_plan(JpegDctDeviceBatchPlan    
 		plan.transform_submission_gate->wait();
 		plan.transform_submission_gate.reset();
 	}
-	if (!plan.grid_transform.output_channels.empty() &&
+	if ((plan.grid_transform.rgb || !plan.grid_transform.output_channels.empty()) &&
 		(!plan.uses_planless_fixed_transform || plan.cache != nullptr)) {
 		throw std::runtime_error("projected NCHW output requires uncached planless execution");
 	}
@@ -6863,7 +6925,16 @@ JpegDctDeviceBatch execute_jpeg_dct_device_batch_plan(JpegDctDeviceBatchPlan    
 			                     1,
 			                     1};
 	}
-	if (output_ycbcr_dct_grid) {
+	scratch.rgb_samples.reset();
+	if (plan.grid_transform.rgb) {
+		using Rgb                 = JpegDctRgbOutput;
+		const auto images         = impl->image_layouts.size();
+		impl->projected_shape     = {images, 3, Rgb::kSide, Rgb::kSide, 1, 1};
+		impl->y_coefficient_count = images * 3 * Rgb::kSide * Rgb::kSide;
+		// Each IDCT block and each final RGB pixel has one writer.
+		impl->y_accum.emplace(impl->y_coefficient_count);
+		scratch.rgb_samples.emplace(images * Rgb::kBlocks * 64U, scratch.stream_for_transform());
+	} else if (output_ycbcr_dct_grid) {
 		impl->coefficient_count      = 0;
 		impl->y_coefficient_count    = impl->ycbcr_dct_grid_shape.y_count();
 		impl->cbcr_coefficient_count = impl->ycbcr_dct_grid_shape.cbcr_count();

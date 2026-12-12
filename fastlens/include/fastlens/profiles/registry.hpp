@@ -1,8 +1,8 @@
 #ifndef FASTLENS_PROFILES_REGISTRY_HPP
 #define FASTLENS_PROFILES_REGISTRY_HPP
 
+#include "fastlens/profiles/rgb.hpp"
 #include "fastlens/profiles/rgbnomore.hpp"
-
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -17,6 +17,7 @@ inline std::vector<std::string> available_direct_dct_profile_ids() {
 	    std::string(kRgbNoMoreSwinV2ValidationProfileId),
 	    std::string(kRgbNoMoreTrainingPlsProfileId),
 	    std::string(kRgbNoMoreSwinV2BlockMajorValidationProfileId),
+	    std::string(kRgbImageNet224ProfileId),
 	};
 }
 
@@ -35,6 +36,9 @@ inline RegisteredDirectDctProfile resolve_direct_dct_profile(const std::string_v
 	}
 	if (profile_id == kRgbNoMoreSwinV2BlockMajorValidationProfileId) {
 		return rgbnomore_swinv2_block_major_validation_profile();
+	}
+	if (profile_id == kRgbImageNet224ProfileId) {
+		return rgb_imagenet_224_profile();
 	}
 	throw std::invalid_argument(
 	    "unknown Direct-DCT profile '" + std::string(profile_id) +

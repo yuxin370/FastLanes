@@ -1679,6 +1679,21 @@ struct JpegDctShardDatasetReader::Impl {
 	}
 
 	static void validate_grid_transform_spec(const JpegDctGridTransformSpec& spec) {
+		if (spec.rgb) {
+			using Rgb = JpegDctRgbOutput;
+			if (spec.output_data_type != JpegDctGridOutputDataType::kFloat32 || !spec.output_channels.empty() ||
+			    !spec.require_all_coefficients || !spec.dequantize || spec.allow_grayscale ||
+			    spec.y_output_width_blocks != Rgb::kYBlocks || spec.y_output_height_blocks != Rgb::kYBlocks ||
+			    spec.cbcr_output_width_blocks != Rgb::kCBlocks || spec.cbcr_output_height_blocks != Rgb::kCBlocks) {
+				throw std::invalid_argument("invalid RGB reconstruction geometry or coefficient policy");
+			}
+			for (size_t c = 0; c < 3; ++c) {
+				if (!std::isfinite(spec.rgb->mean[c]) || !std::isfinite(spec.rgb->stddev[c]) ||
+				    spec.rgb->stddev[c] <= 0) {
+					throw std::invalid_argument("invalid RGB normalization");
+				}
+			}
+		}
 		if (!spec.output_channels.empty()) {
 			if (spec.output_data_type != JpegDctGridOutputDataType::kFloat32 ||
 			    spec.y_output_width_blocks != spec.cbcr_output_width_blocks ||
@@ -2562,6 +2577,10 @@ struct JpegDctShardDatasetReader::Impl {
 	                                      const JpegDctDeviceBatchOptions&            options) const {
 		if (!block_major_compact_planner || !options.enable_planless_execution ||
 		    options.layout != JpegDctDeviceLayout::kTransformedDctGrid || !options.grid_transform.has_value()) {
+			if (options.grid_transform && options.grid_transform->rgb) {
+				throw std::invalid_argument(
+				    "RGB reconstruction requires the block-major access index and planless execution");
+			}
 			return std::nullopt;
 		}
 		const auto& transform = *options.grid_transform;
@@ -2762,6 +2781,9 @@ struct JpegDctShardDatasetReader::Impl {
 			if (!y.present || cb.present != cr.present || (!cb.present && !transform.allow_grayscale) ||
 			    (cb.present && (!sampling_ratio_allowed(y, cb) || cb.h_samp_factor != cr.h_samp_factor ||
 			                    cb.v_samp_factor != cr.v_samp_factor))) {
+				if (transform.rgb) {
+					throw std::invalid_argument("RGB reconstruction requires 4:2:0 chroma sampling");
+				}
 				return std::nullopt;
 			}
 			detail::JpegDctDevicePlanlessImageDescriptor image;

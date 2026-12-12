@@ -63,8 +63,21 @@ struct JpegDctOutputChannel {
 	float   divide    = 1.0F;
 };
 
+// JPEG 4:2:0, 2:1 antialiased resize, then a centered RGB crop. The
+// reconstruction includes one extra block per edge for both filters.
+struct JpegDctRgbOutput {
+	static constexpr uint32_t kSourceSide = 512;
+	static constexpr uint32_t kSide       = 224;
+	static constexpr uint32_t kYBlocks    = kSide / 4 + 2;
+	static constexpr uint32_t kCBlocks    = kSide / 8 + 2;
+	static constexpr uint32_t kBlocks     = kYBlocks * kYBlocks + 2 * kCBlocks * kCBlocks;
+
+	float mean[3];
+	float stddev[3];
+};
+
 struct JpegDctGridTransformSpec {
-	// Empty retains the component grids. Otherwise emit these channels in contiguous NCHW.
+	// Empty retains the component grids unless RGB reconstruction is requested.
 	std::vector<JpegDctOutputChannel> output_channels;
 
 	uint32_t                          y_output_width_blocks        = 0;
@@ -90,6 +103,7 @@ struct JpegDctGridTransformSpec {
 	std::vector<uint32_t>             preferred_small_crop_width_blocks;
 	std::vector<uint32_t>             preferred_small_crop_height_blocks;
 	std::vector<JpegDctSamplingRatio> allowed_chroma_sampling_ratios;
+	std::optional<JpegDctRgbOutput>   rgb;
 };
 
 inline constexpr uint8_t kJpegDctYcbcrDctGridTensorY    = 1;

@@ -405,6 +405,11 @@ py::dict direct_dct_profile_info(const fastlens::profiles::RegisteredDirectDctPr
 		out["output_dtype"] = transform.output_data_type == fastlens::jpeg::JpegDctGridOutputDataType::kFloat32
 		                          ? "float32"
 		                          : "int16";
+		if (transform.rgb) {
+			constexpr auto side  = fastlens::jpeg::JpegDctRgbOutput::kSide;
+			out["output_layout"] = "rgb_nchw";
+			out["output_shape"]  = py::make_tuple(3, side, side);
+		}
 		out["crop_reference_blocks"] =
 		    py::make_tuple(transform.crop_reference_width_blocks, transform.crop_reference_height_blocks);
 		out["y_output_blocks"] =

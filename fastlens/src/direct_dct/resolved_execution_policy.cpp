@@ -69,11 +69,13 @@ ResolvedExecutionPolicy resolve_execution_policy(const std::string_view semantic
 		};
 	}
 	if (semantic_profile_id == SemanticProfileRegistry::kProfileIds[3] ||
-	    semantic_profile_id == SemanticProfileRegistry::kProfileIds[4]) {
+	    semantic_profile_id == SemanticProfileRegistry::kProfileIds[4] ||
+	    semantic_profile_id == SemanticProfileRegistry::kProfileIds[5]) {
+		const bool rgb     = semantic_profile_id == SemanticProfileRegistry::kProfileIds[5];
 		auto compact = compact_policy(semantic_profile_id);
 		return ResolvedExecutionPolicy {
 		    compact.source_profile_id,
-		    "block-major-dynamic-crop-p4-bounded-110-v1",
+		    rgb ? "block-major-rgb-224-v1" : "block-major-dynamic-crop-p4-bounded-110-v1",
 		    compact.layout,
 		    compact.cache_capacity_bytes,
 		    compact.decode_batch_rowgroups,
@@ -85,7 +87,7 @@ ResolvedExecutionPolicy resolve_execution_policy(const std::string_view semantic
 		    compact.rowgroup_prefetch_min_decode_batches,
 		    compact.enable_planless_execution,
 		    compact.scheduling_policy,
-		    compact.transform_blocks_per_launch,
+		    rgb ? 32768U : compact.transform_blocks_per_launch,
 		    compact.transform_ctas_per_launch,
 		    compact.use_low_priority_streams,
 		    compact.async_planless_completion,

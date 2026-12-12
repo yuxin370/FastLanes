@@ -373,7 +373,25 @@ struct JpegDctBlockMajorCompactPlanner::Impl {
 			if (!components.values[1].has_value() && !transform->allow_grayscale) {
 				fail("grid transform does not allow grayscale input");
 			}
-			if (explicit_crop) {
+			if (transform->rgb) {
+				using Rgb = JpegDctRgbOutput;
+				if (explicit_crop || image.image_width != Rgb::kSourceSide || image.image_height != Rgb::kSourceSide ||
+				    image.component_count != 3U) {
+					fail("RGB profile requires 512x512 4:2:0 JPEGs and a fixed center crop");
+				}
+				// The antialias filter needs pixels [31, 481). The chroma
+				// interpolation footprint crosses the same block boundaries.
+				for (uint32_t slot = 0; slot < 3; ++slot) {
+					const auto& c    = *components.values[slot];
+					const auto  side = Rgb::kSourceSide / (slot == 0 ? 8 : 16);
+					if (c.width_in_blocks != side || c.height_in_blocks != side) {
+						fail("RGB profile requires 4:2:0 chroma sampling");
+					}
+					const auto blocks = slot == 0 ? Rgb::kYBlocks : Rgb::kCBlocks;
+					const auto start  = static_cast<int32_t>((side - blocks) / 2);
+					add_support(slot, c, start, start, blocks, blocks);
+				}
+			} else if (explicit_crop) {
 				if (image.image_width == 0U || image.image_height == 0U) {
 					fail("explicit crop requires exact image dimensions");
 				}
@@ -776,10 +794,15 @@ JpegDctBlockMajorCompactPlan JpegDctBlockMajorCompactPlanner::Plan(
 		if (static_cast<uint64_t>(max_x) * max_y > std::numeric_limits<size_t>::max()) {
 			fail("rectangle sweep lookup exceeds host address range");
 		}
-		std::vector<std::vector<XEvent>> row_events(max_y);
+		// Fixed RGB support is identical for all images of a component.
+		// Build and sort its horizontal sweep once for the entire crop.
+		const bool shared_rows = grid_transform && grid_transform->rgb;
+		const auto first_y     = shared_rows ? rectangles.front().y0 : 0U;
+		std::vector<std::vector<XEvent>> row_events(shared_rows ? 1U : max_y);
 		uint64_t event_count = 0U;
 		for (const auto& rectangle : rectangles) {
-			for (uint32_t y = rectangle.y0; y < rectangle.y1; ++y) {
+			const auto end_y = shared_rows ? 1U : rectangle.y1;
+			for (uint32_t y = shared_rows ? 0U : rectangle.y0; y < end_y; ++y) {
 				row_events[y].push_back({rectangle.x0, rectangle.local_image_index, 1});
 				row_events[y].push_back({rectangle.x1, rectangle.local_image_index, -1});
 				event_count += 2U;
@@ -788,15 +811,17 @@ JpegDctBlockMajorCompactPlan JpegDctBlockMajorCompactPlanner::Plan(
 		std::vector<std::array<uint32_t, 2>> touched_coordinates;
 		std::vector<uint32_t> coordinate_lookup(
 		    static_cast<size_t>(max_x) * max_y, std::numeric_limits<uint32_t>::max());
-		for (uint32_t y = 0U; y < row_events.size(); ++y) {
-			auto& events = row_events[y];
-			if (events.empty()) {
-				continue;
-			}
+		for (auto& events : row_events) {
 			std::sort(events.begin(), events.end(), [](const auto& lhs, const auto& rhs) {
 				return std::tie(lhs.x, lhs.local_image_index, lhs.delta) <
 				       std::tie(rhs.x, rhs.local_image_index, rhs.delta);
 			});
+		}
+		for (uint32_t y = first_y; y < max_y; ++y) {
+			const auto& events = row_events[shared_rows ? 0U : y];
+			if (events.empty()) {
+				continue;
+			}
 			uint64_t active_rectangles = 0U;
 			uint32_t previous_x = events.front().x;
 			size_t event_index = 0U;
@@ -842,8 +867,8 @@ JpegDctBlockMajorCompactPlan JpegDctBlockMajorCompactPlanner::Plan(
 		        vector_bytes(touched_coordinates) + vector_bytes(coordinate_lookup) + vector_bytes(resolved_groups));
 		std::vector<uint32_t> active_counts(descriptor.image_count(), 0U);
 		std::vector<uint64_t> active_image_bits((descriptor.image_count() + 63U) / 64U, 0U);
-		for (uint32_t y = 0U; y < row_events.size(); ++y) {
-			auto& events = row_events[y];
+		for (uint32_t y = first_y; y < max_y; ++y) {
+			const auto& events = row_events[shared_rows ? 0U : y];
 			if (events.empty()) {
 				continue;
 			}
