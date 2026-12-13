@@ -53,6 +53,7 @@ void expect_transform_equal(const fastlens::jpeg::JpegDctGridTransformSpec& lega
                             const fastlens::jpeg::JpegDctGridTransformSpec& shadow) {
 	expect_named_equal("rgb", legacy.rgb.has_value(), shadow.rgb.has_value());
 	if (legacy.rgb && shadow.rgb) {
+		EXPECT_EQ(legacy.rgb->resize, shadow.rgb->resize);
 		for (size_t c = 0; c < 3; ++c) {
 			EXPECT_EQ(legacy.rgb->mean[c], shadow.rgb->mean[c]);
 			EXPECT_EQ(legacy.rgb->stddev[c], shadow.rgb->stddev[c]);

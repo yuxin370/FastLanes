@@ -63,17 +63,28 @@ struct JpegDctOutputChannel {
 	float   divide    = 1.0F;
 };
 
-// JPEG 4:2:0, 2:1 antialiased resize, then a centered RGB crop. The
-// reconstruction includes one extra block per edge for both filters.
+// JPEG 4:2:0 with a 2:1 antialiased resize. The 224 center crop includes
+// one extra block per edge for chroma interpolation and the resize filter.
 struct JpegDctRgbOutput {
 	static constexpr uint32_t kSourceSide = 512;
-	static constexpr uint32_t kSide       = 224;
-	static constexpr uint32_t kYBlocks    = kSide / 4 + 2;
-	static constexpr uint32_t kCBlocks    = kSide / 8 + 2;
-	static constexpr uint32_t kBlocks     = kYBlocks * kYBlocks + 2 * kCBlocks * kCBlocks;
+	enum class Resize : uint8_t { kBilinear224, kBicubic224, kBilinear256 };
 
-	float mean[3];
-	float stddev[3];
+	struct Grid {
+		uint32_t side, y_blocks, c_blocks;
+		constexpr uint32_t blocks() const {
+			return y_blocks * y_blocks + 2 * c_blocks * c_blocks;
+		}
+	};
+	static constexpr Grid kCrop {224, 58, 30};
+	static constexpr Grid kFull {256, 64, 32};
+
+	float  mean[3];
+	float  stddev[3];
+	Resize resize = Resize::kBilinear224;
+
+	constexpr Grid grid() const {
+		return resize == Resize::kBilinear256 ? kFull : kCrop;
+	}
 };
 
 struct JpegDctGridTransformSpec {

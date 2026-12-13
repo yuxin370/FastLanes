@@ -724,9 +724,13 @@ uint64_t jpeg_dct_canonical_transform_digest(const JpegDctGridTransformSpec& tra
 		append_le<uint16_t>(bytes, ratio.vertical_numerator);
 		append_le<uint16_t>(bytes, ratio.vertical_denominator);
 	}
-	// RGB includes the interpolation halo, unlike a DCT crop of the same size.
 	if (transform.rgb) {
 		append_bool(bytes, true);
+		append_le<uint8_t>(bytes, static_cast<uint8_t>(transform.rgb->resize));
+		for (size_t c = 0; c < 3; ++c) {
+			append_le<uint32_t>(bytes, std::bit_cast<uint32_t>(transform.rgb->mean[c]));
+			append_le<uint32_t>(bytes, std::bit_cast<uint32_t>(transform.rgb->stddev[c]));
+		}
 	}
 	// Existing training/CNN sidecars keep their identity when these operations are absent.
 	if (transform.output_divide != 1.0F || transform.output_shift != 0.0F) {

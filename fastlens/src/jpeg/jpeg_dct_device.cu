@@ -2484,6 +2484,7 @@ void project_planless_transformed_dct_grid_batch(const std::vector<BoundCoeffCol
 			    offset,
 			    launch_output_blocks,
 			    quant_tables,
+			    transform.rgb->resize == JpegDctRgbOutput::Resize::kBilinear256,
 			    scratch.rgb_samples->get());
 		} else if (scratch.planless_integer_upsample) {
 			transformed_dct_grid_integer_upsample_kernel<<<dim3(actual_launch_ctas), dim3(128U), 0, stream>>>(
@@ -2977,10 +2978,12 @@ void round_fixed_ycbcr_grid_outputs(float*                          y_accum,
 	const dim3 block(kThreads);
 	const dim3 grid(static_cast<unsigned>((total_count + kThreads - 1U) / kThreads));
 	if (transform.rgb) {
-		constexpr auto side = JpegDctRgbOutput::kSide;
-		const dim3     tiles(side / 32, side / 8, y_count / (3 * side * side));
-		rgb_output_kernel<<<tiles, dim3(32, 8), 0, stream>>>(
-		    scratch.rgb_samples->get(), scratch.planless_image_descriptors.data, *transform.rgb, y_accum);
+		launch_rgb_output(scratch.rgb_samples->get(),
+		                  scratch.planless_image_descriptors.data,
+		                  *transform.rgb,
+		                  y_accum,
+		                  scratch.host_planless_image_descriptors.size(),
+		                  stream);
 	} else if (scratch.output_ready_events != nullptr) {
 		for (size_t batch = 0; batch < scratch.output_ready_recorded.size(); ++batch)
 			if (!scratch.output_ready_recorded[batch])
@@ -5661,15 +5664,19 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 		const auto read_chunk = [&](const size_t chunk_index) {
 			const auto                             chunk = bounded_read_chunks.at(chunk_index);
 			std::vector<DecodedRowgroupReadResult> results(chunk.end - chunk.begin);
-			// RGB keeps every frequency. Prepare the corresponding segment views
-			// concurrently inside the same byte-bounded chunk. The submitting
-			// worker occupies one pool slot, and only one chunk is in flight.
-			const auto parts = grid_transform.rgb ? std::min(configured_read_worker_count, results.size() / 2) : 1U;
-			if (parts > 2) {
+			// RGB keeps every frequency. Balance rowgroup reads within the byte cap.
+			// The submitting worker occupies one pool slot until this chunk completes.
+			if (grid_transform.rgb && results.size() > 2) {
+				const auto workers = std::min(configured_read_worker_count, results.size() + 1);
+				const auto span    = std::max<size_t>(1, results.size() / workers);
 				std::atomic<size_t> next {0};
-				scratch.bounded_read_workers.run(parts, [&] {
-					const auto i = next.fetch_add(1, std::memory_order_relaxed);
-					read_rows(chunk, results, i * results.size() / parts, (i + 1) * results.size() / parts);
+				scratch.bounded_read_workers.run(workers, [&] {
+					for (;;) {
+						const auto i = next.fetch_add(span, std::memory_order_relaxed);
+						if (i >= results.size())
+							break;
+						read_rows(chunk, results, i, std::min(i + span, results.size()));
+					}
 				});
 			} else {
 				read_rows(chunk, results, 0, results.size());
@@ -6063,7 +6070,7 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 	}
 	auto actual_transient = transient_tracker->snapshot();
 	if (grid_transform.rgb) {
-		const auto bytes = scratch.host_planless_image_descriptors.size() * JpegDctRgbOutput::kBlocks * 64U;
+		const auto bytes = scratch.host_planless_image_descriptors.size() * grid_transform.rgb->grid().blocks() * 64U;
 		actual_transient.total_used_high_water_bytes += bytes;
 		actual_transient.total_allocated_high_water_bytes += bytes;
 	}
@@ -6927,13 +6934,13 @@ JpegDctDeviceBatch execute_jpeg_dct_device_batch_plan(JpegDctDeviceBatchPlan    
 	}
 	scratch.rgb_samples.reset();
 	if (plan.grid_transform.rgb) {
-		using Rgb                 = JpegDctRgbOutput;
+		const auto grid           = plan.grid_transform.rgb->grid();
 		const auto images         = impl->image_layouts.size();
-		impl->projected_shape     = {images, 3, Rgb::kSide, Rgb::kSide, 1, 1};
-		impl->y_coefficient_count = images * 3 * Rgb::kSide * Rgb::kSide;
+		impl->projected_shape     = {images, 3, grid.side, grid.side, 1, 1};
+		impl->y_coefficient_count = images * 3 * grid.side * grid.side;
 		// Each IDCT block and each final RGB pixel has one writer.
 		impl->y_accum.emplace(impl->y_coefficient_count);
-		scratch.rgb_samples.emplace(images * Rgb::kBlocks * 64U, scratch.stream_for_transform());
+		scratch.rgb_samples.emplace(images * grid.blocks() * 64U, scratch.stream_for_transform());
 	} else if (output_ycbcr_dct_grid) {
 		impl->coefficient_count      = 0;
 		impl->y_coefficient_count    = impl->ycbcr_dct_grid_shape.y_count();

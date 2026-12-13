@@ -111,6 +111,7 @@ void hash_transform(StableFingerprint& hash, const jpeg::JpegDctGridTransformSpe
 	hash.integral(transform.require_all_coefficients);
 	hash.integral(transform.allow_grayscale);
 	if (transform.rgb) {
+		hash.enumeration(transform.rgb->resize);
 		for (size_t c = 0; c < 3; ++c) {
 			hash.floating(transform.rgb->mean[c]);
 			hash.floating(transform.rgb->stddev[c]);

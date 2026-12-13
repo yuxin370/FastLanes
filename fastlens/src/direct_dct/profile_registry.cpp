@@ -87,9 +87,8 @@ SemanticProfileRegistry::SemanticProfile SemanticProfileRegistry::resolve(const 
 		    {},
 		};
 	}
-	if (profile_id == kProfileIds[5]) {
-		return {
-		    kProfileIds[5], jpeg::JpegDctDeviceLayout::kTransformedDctGrid, profiles::rgb_imagenet_224_transform(), {}};
+	if (const auto id = profiles::find_rgb_profile_id(profile_id); !id.empty()) {
+		return {id, jpeg::JpegDctDeviceLayout::kTransformedDctGrid, profiles::rgb_transform(id), {}};
 	}
 	throw std::invalid_argument("unknown shadow Direct-DCT semantic profile '" + std::string(profile_id) + "'");
 }

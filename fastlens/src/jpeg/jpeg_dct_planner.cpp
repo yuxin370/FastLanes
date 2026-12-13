@@ -1680,11 +1680,11 @@ struct JpegDctShardDatasetReader::Impl {
 
 	static void validate_grid_transform_spec(const JpegDctGridTransformSpec& spec) {
 		if (spec.rgb) {
-			using Rgb = JpegDctRgbOutput;
+			const auto grid = spec.rgb->grid();
 			if (spec.output_data_type != JpegDctGridOutputDataType::kFloat32 || !spec.output_channels.empty() ||
 			    !spec.require_all_coefficients || !spec.dequantize || spec.allow_grayscale ||
-			    spec.y_output_width_blocks != Rgb::kYBlocks || spec.y_output_height_blocks != Rgb::kYBlocks ||
-			    spec.cbcr_output_width_blocks != Rgb::kCBlocks || spec.cbcr_output_height_blocks != Rgb::kCBlocks) {
+			    spec.y_output_width_blocks != grid.y_blocks || spec.y_output_height_blocks != grid.y_blocks ||
+			    spec.cbcr_output_width_blocks != grid.c_blocks || spec.cbcr_output_height_blocks != grid.c_blocks) {
 				throw std::invalid_argument("invalid RGB reconstruction geometry or coefficient policy");
 			}
 			for (size_t c = 0; c < 3; ++c) {

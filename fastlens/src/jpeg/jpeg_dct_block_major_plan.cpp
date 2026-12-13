@@ -379,15 +379,15 @@ struct JpegDctBlockMajorCompactPlanner::Impl {
 				    image.component_count != 3U) {
 					fail("RGB profile requires 512x512 4:2:0 JPEGs and a fixed center crop");
 				}
-				// The antialias filter needs pixels [31, 481). The chroma
-				// interpolation footprint crosses the same block boundaries.
+				// Bilinear and bicubic crops both need one halo block per edge.
+				const auto grid = transform->rgb->grid();
 				for (uint32_t slot = 0; slot < 3; ++slot) {
 					const auto& c    = *components.values[slot];
 					const auto  side = Rgb::kSourceSide / (slot == 0 ? 8 : 16);
 					if (c.width_in_blocks != side || c.height_in_blocks != side) {
 						fail("RGB profile requires 4:2:0 chroma sampling");
 					}
-					const auto blocks = slot == 0 ? Rgb::kYBlocks : Rgb::kCBlocks;
+					const auto blocks = slot == 0 ? grid.y_blocks : grid.c_blocks;
 					const auto start  = static_cast<int32_t>((side - blocks) / 2);
 					add_support(slot, c, start, start, blocks, blocks);
 				}

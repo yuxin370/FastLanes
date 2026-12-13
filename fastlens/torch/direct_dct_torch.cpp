@@ -406,7 +406,7 @@ py::dict direct_dct_profile_info(const fastlens::profiles::RegisteredDirectDctPr
 		                          ? "float32"
 		                          : "int16";
 		if (transform.rgb) {
-			constexpr auto side  = fastlens::jpeg::JpegDctRgbOutput::kSide;
+			const auto side      = transform.rgb->grid().side;
 			out["output_layout"] = "rgb_nchw";
 			out["output_shape"]  = py::make_tuple(3, side, side);
 		}

@@ -1640,10 +1640,13 @@ __global__ void rgb_idct_kernel(const DeviceCoeffBinding*                   bind
                                 uint32_t                                    offset,
                                 uint32_t                                    count,
                                 const uint16_t*                             quant,
+                                bool                                        full,
                                 uint8_t*                                    samples) {
-	using Rgb                   = JpegDctRgbOutput;
-	constexpr unsigned y_blocks = Rgb::kYBlocks * Rgb::kYBlocks;
-	constexpr unsigned c_blocks = Rgb::kCBlocks * Rgb::kCBlocks;
+	using Rgb               = JpegDctRgbOutput;
+	const auto     grid     = full ? Rgb::kFull : Rgb::kCrop;
+	const unsigned y_blocks = grid.y_blocks * grid.y_blocks;
+	const unsigned c_blocks = grid.c_blocks * grid.c_blocks;
+	const unsigned total    = y_blocks + 2 * c_blocks;
 	// A four-word row skew keeps both the column writes and the four
 	// interleaved blocks in each reading warp free of bank conflicts.
 	__shared__ int      tile[8][8 * 32 + 4];
@@ -1652,23 +1655,28 @@ __global__ void rgb_idct_kernel(const DeviceCoeffBinding*                   bind
 	const unsigned      col  = threadIdx.x / 32;
 	for (unsigned first = blockIdx.x * 32; first < count; first += gridDim.x * 32) {
 		if (col == 0 && first + lane < count) {
-			const auto     task = offset + first + lane;
-			const uint32_t linear =
-			    repeated ? (task % image_count) * Rgb::kBlocks + blocks[task / image_count]
-			             : active_output_index(
-			                   task, Rgb::kBlocks, blocks, 0, image_indices, output_groups, output_group_count);
-			const auto&    image     = images[linear / Rgb::kBlocks];
-			const auto     block     = linear % Rgb::kBlocks;
-			const unsigned slot      = block < y_blocks ? 0 : 1 + (block - y_blocks) / c_blocks;
-			const auto     local     = slot == 0 ? block : (block - y_blocks) % c_blocks;
-			const unsigned width     = slot == 0 ? Rgb::kYBlocks : Rgb::kCBlocks;
+			const auto task = offset + first + lane;
+			uint32_t   image_id, block;
+			if (repeated) {
+				image_id = task % image_count;
+				block    = blocks[task / image_count];
+			} else {
+				const auto linear =
+				    active_output_index(task, total, blocks, 0, image_indices, output_groups, output_group_count);
+				image_id = linear / total;
+				block    = linear % total;
+			}
+			const auto&    image     = images[image_id];
+			const unsigned slot      = (block >= y_blocks) + (block >= y_blocks + c_blocks);
+			const auto     local     = slot == 0 ? block : block - y_blocks - (slot == 2 ? c_blocks : 0);
+			const unsigned width     = slot == 0 ? grid.y_blocks : grid.c_blocks;
 			const auto&    component = image.components[slot];
 			const auto     x         = component.crop_x + local % width;
 			const auto     y_coord   = component.crop_y + local / width;
 			// With a shared crop, every requested coordinate has exactly one
 			// source group. Full-source reads may include groups outside the crop.
-			const auto*    first_group = groups;
-			auto           candidates  = group_count;
+			const auto* first_group = groups;
+			auto        candidates  = group_count;
 			if (repeated) {
 				const auto& g = groups[task / image_count];
 				if (g.semantic_slot_id == component.semantic_slot_id && g.block_x == x && g.block_y == y_coord) {
@@ -1688,10 +1696,10 @@ __global__ void rgb_idct_kernel(const DeviceCoeffBinding*                   bind
 			                                          rank_count,
 			                                          payload,
 			                                          payload_size);
-			dst[lane]                = linear;
-			row[lane]                = location.row;
-			base[lane]               = location.binding_base;
-			table[lane]              = component.quant_table_index * 64;
+			dst[lane]           = image_id * total + block;
+			row[lane]           = location.row;
+			base[lane]          = location.binding_base;
+			table[lane]         = component.quant_table_index * 64;
 		}
 		__syncthreads();
 		int v[8];
@@ -1735,64 +1743,119 @@ __device__ __forceinline__ int sample_at(const uint8_t* data, unsigned x, unsign
 
 // Centered 4:2:0 chroma interpolation. The alternating rounding bias
 // matches libjpeg's h2v2 fancy upsampling before YCbCr-to-RGB conversion.
+template <bool Full>
 __device__ __forceinline__ int chroma_at(const uint8_t* plane, int x, int y) {
-	constexpr auto side = JpegDctRgbOutput::kCBlocks;
-	const int      u = x / 2 + 4, v = y / 2 + 4;
-	const int      next_u = u + ((x & 1) ? 1 : -1);
-	const int      next_v = v + ((y & 1) ? 1 : -1);
-	const int      sum    = 9 * sample_at<side>(plane, u, v) + 3 * sample_at<side>(plane, next_u, v) +
+	constexpr auto side = Full ? JpegDctRgbOutput::kFull.c_blocks : JpegDctRgbOutput::kCrop.c_blocks;
+	const int      u = x / 2 + (Full ? 0 : 4), v = y / 2 + (Full ? 0 : 4);
+	int            next_u = u + ((x & 1) ? 1 : -1);
+	int            next_v = v + ((y & 1) ? 1 : -1);
+	if constexpr (Full) {
+		next_u = min(255, max(0, next_u));
+		next_v = min(255, max(0, next_v));
+	}
+	const int sum = 9 * sample_at<side>(plane, u, v) + 3 * sample_at<side>(plane, next_u, v) +
 	                3 * sample_at<side>(plane, u, next_v) + sample_at<side>(plane, next_u, next_v);
 	return ((sum + 8 - (x & 1)) >> 4) - 128;
 }
 
-__device__ __forceinline__ uchar4 resize_pair(uchar4 a, uchar4 b, uchar4 c, uchar4 d) {
+// Exact 2:1 Pillow antialias filters. Round and clamp after each axis.
+__device__ __forceinline__ int cubic_channel(int outer, int next, int inner, int center) {
+	return min(255, max(0, (111 * center + 29 * inner - 9 * next - 3 * outer + 128) >> 8));
+}
+
+template <int Stride, bool Full, bool Cubic>
+__device__ __forceinline__ uchar4 resize_rgb(const uchar4* p, unsigned pos) {
+	const auto a = p[0], b = p[Stride], c = p[2 * Stride], d = p[3 * Stride];
+	if constexpr (Cubic) {
+		const auto e = p[4 * Stride], f = p[5 * Stride], g = p[6 * Stride], h = p[7 * Stride];
+		return make_uchar4(cubic_channel(a.x + h.x, b.x + g.x, c.x + f.x, d.x + e.x),
+		                   cubic_channel(a.y + h.y, b.y + g.y, c.y + f.y, d.y + e.y),
+		                   cubic_channel(a.z + h.z, b.z + g.z, c.z + f.z, d.z + e.z),
+		                   0);
+	}
+	if constexpr (Full) {
+		// At a source edge Pillow drops the missing tap and renormalizes.
+		if (pos == 0 || pos == 255) {
+			const auto edge = pos == 0 ? d : a;
+			return make_uchar4((3 * (b.x + c.x) + edge.x + 3) / 7,
+			                   (3 * (b.y + c.y) + edge.y + 3) / 7,
+			                   (3 * (b.z + c.z) + edge.z + 3) / 7,
+			                   0);
+		}
+	}
 	return make_uchar4((a.x + 3 * (b.x + c.x) + d.x + 4) >> 3,
 	                   (a.y + 3 * (b.y + c.y) + d.y + 4) >> 3,
 	                   (a.z + 3 * (b.z + c.z) + d.z + 4) >> 3,
 	                   0);
 }
 
-// A 32x8 output tile consumes a 66x18 source tile. Keep RGB in shared
-// memory and round each separable [1,3,3,1]/8 pass as in PIL bilinear resize.
+// Each 32x8 output tile holds the RGB samples and horizontal pass in shared memory.
+template <bool Full, bool Cubic>
 __global__ void rgb_output_kernel(const uint8_t*                              samples,
                                   const JpegDctDevicePlanlessImageDescriptor* images,
                                   JpegDctRgbOutput                            rgb,
                                   float*                                      output) {
-	using Rgb                = JpegDctRgbOutput;
-	constexpr unsigned side  = Rgb::kSide;
-	constexpr unsigned plane = side * side;
+	constexpr auto     grid = Full ? JpegDctRgbOutput::kFull : JpegDctRgbOutput::kCrop;
+	constexpr unsigned side = grid.side, plane = side * side;
+	constexpr int      halo  = Cubic ? 3 : 1;
+	constexpr int      width = 64 + 2 * halo, height = 16 + 2 * halo;
 	const auto&        image = images[blockIdx.z];
-	const auto*        luma  = samples + size_t(blockIdx.z) * Rgb::kBlocks * 64;
-	const auto*        cb    = luma + Rgb::kYBlocks * Rgb::kYBlocks * 64;
-	const auto*        cr    = cb + Rgb::kCBlocks * Rgb::kCBlocks * 64;
-	__shared__ uchar4  pixels[18][66];
-	__shared__ uchar4  rows[18][32];
+	const auto*        luma  = samples + size_t(blockIdx.z) * grid.blocks() * 64;
+	const auto*        cb    = luma + grid.y_blocks * grid.y_blocks * 64;
+	const auto*        cr    = cb + grid.c_blocks * grid.c_blocks * 64;
+	__shared__ uchar4  pixels[height][width];
+	__shared__ uchar4  rows[height * 32];
 	const unsigned     tx = threadIdx.x, ty = threadIdx.y;
-	for (unsigned i = ty * 32 + tx; i < 18 * 66; i += 256) {
-		const int  x           = blockIdx.x * 64 + i % 66 + 7;
-		const int  y           = blockIdx.y * 16 + i / 66 + 7;
-		const auto l           = sample_at<Rgb::kYBlocks>(luma, x, y);
-		const auto b           = chroma_at(cb, x, y);
-		const auto r           = chroma_at(cr, x, y);
-		pixels[i / 66][i % 66] = make_uchar4(min(255, max(0, l + ((91881 * r + 32768) >> 16))),
-		                                     min(255, max(0, l + ((-22554 * b - 46802 * r + 32768) >> 16))),
-		                                     min(255, max(0, l + ((116130 * b + 32768) >> 16))),
-		                                     0);
+	for (int i = ty * 32 + tx; i < height * width; i += 256) {
+		int x = int(blockIdx.x) * 64 + i % width + (Full ? 0 : 8) - halo;
+		int y = int(blockIdx.y) * 16 + i / width + (Full ? 0 : 8) - halo;
+		if constexpr (Full) {
+			x = min(511, max(0, x));
+			y = min(511, max(0, y));
+		}
+		const auto l                 = sample_at<grid.y_blocks>(luma, x, y);
+		const auto b                 = chroma_at<Full>(cb, x, y);
+		const auto r                 = chroma_at<Full>(cr, x, y);
+		pixels[i / width][i % width] = make_uchar4(min(255, max(0, l + ((91881 * r + 32768) >> 16))),
+		                                           min(255, max(0, l + ((-22554 * b - 46802 * r + 32768) >> 16))),
+		                                           min(255, max(0, l + ((116130 * b + 32768) >> 16))),
+		                                           0);
 	}
 	__syncthreads();
-	for (unsigned i = ty; i < 18; i += 8) {
-		const auto* p = &pixels[i][2 * tx];
-		rows[i][tx]   = resize_pair(p[0], p[1], p[2], p[3]);
+	const auto x = blockIdx.x * 32 + tx;
+	const auto y = blockIdx.y * 8 + ty;
+	for (unsigned i = ty; i < height; i += 8) {
+		rows[i * 32 + tx] = resize_rgb<1, Full, Cubic>(&pixels[i][2 * tx], x);
 	}
 	__syncthreads();
-	const auto color = resize_pair(rows[2 * ty][tx], rows[2 * ty + 1][tx], rows[2 * ty + 2][tx], rows[2 * ty + 3][tx]);
-	const auto x     = blockIdx.x * 32 + tx;
-	const auto y     = blockIdx.y * 8 + ty;
+	const auto color = resize_rgb<32, Full, Cubic>(&rows[2 * ty * 32 + tx], y);
 	auto*      dst =
 	    output + size_t(image.request_index) * 3 * plane + y * side + (image.horizontal_flip ? side - 1 - x : x);
 	dst[0]         = (__fdiv_rn(color.x, 255.0F) - rgb.mean[0]) / rgb.stddev[0];
 	dst[plane]     = (__fdiv_rn(color.y, 255.0F) - rgb.mean[1]) / rgb.stddev[1];
 	dst[2 * plane] = (__fdiv_rn(color.z, 255.0F) - rgb.mean[2]) / rgb.stddev[2];
+}
+
+void launch_rgb_output(const uint8_t*                              samples,
+                       const JpegDctDevicePlanlessImageDescriptor* images,
+                       JpegDctRgbOutput                            rgb,
+                       float*                                      output,
+                       size_t                                      image_count,
+                       cudaStream_t                                stream) {
+	using Resize    = JpegDctRgbOutput::Resize;
+	const auto side = rgb.grid().side;
+	const dim3 tiles(side / 32, side / 8, image_count), threads(32, 8);
+	switch (rgb.resize) {
+	case Resize::kBilinear224:
+		rgb_output_kernel<false, false><<<tiles, threads, 0, stream>>>(samples, images, rgb, output);
+		break;
+	case Resize::kBicubic224:
+		rgb_output_kernel<false, true><<<tiles, threads, 0, stream>>>(samples, images, rgb, output);
+		break;
+	case Resize::kBilinear256:
+		rgb_output_kernel<true, false><<<tiles, threads, 0, stream>>>(samples, images, rgb, output);
+		break;
+	}
 }
 
 } // namespace fastlens::jpeg::detail

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fastlens.profiles.rgb import IMAGENET_224
+from fastlens.profiles.rgb import IMAGENET_224, IMAGENET_224_BICUBIC, RGBNOMORE_224, RGBNOMORE_256
 from fastlens.torch import DirectDctPipeline, DirectDctReader
 
 
@@ -71,6 +71,33 @@ class ImageNetRgbTest(unittest.TestCase):
             views = [batch.projected for batch in batches]
         self.assertTrue(all(x.is_cuda and x.is_contiguous() for x in views))
         torch.testing.assert_close(torch.cat(views).cpu(), reference, rtol=0, atol=0)
+
+    def test_bicubic_and_rgbnomore_pixels(self):
+        import torch
+        from PIL import Image
+        from torchvision import transforms
+        from torchvision.models import EfficientNet_B0_Weights
+
+        def rgbnomore(side):
+            return transforms.Compose([
+                transforms.Resize(256), transforms.CenterCrop(side), transforms.ToTensor(),
+                transforms.Lambda(lambda x: 2 * x - 1),
+            ])
+
+        reader = DirectDctReader(self.manifest, module_path=self.module)
+        ids = [2, 0, 1]
+        for profile, reference in (
+            (IMAGENET_224_BICUBIC, EfficientNet_B0_Weights.IMAGENET1K_V1.transforms()),
+            (RGBNOMORE_224, rgbnomore(224)),
+            (RGBNOMORE_256, rgbnomore(256)),
+        ):
+            with self.subTest(profile=profile.id):
+                expected = []
+                for i in ids:
+                    with Image.open(self.paths[i]) as image:
+                        expected.append(reference(image.convert("RGB")))
+                actual = reader.read(ids, profile).projected
+                torch.testing.assert_close(actual.cpu(), torch.stack(expected), rtol=0, atol=0)
 
     def test_incompatible_inputs(self):
         reader = DirectDctReader(self.manifest, module_path=self.module)

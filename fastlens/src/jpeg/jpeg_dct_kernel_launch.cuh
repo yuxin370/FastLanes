@@ -79,11 +79,14 @@ __global__ void rgb_idct_kernel(const DeviceCoeffBinding*                   bind
                                 uint32_t                                    offset,
                                 uint32_t                                    count,
                                 const uint16_t*                             quant,
+                                bool                                        full,
                                 uint8_t*                                    samples);
-__global__ void rgb_output_kernel(const uint8_t*                              samples,
-                                  const JpegDctDevicePlanlessImageDescriptor* images,
-                                  JpegDctRgbOutput                            rgb,
-                                  float*                                      output);
+void launch_rgb_output(const uint8_t*                              samples,
+                       const JpegDctDevicePlanlessImageDescriptor* images,
+                       JpegDctRgbOutput                            rgb,
+                       float*                                      output,
+                       size_t                                      image_count,
+                       cudaStream_t                                stream);
 
 __global__ void transformed_dct_grid_planless_kernel(const DeviceCoeffBinding*                   column_bindings,
                                                      const JpegDctDevicePlanlessImageDescriptor* images,

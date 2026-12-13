@@ -1,8 +1,10 @@
 """Compare normalized RGB delivery, pretrained inference and fine-tuning on the same JPEGs."""
 
 import argparse
+import csv
 import json
 import math
+import os
 import statistics
 import time
 from contextlib import ExitStack, nullcontext
@@ -12,12 +14,31 @@ from pathlib import Path
 import torch
 from torchvision import models
 
-from fastlens.profiles.rgb import IMAGENET_224
+from fastlens.benchmarks.baselines.system_rgbnomore.inference import model_factory
+from fastlens.profiles.rgb import IMAGENET_224, IMAGENET_224_BICUBIC, RGBNOMORE_224, RGBNOMORE_256
 from fastlens.torch import DirectDctPipeline
 
 
-def dali_reader(paths, batch_size, threads, roi, hw_decoder_load):
+PROFILES = {
+    "vit_b_16": IMAGENET_224,
+    "mobilenet_v2": IMAGENET_224,
+    "mobilenet_v2_dctnet": IMAGENET_224,
+    "resnet50": IMAGENET_224,
+    "efficientnet_b0": IMAGENET_224_BICUBIC,
+    "vitti": RGBNOMORE_224,
+    "swinv2_t": RGBNOMORE_256,
+}
+RGBNOMORE_MODELS = {"vitti": model_factory.VITTI_MODEL_ID, "swinv2_t": model_factory.SWINV2_T_MODEL_ID}
+
+
+def dali_reader(paths, batch_size, threads, roi, hw_decoder_load, profile):
     from nvidia.dali import fn, pipeline_def, types
+
+    crop = 256 if profile == RGBNOMORE_256 else 224
+    interpolation = types.INTERP_CUBIC if profile == IMAGENET_224_BICUBIC else types.INTERP_LINEAR
+    mean, std = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
+    if profile in (RGBNOMORE_224, RGBNOMORE_256):
+        mean = std = (0.5, 0.5, 0.5)
 
     @pipeline_def
     def graph():
@@ -37,12 +58,11 @@ def dali_reader(paths, batch_size, threads, roi, hw_decoder_load):
             pixels = fn.decoders.image(encoded, **options)
         pixels = fn.resize(
             pixels, device="gpu", resize_shorter=240 if roi else 256,
-            interp_type=types.INTERP_LINEAR, antialias=True,
+            interp_type=interpolation, antialias=True,
         )
         return fn.crop_mirror_normalize(
-            pixels, device="gpu", dtype=types.FLOAT, output_layout="CHW", crop=(224, 224),
-            mean=[255 * x for x in (0.485, 0.456, 0.406)],
-            std=[255 * x for x in (0.229, 0.224, 0.225)],
+            pixels, device="gpu", dtype=types.FLOAT, output_layout="CHW", crop=(crop, crop),
+            mean=[255 * x for x in mean], std=[255 * x for x in std],
         ), ids
 
     pipe = graph(
@@ -64,8 +84,8 @@ def dali_reader(paths, batch_size, threads, roi, hw_decoder_load):
     return batches
 
 
-def fastlens_reader(stack, manifest, size, batch_size):
-    pipe = stack.enter_context(DirectDctPipeline(manifest, profile=IMAGENET_224, batch_size=batch_size))
+def fastlens_reader(stack, manifest, size, batch_size, profile):
+    pipe = stack.enter_context(DirectDctPipeline(manifest, profile=profile, batch_size=batch_size))
     schedule = [range(i, min(i + 1024, size)) for i in range(0, size, 1024)]
 
     def batches(check_order):
@@ -81,14 +101,19 @@ def fastlens_reader(stack, manifest, size, batch_size):
     return batches
 
 
-def labels_for(paths):
-    # torchvision uses lexicographic WNID order, not the original ILSVRC numeric IDs.
-    root = Path(paths[0]).parent.parent
-    classes = sorted(p.name for p in root.iterdir() if p.is_dir() and p.name.startswith("n"))
-    if len(classes) != 1000:
-        raise ValueError("expected an ImageNet-1K split with one directory per WNID")
-    indices = {name: i for i, name in enumerate(classes)}
-    return torch.tensor([indices[Path(p).parent.name] for p in paths], device="cuda")
+def labels_for(paths, index_csv=None):
+    if index_csv is None:
+        # torchvision classifiers use lexicographic WNID order.
+        root = Path(paths[0]).parent.parent
+        classes = sorted(p.name for p in root.iterdir() if p.is_dir() and p.name.startswith("n"))
+        indices = {name: i for i, name in enumerate(classes)}
+    else:
+        # Both RGB-no-more checkpoints use the original numeric ILSVRC labels.
+        with index_csv.open() as f:
+            indices = {Path(r["Filepath"]).parent.name: int(r["Label"]) for r in csv.DictReader(f)}
+    if len(indices) != 1000 or set(indices.values()) != set(range(1000)):
+        raise ValueError("expected a complete ImageNet-1K WNID to class mapping")
+    return torch.tensor([indices[Path(p).parent.name] for p in paths])
 
 
 def main():
@@ -97,7 +122,11 @@ def main():
     parser.add_argument("--paths", type=Path, help="JPEG paths in manifest image-ID order")
     parser.add_argument("--pipeline", choices=["fastlens", "dali", "dali-roi"], default="fastlens")
     parser.add_argument("--mode", choices=["input", "inference", "finetune"], default="inference")
-    parser.add_argument("--model", choices=["vit_b_16", "mobilenet_v2"], default="vit_b_16")
+    parser.add_argument("--model", choices=PROFILES, default="vit_b_16")
+    parser.add_argument("--rgbnomore-root", type=Path, default=Path.home() / "RGB-no-more")
+    parser.add_argument("--rgbnomore-data", type=Path,
+                        default=Path(__file__).resolve().parents[1] / "data/system_rgbnomore/e2e_v2",
+                        help="directory containing indexbase_val.csv and checkpoints/ for vitti and swinv2_t")
     parser.add_argument("--precision", choices=["fp32", "bf16"], help="default FP32 inference, BF16 fine-tuning")
     parser.add_argument("--images", type=int)
     parser.add_argument("--batch-size", type=int, default=64)
@@ -105,6 +134,9 @@ def main():
     parser.add_argument("--hw-decoder-load", type=float, default=0.65, help="DALI hardware JPEG decoder fraction")
     parser.add_argument("--repeats", type=int, default=3)
     args = parser.parse_args()
+    profile = PROFILES[args.model]
+    if profile == RGBNOMORE_256 and args.pipeline == "dali-roi":
+        parser.error("SwinV2-T uses the entire 512x512 source, use --pipeline dali")
     if args.repeats < 1 or (args.images is not None and args.images < 1):
         parser.error("repeats and images must be positive")
     if args.batch_size < 1 or 1024 % args.batch_size:
@@ -120,17 +152,38 @@ def main():
     torch.backends.cudnn.allow_tf32 = False
     model = None
     if args.mode != "input":
-        labels = labels_for(paths)
-        weights = models.get_model_weights(args.model).IMAGENET1K_V1
-        model = models.get_model(args.model, weights=weights).cuda().train(train)
+        if args.model in RGBNOMORE_MODELS:
+            spec = model_factory.resolve_model(RGBNOMORE_MODELS[args.model])
+            weights = spec.rgb_checkpoint_name
+            labels = labels_for(paths, args.rgbnomore_data / "indexbase_val.csv").cuda()
+            model = model_factory.build_rgb_model(
+                args.rgbnomore_root, args.rgbnomore_data / "checkpoints" / weights,
+                torch.device("cpu"), model_id=spec.model_id,
+            )
+        elif args.model == "mobilenet_v2_dctnet":
+            if os.environ.get("DCTNET_PROFILE") not in ("mobilenet24", "mobilenet32"):
+                parser.error("set DCTNET_PROFILE=mobilenet24 or mobilenet32 for the DCTNet RGB adapter")
+            from fastlens.benchmarks.dct_models import rgb as dctnet_rgb
+
+            labels = labels_for(paths).cuda()
+            weights = dctnet_rgb.CHECKPOINT.name
+            model = dctnet_rgb.model().requires_grad_(train)
+        else:
+            labels = labels_for(paths).cuda()
+            weights = models.get_model_weights(args.model).IMAGENET1K_V1
+            model = models.get_model(args.model, weights=weights)
         if train:
-            state = weights.get_state_dict(progress=False, check_hash=True, weights_only=True)
+            # Keep the CPU weights and buffers for restoring each independent trial.
+            state = model.state_dict()
+        model.cuda().train(train)
 
     with ExitStack() as stack:
         if args.pipeline == "fastlens":
-            batches = fastlens_reader(stack, args.manifest, len(paths), args.batch_size)
+            batches = fastlens_reader(stack, args.manifest, len(paths), args.batch_size, profile)
         else:
-            batches = dali_reader(paths, args.batch_size, args.threads, args.pipeline == "dali-roi", args.hw_decoder_load)
+            batches = dali_reader(
+                paths, args.batch_size, args.threads, args.pipeline == "dali-roi", args.hw_decoder_load, profile
+            )
         rates = []
         for trial in range(args.repeats + 1):
             if train:
@@ -167,7 +220,7 @@ def main():
             if trial:
                 rates.append(count / elapsed)
     result = dict(
-        pipeline=args.pipeline, mode=args.mode, gpu=torch.cuda.get_device_name(),
+        pipeline=args.pipeline, mode=args.mode, profile=profile.id, gpu=torch.cuda.get_device_name(),
         images=count, batch_size=args.batch_size, images_per_second=rates,
         median=statistics.median(rates),
     )
