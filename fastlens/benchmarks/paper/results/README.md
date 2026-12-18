@@ -93,12 +93,13 @@ python -m fastlens.benchmarks.paper.reproduce statistics
 This prints Fig. 9/10/11a summaries and both means for Fig. 11b. It does not change
 published CSVs or the PDF. The existing figure command redraws all ten figures.
 
-`section_6_2_5/shared.csv` retains the original shared-crop records from
+`section_6_2_5/shared.csv` contains shared-crop epoch metrics from
 `a800_convergence_20261003/figures/convergence_observed.csv`. The two independent
-JSONL files retain all metrics from `a800_swin_independent_20261012/remote/independent/`
-and `a800_crop_policy_20261010/remote/independent/`. `convergence.csv` combines all
-four curves; epoch is one-based. Blank columns mean that a metric was not
-exported into that combined table, not zero. There is one seed per curve.
+JSONL files contain epoch metrics from `a800_swin_independent_20261012/remote/independent/`
+and `a800_crop_policy_20261010/remote/independent/`. These exports omit some
+execution metadata and the local path for the resumed MobileNet run.
+`convergence.csv` combines all four curves with one-based epoch numbers.
+Blank cells denote omitted fields. Each curve uses one seed.
 
 ## Storage evidence and source boundaries
 

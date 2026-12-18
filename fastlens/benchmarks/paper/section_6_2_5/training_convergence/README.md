@@ -1,6 +1,13 @@
 # §6.2.5 — Training convergence (Figure 12)
 
-Defaults: SwinV2 and MobileNet24, both crop policies, 300 epochs, 8 processes, BF16, microbatch 64/global batch 1,024, seed 11997733, 4 segments per pool, pread. This requires the A800-scale training inputs and validation layouts. Historical shared MobileNet training changed GPU count during continuation; a fresh 8-GPU run follows the recipe, not the historical interrupted execution timeline.
+The default recipe trains SwinV2 and MobileNet24 with both crop policies for
+300 epochs using BF16, microbatches of 64, a global batch of 1,024, seed
+11997733, 4 segments per pool and pread. It requires the A800-scale training
+inputs and validation layouts. The launcher uses the visible CUDA devices by
+default. Set `--nproc-per-node` to specify the process count.
+
+The shared-crop MobileNet run resumed after an interruption. The two MobileNet
+runs differed in more than crop policy, so their comparison is descriptive.
 
 ## Prepare and validate
 

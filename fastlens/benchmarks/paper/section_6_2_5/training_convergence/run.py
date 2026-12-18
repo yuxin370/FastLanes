@@ -9,7 +9,7 @@ def main():
     p = parser(__doc__, 'section_6_2_5/training_convergence')
     p.add_argument('--models', nargs='+', choices=('swinv2', 'mobilenet24'), default=['swinv2', 'mobilenet24'])
     p.add_argument('--crop-policies', nargs='+', choices=('per-pls', 'per-sample'), default=['per-pls', 'per-sample'])
-    p.add_argument('--nproc-per-node', type=int, default=8)
+    p.add_argument('--nproc-per-node', type=int, help='Processes per node (defaults to visible CUDA devices)')
     p.add_argument('--epochs', type=int, default=300)
     p.add_argument('--seed', type=int, default=11997733)
     p.add_argument('--microbatch', type=int, default=64)
@@ -23,13 +23,14 @@ def main():
     if args.action == 'plot':
         plot(args, 'plot_training_convergence.py')
         return
+    nproc = 'gpu' if args.nproc_per_node is None else args.nproc_per_node
     mapping_hash = '<SHA256 of mapping>' if args.dry_run else hashlib.sha256(args.mapping.read_bytes()).hexdigest()
     for model in args.models:
         validation = ('imagenet512_val_release_v1' if model == 'swinv2'
                       else 'backup/offline_model_input/imagenet512_val_mobilenet112_release_v1')
         for policy in args.crop_policies:
             execute([*PYTHON, '-m', 'torch.distributed.run', '--standalone',
-                     '--nproc-per-node', args.nproc_per_node, '-m', 'fastlens.benchmarks.training_pls.distributed',
+                     '--nproc-per-node', nproc, '-m', 'fastlens.benchmarks.training_pls.distributed',
                      '--model', model, '--manifest', args.manifest, '--mapping', args.mapping,
                      '--mapping-sha256', mapping_hash, '--validation-data', args.validation_root / validation,
                      '--epochs', args.epochs, '--seed', args.seed, '--microbatch', args.microbatch,

@@ -32,7 +32,7 @@ def main():
         summary = {}
         for policy, values, color, linestyle, sources in (
             ("shared", [float(r["top1"]) for r in shared], shared_color, "-",
-             sorted({r["raw_result"] for r in shared})),
+             sorted({r["raw_result"] for r in shared if r["raw_result"]})),
             ("independent", [r["validation"]["top1"] for r in independent], independent_color, "--", [str(source)]),
         ):
             policy_label = "Partition-Shared Crop" if policy == "shared" else "Independent Crop"
@@ -44,9 +44,9 @@ def main():
                 raw_results=sources,
             )
         summary["shared_minus_independent_final_pp"] = summary["shared"]["final_top1"] - summary["independent"]["final_top1"]
-        summary["scope"] = "Descriptive, post-hoc summary of all299 adjacent changes; one seed, no equivalence margin. " + (
-            "Swin fixes eight ranks, initial model, rank sample orders, LR and contract except crop policy."
-            if model == "swinv2" else "MobileNet uses different GPU-count configurations; not a crop-only causal stability test."
+        summary["scope"] = "Descriptive post-hoc summary of 299 adjacent changes with one seed and no equivalence margin. " + (
+            "Swin uses the same initial model, sample orders and learning rate across crop policies."
+            if model == "swinv2" else "The MobileNet runs differed in more than crop policy."
         )
         # Rendering must not modify the original experiment records.
         for policy in ('shared', 'independent'):
