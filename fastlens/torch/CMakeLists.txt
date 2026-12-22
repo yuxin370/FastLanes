@@ -86,14 +86,19 @@ set_target_properties(_fastlens_direct_dct PROPERTIES
 )
 
 if (FASTLENS_INSTALL_TORCH_PACKAGE)
+	if (SKBUILD)
+		set(FASTLENS_SDK_LIBDIR "$ORIGIN/../../pyfastlanes/lib")
+	else ()
+		set(FASTLENS_SDK_LIBDIR "$<TARGET_FILE_DIR:FLS::gpu>")
+	endif ()
 	set_target_properties(_fastlens_direct_dct PROPERTIES
-		INSTALL_RPATH "$ORIGIN/../../pyfastlanes/lib;$ORIGIN/../../torch/lib")
+		INSTALL_RPATH "${FASTLENS_SDK_LIBDIR};$ORIGIN/../../torch/lib")
 	install(TARGETS _fastlens_direct_dct
 		LIBRARY DESTINATION fastlens/torch
 		RUNTIME DESTINATION fastlens/torch)
 	if (FASTLENS_BUILD_TOOLS)
 		set_target_properties(fastlens_jpeg_dct_tool fastlens_block_major_access_tool PROPERTIES
-			INSTALL_RPATH "$ORIGIN/../../pyfastlanes/lib")
+			INSTALL_RPATH "${FASTLENS_SDK_LIBDIR}")
 		install(TARGETS fastlens_jpeg_dct_tool fastlens_block_major_access_tool
 			RUNTIME DESTINATION fastlens/bin)
 	endif ()
