@@ -92,11 +92,17 @@ else ()
     )
 endif ()
 
+find_package(Threads REQUIRED)
+if (CMAKE_THREAD_LIBS_INIT STREQUAL "-pthread")
+    target_compile_options(fls_headers INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:-pthread>")
+endif ()
+
 target_compile_features(FastLanes PUBLIC cxx_std_20)
 
 target_link_libraries(FastLanes
         PUBLIC
         FastLanes::headers
+        ${CMAKE_THREAD_LIBS_INIT}
 )
 
 # Let consumers know whether they are linking against a static or shared build.
