@@ -13,6 +13,7 @@
 #include "fls/expression/data_type.hpp" // for DataType, get_physical_type
 #include "fls/expression/expression_executor.hpp"
 #include "fls/expression/interpreter.hpp"
+#include "fls/expression/physical_expression.hpp"
 #include "fls/expression/rpn.hpp" // for Operator, Operand, NewRPN
 #include "fls/footer/column_descriptor.hpp"
 #include "fls/footer/column_descriptor_generated.h"
@@ -689,6 +690,32 @@ n_t TryExpr(const rowgroup_pt&       col,
             const OperatorToken&     token,
             RowgroupDescriptorT&     footer,
             const Connection&        con) {
+	auto sample_size = con.get_sample_size();
+
+	if (sample_size == 0 || sample_size > footer.m_n_vec) {
+		sample_size = footer.m_n_vec;
+	}
+
+	// Cross-vector RLE scans the entire rowgroup even during sampling. Counting
+	// transitions gives the exact sizes of its two block-based segments.
+	const auto cross_rle_size = [&](const auto& values) {
+		n_t runs = 1;
+		for (size_t i = 1; i < values.size(); ++i) {
+			runs += values[i] != values[i - 1];
+		}
+		const auto segment_size = [&](size_t width) {
+			return ScaleDownTheSize(runs * width + sizeof(entry_point_t), sample_size, footer.m_n_vec);
+		};
+		return segment_size(sizeof(values[0])) + segment_size(sizeof(len_t));
+	};
+	const auto& column = col[column_descriptor.idx];
+	if (token == OperatorToken::EXP_CROSS_RLE_I08) {
+		return cross_rle_size(std::get<up<col_i08>>(column)->data);
+	}
+	if (token == OperatorToken::EXP_CROSS_RLE_I16) {
+		return cross_rle_size(std::get<up<col_i16>>(column)->data);
+	}
+
 	n_t size {0};
 
 	// interpret
@@ -697,12 +724,6 @@ n_t TryExpr(const rowgroup_pt&       col,
 	new_column_descriptor.encoding_rpn->operator_tokens.push_back(token);
 
 	const auto physical_expr_up = Interpreter::Encoding::Interpret(new_column_descriptor, col, state);
-
-	auto sample_size = con.get_sample_size();
-
-	if (sample_size == 0 || sample_size > footer.m_n_vec) {
-		sample_size = footer.m_n_vec;
-	}
 
 	const n_t*  vec_idxs;
 	vector<n_t> dyn_layout; // keeps data alive if we fall back
@@ -1063,6 +1084,14 @@ struct col_map_1t1_visitor {
 		const bool right_has_null_map = !right_col->null_map_arr.empty();
 		if ((left_has_null_map && rows != left_col->null_map_arr.size()) ||
 		    (right_has_null_map && rows != right_col->null_map_arr.size())) {
+			return false;
+		}
+
+		// A bijection preserves both the cardinality and the highest frequency.
+		const auto& left_stats  = left_col->m_stats.bimap_frequency;
+		const auto& right_stats = right_col->m_stats.bimap_frequency;
+		if (!left_has_null_map && !right_has_null_map &&
+		    (left_stats.size() != right_stats.size() || left_stats.max_freq != right_stats.max_freq)) {
 			return false;
 		}
 
