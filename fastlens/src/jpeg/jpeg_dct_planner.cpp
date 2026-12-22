@@ -99,6 +99,44 @@ void configure_crop_execution_mode(detail::JpegDctDeviceRowgroupPlan& rowgroup,
 	}
 }
 
+// Each compact rowgroup holds one vector. Keep every crop of a source image
+// in one workset, so all contributions to a resized block are reduced together.
+bool partition_compact_worksets(detail::JpegDctDeviceImageMajorPlanlessPlan&    compact,
+                                std::vector<detail::JpegDctDeviceRowgroupPlan>& rows,
+                                const std::vector<uint32_t>&                    row_images,
+                                const std::vector<JpegDctImageCropRequest>&     requests,
+                                size_t                                          limit) {
+	struct Owner {
+		size_t count   = 0;
+		size_t workset = std::numeric_limits<size_t>::max();
+	};
+	std::unordered_map<uint32_t, Owner> owners;
+	for (auto id : row_images)
+		++owners[id].count;
+	for (size_t i = 0; i < compact.images.size(); ++i) {
+		auto& owner = owners.at(requests[compact.images[i].request_index].global_image_index);
+		if (owner.workset == std::numeric_limits<size_t>::max()) {
+			if (owner.count > limit)
+				return false;
+			if (compact.worksets.empty() || owner.count > limit - compact.worksets.back().rowgroups)
+				compact.worksets.emplace_back();
+			owner.workset = compact.worksets.size() - 1;
+			compact.worksets.back().rowgroups += owner.count;
+		}
+		compact.worksets[owner.workset].images.push_back(i);
+	}
+	// First occurrences already give physical workset order for unique requests.
+	if (owners.size() != compact.images.size()) {
+		std::vector<std::vector<detail::JpegDctDeviceRowgroupPlan>> groups(compact.worksets.size());
+		for (size_t i = 0; i < rows.size(); ++i)
+			groups[owners.at(row_images[i]).workset].push_back(std::move(rows[i]));
+		rows.clear();
+		for (auto& group : groups)
+			rows.insert(rows.end(), std::make_move_iterator(group.begin()), std::make_move_iterator(group.end()));
+	}
+	return true;
+}
+
 } // namespace
 
 void detail::build_block_major_coordinate_group_lookup(JpegDctDeviceBlockMajorPlanlessPlan& plan) {
@@ -308,12 +346,12 @@ detail::JpegDctDeviceBlockMajorActiveOutputSchedule detail::build_block_major_ac
 	// Reuse the coordinate/workset calculation, while retaining the original
 	// per-image output order and existing on-disk schedule representation.
 	using OwnershipKey = std::array<int64_t, 14>;
+	struct OutputRun {
+		uint32_t workset, begin, end;
+	};
 	struct OwnershipTemplate {
-		size_t                                     occurrences   = 0U;
-		std::vector<uint32_t>                      images;
-		bool                                       ready         = false;
-		uint64_t                                   contributions = 0U;
-		std::vector<std::pair<uint32_t, uint32_t>> outputs;
+		std::vector<uint32_t>  images;
+		std::vector<OutputRun> runs;
 	};
 	const auto ownership_key = [&](const auto& image, const auto& component, const size_t index) {
 		return OwnershipKey {image.shard_id,
@@ -332,33 +370,114 @@ detail::JpegDctDeviceBlockMajorActiveOutputSchedule detail::build_block_major_ac
 		                     index == 0U ? transform.y_output_height_blocks : transform.cbcr_output_height_blocks};
 	};
 	std::map<OwnershipKey, OwnershipTemplate> ownership_templates;
-	if (allow_repeated_images) {
+	bool grouped = false;
+	if (allow_repeated_images && !shared_geometry) {
 		for (size_t i = 0U; i < scheduled_images; ++i) {
 			const auto& image = plan.images[i];
 			for (size_t c = 0U; c < image.components.size(); ++c) {
 				if (image.components[c].present != 0U) {
 					auto& entry = ownership_templates[ownership_key(image, image.components[c], c)];
-					++entry.occurrences;
+					entry.images.push_back(static_cast<uint32_t>(i));
+					grouped |= entry.images.size() > 1U;
 				}
 			}
 		}
 	}
-	const bool grouped =
-	    !shared_geometry && std::any_of(ownership_templates.begin(), ownership_templates.end(), [](const auto& entry) {
-		    return entry.second.occurrences > 1U;
-	    });
-	if (grouped) {
-		for (size_t i = 0; i < plan.images.size(); ++i)
-			for (size_t c = 0; c < plan.images[i].components.size(); ++c)
-				if (plan.images[i].components[c].present)
-					ownership_templates.at(ownership_key(plan.images[i], plan.images[i].components[c], c))
-					    .images.push_back(static_cast<uint32_t>(i));
-	}
-	uint64_t              actual_contribution_visits = 0U;
+	// A source interval [a,b) overlaps outputs [floor(a*up/down),ceil(b*up/down)).
+	// Clip the source to real blocks first, excluding padding on either side.
+	struct Axis {
+		int64_t origin, extent, output, up, down;
+
+		int64_t first() const {
+			return std::max<int64_t>(0, -origin);
+		}
+		int64_t limit() const {
+			return std::min(extent - origin, (output * down + up - 1) / up);
+		}
+		int64_t begin(int64_t a) const {
+			return a * up / down;
+		}
+		int64_t end(int64_t b) const {
+			return std::min(output, (b * up + down - 1) / down);
+		}
+	};
+	std::vector<OutputRun> projected;
+	uint64_t               actual_contribution_visits = 0U;
+
+	const auto project_runs = [&](OwnershipTemplate& entry,
+	                              const auto& component,
+	                              const auto& lookup,
+	                              uint32_t output_width,
+	                              uint32_t output_height,
+	                              uint64_t component_offset) -> uint64_t {
+		const Axis x {component.crop_x, component.width_in_blocks, output_width,
+		              component.x_up_factor, component.x_down_factor};
+		const Axis y {component.crop_y, component.height_in_blocks, output_height,
+		              component.y_up_factor, component.y_down_factor};
+		const auto x0 = x.first(), x1 = x.limit(), y0 = y.first(), y1 = y.limit();
+		if (x0 >= x1 || y0 >= y1) {
+			return 0U;
+		}
+		const auto left = x.origin + x0 - lookup.origin_x;
+		const auto top  = y.origin + y0 - lookup.origin_y;
+		if (left < 0 || top < 0 || left + (x1 - x0) > lookup.width || top + (y1 - y0) > lookup.height) {
+			throw std::runtime_error("block-major active-output source coordinate is outside its lookup");
+		}
+
+		// Contributions are separable. Count every source/output pair before merging ownership.
+		uint64_t horizontal = 0U, vertical = 0U;
+		for (auto sx = x0; sx < x1; ++sx) {
+			horizontal += x.end(sx + 1) - x.begin(sx);
+		}
+		projected.clear();
+		for (auto sy = y0; sy < y1; ++sy) {
+			const auto first_y = y.begin(sy), last_y = y.end(sy + 1);
+			vertical += last_y - first_y;
+			const auto* row = plan.coordinate_group_indices.data() + lookup.group_index_base +
+			                  static_cast<uint64_t>(top + sy - y0) * lookup.stride + left;
+			auto       run_begin  = x0;
+			uint32_t   owner      = 0U;
+			const auto finish_run = [&](int64_t run_end) {
+				const auto first_x = x.begin(run_begin), last_x = x.end(run_end);
+				for (auto oy = first_y; oy < last_y; ++oy) {
+					const auto base = component_offset + oy * output_width;
+					projected.push_back(
+					    {owner, static_cast<uint32_t>(base + first_x), static_cast<uint32_t>(base + last_x)});
+				}
+				run_begin = run_end;
+			};
+			for (auto sx = x0; sx < x1; ++sx) {
+				const auto group = row[sx - x0];
+				if (group == kInvalidJpegDctBlockMajorGroupIndex || group >= group_workset.size()) {
+					throw std::runtime_error("block-major active-output source coordinate is a topology hole");
+				}
+				const auto workset = group_workset[group];
+				if (sx != x0 && owner != workset) {
+					finish_run(sx);
+				}
+				owner = workset;
+			}
+			finish_run(x1);
+		}
+		actual_contribution_visits += static_cast<uint64_t>(x1 - x0) * (y1 - y0);
+		// Several source rows or runs may reach the same output. Different worksets
+		// must each retain their contribution, including at rational scale boundaries.
+		std::sort(projected.begin(), projected.end(), [](const auto& a, const auto& b) {
+			return std::tie(a.workset, a.begin) < std::tie(b.workset, b.begin);
+		});
+		for (const auto& run : projected) {
+			if (!entry.runs.empty() && entry.runs.back().workset == run.workset && run.begin <= entry.runs.back().end) {
+				entry.runs.back().end = std::max(entry.runs.back().end, run.end);
+			} else {
+				entry.runs.push_back(run);
+			}
+		}
+		return horizontal * vertical * entry.images.size();
+	};
 	std::vector<uint32_t> owner_generations(workset_count, 0U);
 	std::vector<uint32_t> owners;
 	owners.reserve(std::min<size_t>(workset_count, 16U));
-	const auto enumerate = [&](auto&& emit, auto&& emit_repeated) -> uint64_t {
+	const auto enumerate = [&](auto&& emit) -> uint64_t {
 		std::fill(owner_generations.begin(), owner_generations.end(), 0U);
 		owners.clear();
 		uint32_t generation         = 0U;
@@ -390,28 +509,6 @@ detail::JpegDctDeviceBlockMajorActiveOutputSchedule detail::build_block_major_ac
 				    lookup_area > plan.coordinate_group_indices.size() - lookup.group_index_base) {
 					throw std::runtime_error("block-major active-output coordinate lookup range is invalid");
 				}
-				OwnershipTemplate* reusable = nullptr;
-				if (allow_repeated_images) {
-					auto& candidate = ownership_templates.at(ownership_key(image, component, component_index));
-					// Entirely unique batches retain the streaming traversal without a second full schedule.
-					if (grouped || candidate.occurrences > 1U)
-						reusable = &candidate;
-				}
-				const auto image_base = static_cast<uint32_t>(image_index * blocks_per_image);
-				if (reusable != nullptr && reusable->ready) {
-					contribution_count += reusable->contributions;
-					for (auto begin = reusable->outputs.cbegin(); begin != reusable->outputs.cend();) {
-						const auto end = std::upper_bound(
-						    begin,
-						    reusable->outputs.cend(),
-						    begin->first,
-						    [](const uint32_t workset, const auto& output) { return workset < output.first; });
-						emit_repeated(begin->first, begin, end, image_base);
-						begin = end;
-					}
-					continue;
-				}
-				const auto  contribution_begin = contribution_count;
 				const auto* coordinate_groups =
 				    plan.coordinate_group_indices.data() + static_cast<size_t>(lookup.group_index_base);
 				const auto output_width =
@@ -422,6 +519,14 @@ detail::JpegDctDeviceBlockMajorActiveOutputSchedule detail::build_block_major_ac
 				    component_index == 0U
 				        ? 0U
 				        : y_blocks + static_cast<uint64_t>(component_index - 1U) * cbcr_channel_blocks;
+				if (grouped) {
+					auto& entry = ownership_templates.at(ownership_key(image, component, component_index));
+					if (image_index == entry.images.front()) {
+						contribution_count +=
+						    project_runs(entry, component, lookup, output_width, output_height, component_offset);
+					}
+					continue;
+				}
 				for (uint32_t output_y = 0U; output_y < output_height; ++output_y) {
 					const auto source_y_begin = static_cast<uint32_t>(
 					    (static_cast<uint64_t>(output_y) * component.y_down_factor) / component.y_up_factor);
@@ -480,17 +585,8 @@ detail::JpegDctDeviceBlockMajorActiveOutputSchedule detail::build_block_major_ac
 						    static_cast<uint64_t>(output_y) * output_width + output_x);
 						for (const auto workset : owners) {
 							emit(workset, linear);
-							if (reusable != nullptr)
-								reusable->outputs.emplace_back(workset, linear - image_base);
 						}
 					}
-				}
-				if (reusable != nullptr) {
-					// Keep each workset's local indices contiguous and ordered. Repeated
-					// crops can then count a slice once and fill it without per-block dispatch.
-					std::sort(reusable->outputs.begin(), reusable->outputs.end());
-					reusable->contributions = contribution_count - contribution_begin;
-					reusable->ready         = true;
 				}
 			}
 		}
@@ -500,9 +596,8 @@ detail::JpegDctDeviceBlockMajorActiveOutputSchedule detail::build_block_major_ac
 	if (grouped) {
 		// Enumerate each distinct component geometry once, including rational
 		// resizes and outputs owned by more than one resident workset.
-		const auto count_start = Clock::now();
-		schedule.source_contribution_count =
-		    enumerate([](uint32_t, uint32_t) {}, [](uint32_t, auto, auto, uint32_t) {});
+		const auto count_start                   = Clock::now();
+		schedule.source_contribution_count       = enumerate([](uint32_t, uint32_t) {});
 		schedule.source_contribution_visit_count = actual_contribution_visits;
 		schedule.active_output_count_ms = std::chrono::duration<double, std::milli>(Clock::now() - count_start).count();
 		const auto fill_start           = Clock::now();
@@ -513,14 +608,17 @@ detail::JpegDctDeviceBlockMajorActiveOutputSchedule detail::build_block_major_ac
 			uint32_t           image_begin;
 		};
 		std::vector<Slice> slices;
+		size_t             index_count = 0U;
 		for (auto& [key, entry] : ownership_templates) {
 			const auto image_begin = static_cast<uint32_t>(schedule.image_indices.size());
 			schedule.image_indices.insert(schedule.image_indices.end(), entry.images.begin(), entry.images.end());
-			for (size_t begin = 0; begin < entry.outputs.size();) {
-				size_t end = begin + 1;
-				while (end < entry.outputs.size() && entry.outputs[end].first == entry.outputs[begin].first)
+			for (size_t begin = 0; begin < entry.runs.size();) {
+				size_t end = begin;
+				while (end < entry.runs.size() && entry.runs[end].workset == entry.runs[begin].workset) {
+					index_count += entry.runs[end].end - entry.runs[end].begin;
 					++end;
-				slices.push_back({entry.outputs[begin].first, &entry, begin, end, image_begin});
+				}
+				slices.push_back({entry.runs[begin].workset, &entry, begin, end, image_begin});
 				begin = end;
 			}
 		}
@@ -528,42 +626,49 @@ detail::JpegDctDeviceBlockMajorActiveOutputSchedule detail::build_block_major_ac
 		    slices.begin(), slices.end(), [](const auto& a, const auto& b) { return a.workset < b.workset; });
 		schedule.offsets.assign(workset_count + 1U, 0U);
 		schedule.group_offsets.assign(workset_count + 1U, 0U);
+		schedule.active_output_blocks.resize(index_count);
+		size_t     cursor     = 0U;
+		const auto fill_slice = [&](const Slice& slice, uint32_t base) {
+			for (size_t j = slice.begin; j < slice.end; ++j) {
+				const auto& run   = slice.owner->runs[j];
+				const auto  count = run.end - run.begin;
+				auto*       out   = schedule.active_output_blocks.data() + cursor;
+				std::iota(out, out + count, base + run.begin);
+				cursor += count;
+			}
+		};
 		for (size_t first = 0; first < slices.size();) {
 			size_t last = first + 1;
 			while (last < slices.size() && slices[last].workset == slices[first].workset)
 				++last;
 			const auto workset     = slices[first].workset;
-			const auto block_start = schedule.active_output_blocks.size();
+			const auto block_start = cursor;
 			const auto group_start = schedule.groups.size();
 			for (size_t i = first; i < last; ++i) {
 				const auto& slice = slices[i];
 				if (slice.owner->images.size() == 1)
 					continue;
-				const auto count = static_cast<uint32_t>(slice.end - slice.begin);
-				schedule.groups.push_back({schedule.active_output_blocks.size(),
-				                           count,
-				                           slice.image_begin,
-				                           static_cast<uint32_t>(slice.owner->images.size())});
-				for (size_t j = slice.begin; j < slice.end; ++j)
-					schedule.active_output_blocks.push_back(slice.owner->outputs[j].second);
+				const auto start = cursor;
+				fill_slice(slice, 0U);
+				const auto count = static_cast<uint32_t>(cursor - start);
+				schedule.groups.push_back(
+				    {start, count, slice.image_begin, static_cast<uint32_t>(slice.owner->images.size())});
 				schedule.output_workset_ownership_count += uint64_t(count) * slice.owner->images.size();
 			}
 			// Keep unique geometries in one direct slice to bound group metadata
 			// and device lookup work for batches dominated by per-image crops.
-			const auto direct_start = schedule.active_output_blocks.size();
+			const auto direct_start = cursor;
 			for (size_t i = first; i < last; ++i) {
 				const auto& slice = slices[i];
 				if (slice.owner->images.size() != 1)
 					continue;
-				for (size_t j = slice.begin; j < slice.end; ++j)
-					schedule.active_output_blocks.push_back(static_cast<uint32_t>(
-					    slice.owner->images.front() * blocks_per_image + slice.owner->outputs[j].second));
+				fill_slice(slice, static_cast<uint32_t>(slice.owner->images.front() * blocks_per_image));
 			}
-			const auto direct_count = schedule.active_output_blocks.size() - direct_start;
+			const auto direct_count = cursor - direct_start;
 			if (direct_count)
 				schedule.groups.push_back({direct_start, static_cast<uint32_t>(direct_count), 0U, 0U});
 			schedule.output_workset_ownership_count += direct_count;
-			schedule.offsets[workset + 1]       = schedule.active_output_blocks.size() - block_start;
+			schedule.offsets[workset + 1]       = cursor - block_start;
 			schedule.group_offsets[workset + 1] = schedule.groups.size() - group_start;
 			first                               = last;
 		}
@@ -583,29 +688,24 @@ detail::JpegDctDeviceBlockMajorActiveOutputSchedule detail::build_block_major_ac
 		schedule.temporary_bytes_peak =
 		    slices.capacity() * sizeof(Slice) + group_workset.capacity() * sizeof(uint32_t) +
 		    owner_generations.capacity() * sizeof(uint32_t) + workset_seen.capacity() +
-		    owners.capacity() * sizeof(uint32_t) +
+		    owners.capacity() * sizeof(uint32_t) + projected.capacity() * sizeof(OutputRun) +
 		    rowgroup_worksets.size() * (sizeof(uint64_t) + sizeof(uint32_t) + 4U * sizeof(void*)) +
 		    ownership_templates.size() * (sizeof(OwnershipKey) + sizeof(OwnershipTemplate) + 4U * sizeof(void*));
 		for (const auto& [key, entry] : ownership_templates)
-			schedule.temporary_bytes_peak += entry.outputs.capacity() * sizeof(std::pair<uint32_t, uint32_t>) +
+			schedule.temporary_bytes_peak += entry.runs.capacity() * sizeof(OutputRun) +
 			                                 entry.images.capacity() * sizeof(uint32_t);
 		schedule.total_build_ms = std::chrono::duration<double, std::milli>(Clock::now() - total_start).count();
 		return schedule;
 	}
 
 	schedule.offsets.assign(static_cast<size_t>(workset_count) + 1U, 0U);
-	const auto count_start   = Clock::now();
-	const auto count_outputs = [&](const uint32_t workset, const uint64_t count) {
-		if (count > std::numeric_limits<uint64_t>::max() - schedule.offsets[workset + 1U]) {
+	const auto count_start = Clock::now();
+	schedule.source_contribution_count = enumerate([&](const uint32_t workset, const uint32_t) {
+		if (schedule.offsets[workset + 1U] == std::numeric_limits<uint64_t>::max()) {
 			throw std::runtime_error("block-major active-output ownership count overflow");
 		}
-		schedule.offsets[workset + 1U] += count;
-	};
-	schedule.source_contribution_count =
-	    enumerate([&](const uint32_t workset, const uint32_t) { count_outputs(workset, 1U); },
-	              [&](const uint32_t workset, const auto begin, const auto end, const uint32_t) {
-		              count_outputs(workset, static_cast<uint64_t>(end - begin));
-	              });
+		++schedule.offsets[workset + 1U];
+	});
 	schedule.active_output_count_ms = std::chrono::duration<double, std::milli>(Clock::now() - count_start).count();
 
 	const auto prefix_start = Clock::now();
@@ -628,23 +728,12 @@ detail::JpegDctDeviceBlockMajorActiveOutputSchedule detail::build_block_major_ac
 	schedule.active_output_prefix_ms = std::chrono::duration<double, std::milli>(Clock::now() - prefix_start).count();
 
 	const auto fill_start              = Clock::now();
-	const auto fill_contribution_count = enumerate(
-	    [&](const uint32_t workset, const uint32_t linear) {
-		    if (cursors[workset] >= schedule.offsets[workset + 1U]) {
-			    throw std::runtime_error("block-major active-output fill exceeded its workset slice");
-		    }
-		    schedule.active_output_blocks[static_cast<size_t>(cursors[workset]++)] = linear;
-	    },
-	    [&](const uint32_t workset, const auto begin, const auto end, const uint32_t image_base) {
-		    const auto count = static_cast<uint64_t>(end - begin);
-		    if (count > schedule.offsets[workset + 1U] - cursors[workset]) {
-			    throw std::runtime_error("block-major active-output fill exceeded its workset slice");
-		    }
-		    auto* destination = schedule.active_output_blocks.data() + cursors[workset];
-		    std::transform(
-		        begin, end, destination, [image_base](const auto& output) { return image_base + output.second; });
-		    cursors[workset] += count;
-	    });
+	const auto fill_contribution_count = enumerate([&](const uint32_t workset, const uint32_t linear) {
+		if (cursors[workset] >= schedule.offsets[workset + 1U]) {
+			throw std::runtime_error("block-major active-output fill exceeded its workset slice");
+		}
+		schedule.active_output_blocks[static_cast<size_t>(cursors[workset]++)] = linear;
+	});
 	if (fill_contribution_count != schedule.source_contribution_count ||
 	    schedule.source_contribution_count > std::numeric_limits<uint64_t>::max() - fill_contribution_count) {
 		throw std::runtime_error("block-major active-output count/fill contribution mismatch");
@@ -675,7 +764,7 @@ detail::JpegDctDeviceBlockMajorActiveOutputSchedule detail::build_block_major_ac
 	uint64_t ownership_template_bytes =
 	    ownership_templates.size() * (sizeof(OwnershipKey) + sizeof(OwnershipTemplate) + 4U * sizeof(void*));
 	for (const auto& [key, value] : ownership_templates)
-		ownership_template_bytes += value.outputs.capacity() * sizeof(std::pair<uint32_t, uint32_t>);
+		ownership_template_bytes += value.images.capacity() * sizeof(uint32_t);
 	schedule.temporary_bytes_peak =
 	    ownership_template_bytes + static_cast<uint64_t>(group_workset.capacity()) * sizeof(uint32_t) +
 	    static_cast<uint64_t>(rowgroup_worksets.size()) * (sizeof(uint64_t) + sizeof(uint32_t) + 4U * sizeof(void*)) +
@@ -1015,7 +1104,6 @@ struct JpegDctShardDatasetReader::Impl {
 
 	mutable JpegDctReaderInitializationStats initialization_stats;
 	mutable std::mutex initialization_stats_mutex;
-	bool lazy_block_major_metadata = false;
 
 	explicit Impl(const std::filesystem::path& manifest_path)
 	    : root_dir(manifest_path.parent_path()) {
@@ -1025,8 +1113,7 @@ struct JpegDctShardDatasetReader::Impl {
 		initialization_stats.manifest_load_ms = std::chrono::duration<double, std::milli>(
 		    std::chrono::steady_clock::now() - manifest_started).count();
 		initialization_stats.manifest_shard_count = manifest.shards.size();
-		lazy_block_major_metadata                      = true;
-		initialization_stats.block_major_metadata_lazy = true;
+		initialization_stats.block_major_metadata_lazy = !manifest.is_image_major();
 		shards.reserve(manifest.shards.size());
 		for (const auto& entry : manifest.shards) {
 			const auto path_validation_started = std::chrono::steady_clock::now();
@@ -1038,10 +1125,12 @@ struct JpegDctShardDatasetReader::Impl {
 			    std::chrono::steady_clock::now() - path_validation_started).count();
 			shards.push_back(std::move(state));
 		}
-		const auto companion_started = std::chrono::steady_clock::now();
-		block_major_compact_planner  = std::make_unique<JpegDctBlockMajorCompactPlanner>(manifest_path, root_dir);
-		initialization_stats.block_major_companion_index_load_ms = std::chrono::duration<double, std::milli>(
-		    std::chrono::steady_clock::now() - companion_started).count();
+		if (!manifest.is_image_major()) {
+			const auto companion_started = std::chrono::steady_clock::now();
+			block_major_compact_planner = std::make_unique<JpegDctBlockMajorCompactPlanner>(manifest_path, root_dir);
+			initialization_stats.block_major_companion_index_load_ms = std::chrono::duration<double, std::milli>(
+			    std::chrono::steady_clock::now() - companion_started).count();
+		}
 		initialization_stats.total_ms = std::chrono::duration<double, std::milli>(
 		    std::chrono::steady_clock::now() - total_started).count();
 	}
@@ -1049,6 +1138,14 @@ struct JpegDctShardDatasetReader::Impl {
 	static std::vector<uint64_t> derive_rowgroup_n_tuples(const JpegDctDatasetMetadata& metadata,
 	                                                      const uint32_t                rowgroup_count) {
 		std::vector<uint64_t> rowgroup_n_tuples(rowgroup_count, 0);
+		for (const auto& image : metadata.image_group_index) {
+			auto rg = image.fls_rowgroup_index;
+			for (uint32_t left = image.row_count; left != 0;) {
+				const auto rows = std::min<uint32_t>(left, fastlanes::CFG::VEC_SZ);
+				rowgroup_n_tuples.at(rg++) = rows;
+				left -= rows;
+			}
+		}
 
 		for (const auto& group : metadata.block_group_index) {
 			if (group.fls_rowgroup_index >= rowgroup_n_tuples.size()) {
@@ -1070,10 +1167,6 @@ struct JpegDctShardDatasetReader::Impl {
 		const auto metadata_load_started = std::chrono::steady_clock::now();
 		state.metadata = detail::read_jpeg_dct_metadata_file(state.metadata_path);
 		const auto metadata_loaded = std::chrono::steady_clock::now();
-		if (lazy_block_major_metadata &&
-		    state.metadata.row_ordering != JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor) {
-			throw std::runtime_error("container has incompatible shard metadata");
-		}
 		state.rowgroup_n_tuples = derive_rowgroup_n_tuples(state.metadata, state.entry.rowgroup_count);
 		state.block_group_lookup.reserve(state.metadata.block_group_index.size());
 		for (size_t group_idx = 0; group_idx < state.metadata.block_group_index.size(); ++group_idx) {
@@ -1089,9 +1182,6 @@ struct JpegDctShardDatasetReader::Impl {
 		initialization_stats.shard_metadata_index_ms +=
 		    std::chrono::duration<double, std::milli>(metadata_indexed - metadata_loaded).count();
 		++initialization_stats.loaded_shard_metadata_count;
-		if (!lazy_block_major_metadata) {
-			++initialization_stats.eagerly_loaded_shard_metadata_count;
-		}
 	}
 
 	static size_t row_count_to_vector_count(const uint64_t row_count) {
@@ -1099,15 +1189,14 @@ struct JpegDctShardDatasetReader::Impl {
 	}
 
 	const ShardState& shard_for_global_image(const uint32_t global_image_index) const {
-		for (auto& shard : shards) {
-			const auto first = shard.entry.first_global_image_index;
-			const auto last  = first + shard.entry.image_count;
-			if (global_image_index >= first && global_image_index < last) {
-				ensure_shard_metadata(shard);
-				return shard;
-			}
-		}
-		throw std::runtime_error("JPEG DCT global image index is outside the shard manifest");
+		const auto found = std::lower_bound(shards.begin(), shards.end(), global_image_index,
+		    [](const ShardState& shard, uint32_t image) {
+			    return shard.entry.first_global_image_index + shard.entry.image_count <= image;
+		    });
+		if (found == shards.end())
+			throw std::runtime_error("JPEG DCT global image index is outside the shard manifest");
+		ensure_shard_metadata(*found);
+		return *found;
 	}
 
 	const ShardState& shard_by_id(const uint32_t shard_id) const {
@@ -1242,6 +1331,21 @@ struct JpegDctShardDatasetReader::Impl {
 	}
 
 	static void validate_grid_transform_spec(const JpegDctGridTransformSpec& spec) {
+		if (spec.rgb) {
+			const auto grid = spec.rgb->grid();
+			if (spec.output_data_type != JpegDctGridOutputDataType::kFloat32 || !spec.output_channels.empty() ||
+			    !spec.require_all_coefficients || !spec.dequantize || spec.allow_grayscale ||
+			    spec.y_output_width_blocks != grid.y_blocks || spec.y_output_height_blocks != grid.y_blocks ||
+			    spec.cbcr_output_width_blocks != grid.c_blocks || spec.cbcr_output_height_blocks != grid.c_blocks) {
+				throw std::invalid_argument("invalid RGB reconstruction geometry or coefficient policy");
+			}
+			for (size_t c = 0; c < 3; ++c) {
+				if (!std::isfinite(spec.rgb->mean[c]) || !std::isfinite(spec.rgb->stddev[c]) ||
+				    spec.rgb->stddev[c] <= 0) {
+					throw std::invalid_argument("invalid RGB normalization");
+				}
+			}
+		}
 		if (!spec.output_channels.empty()) {
 			if (spec.output_data_type != JpegDctGridOutputDataType::kFloat32 ||
 			    spec.y_output_width_blocks != spec.cbcr_output_width_blocks ||
@@ -1770,6 +1874,41 @@ struct JpegDctShardDatasetReader::Impl {
 		ref.semantic_slot_id  = semantic_slot_id;
 		ref.block_x           = block_x;
 		ref.block_y           = block_y;
+		if (shard.metadata.row_ordering == JpegDctRowOrdering::kDatasetImageMajorComponentBlockMajor) {
+			const auto& image                = shard.metadata.images[local_image_index];
+			uint64_t    component_row_offset = 0;
+			for (const auto& component : image.components) {
+				if (component.semantic_slot_id != semantic_slot_id) {
+					if (component.present) {
+						component_row_offset +=
+						    static_cast<uint64_t>(component.width_in_blocks) * component.height_in_blocks;
+					}
+					continue;
+				}
+				if (!component.present || block_x >= component.width_in_blocks ||
+				    block_y >= component.height_in_blocks) {
+					return ref;
+				}
+				const auto&    image_group = shard.metadata.image_group_index.at(local_image_index);
+				const uint64_t row_offset =
+				    component_row_offset + detail::block_order_rank(component.width_in_blocks,
+				                                                    component.height_in_blocks,
+				                                                    block_x,
+				                                                    block_y,
+				                                                    JpegDctSpatialOrder::kTiledZ32);
+				if (row_offset >= image_group.row_count || row_offset > std::numeric_limits<uint32_t>::max()) {
+					throw std::runtime_error("JPEG DCT image-major row offset is outside its image record");
+				}
+				ref.fls_rowgroup_index =
+				    image_group.fls_rowgroup_index + static_cast<uint32_t>(row_offset / fastlanes::CFG::VEC_SZ);
+				ref.row_start_in_rowgroup     = 0U;
+				ref.row_offset_in_block_group = static_cast<uint32_t>(row_offset % fastlanes::CFG::VEC_SZ);
+				ref.present                   = true;
+				ref.physical_row_index        = image_group.row_start + row_offset;
+				return ref;
+			}
+			return ref;
+		}
 
 		const auto has_target =
 		    image_has_block(shard.metadata.images[local_image_index], semantic_slot_id, block_x, block_y);
@@ -1840,6 +1979,11 @@ struct JpegDctShardDatasetReader::Impl {
 		ref.semantic_slot_id  = semantic_slot_id;
 		ref.block_x           = block_x;
 		ref.block_y           = block_y;
+		if (shard.metadata.row_ordering == JpegDctRowOrdering::kDatasetImageMajorComponentBlockMajor) {
+			// The image-major mapping is O(components) and independent of all
+			// preceding images; no ragged-rank cursor is required.
+			return locate_row_in_shard(shard, local_image_index, semantic_slot_id, block_x, block_y);
+		}
 
 		const auto has_target =
 		    image_has_block(shard.metadata.images[local_image_index], semantic_slot_id, block_x, block_y);
@@ -1864,6 +2008,10 @@ struct JpegDctShardDatasetReader::Impl {
 	                                      const JpegDctDeviceBatchOptions&            options) const {
 		if (!block_major_compact_planner || !options.enable_planless_execution ||
 		    options.layout != JpegDctDeviceLayout::kTransformedDctGrid || !options.grid_transform.has_value()) {
+			if (options.grid_transform && options.grid_transform->rgb) {
+				throw std::invalid_argument(
+				    "RGB reconstruction requires the block-major access index and planless execution");
+			}
 			return std::nullopt;
 		}
 		const auto& transform = *options.grid_transform;
@@ -2064,6 +2212,9 @@ struct JpegDctShardDatasetReader::Impl {
 			if (!y.present || cb.present != cr.present || (!cb.present && !transform.allow_grayscale) ||
 			    (cb.present && (!sampling_ratio_allowed(y, cb) || cb.h_samp_factor != cr.h_samp_factor ||
 			                    cb.v_samp_factor != cr.v_samp_factor))) {
+				if (transform.rgb) {
+					throw std::invalid_argument("RGB reconstruction requires 4:2:0 chroma sampling");
+				}
 				return std::nullopt;
 			}
 			detail::JpegDctDevicePlanlessImageDescriptor image;
@@ -2249,6 +2400,459 @@ struct JpegDctShardDatasetReader::Impl {
 		return plan;
 	}
 
+	std::optional<detail::JpegDctDeviceBatchPlan>
+	try_planless_device_batch(const std::vector<JpegDctImageCropRequest>& requests,
+	                          const JpegDctDeviceBatchOptions&            options) const {
+		using PlanningClock            = std::chrono::steady_clock;
+		const auto planning_elapsed_ms = [](const PlanningClock::time_point begin,
+		                                    const PlanningClock::time_point end) {
+			return std::chrono::duration<double, std::milli>(end - begin).count();
+		};
+		if (!manifest.is_image_major() || (options.grid_transform && options.grid_transform->rgb))
+			return try_block_major_planless_device_batch(requests, options);
+		if (!options.enable_planless_execution || options.layout != JpegDctDeviceLayout::kTransformedDctGrid ||
+		    !options.grid_transform || options.crop_execution_mode == JpegDctCropExecutionMode::kFullSourceDecode)
+			return std::nullopt;
+		const auto&                    transform                    = *options.grid_transform;
+		const auto                     resize_cache_counters_before = dct_resize_cache_counters();
+		detail::JpegDctDeviceBatchPlan plan;
+		plan.layout                        = options.layout;
+		plan.grid_transform                = transform;
+		plan.unify_rowgroups_across_shards = true;
+		plan.uses_planless_fixed_transform = true;
+		plan.compact_v3_storage            = true;
+		plan.selected_coefficients         = detail::normalize_coefficient_selection(options.coefficient_selection);
+		plan.coefficient_selection_shape   = detail::classify_coefficient_selection(plan.selected_coefficients);
+		plan.coefficients_per_block        = plan.selected_coefficients.size();
+		if (transform.require_all_coefficients && !detail::selects_all_coefficients(plan.selected_coefficients)) {
+			throw std::runtime_error(
+			    "transformed DCT grid requires dct_coeffs=all because DCT resize uses all 64 source coefficients");
+		}
+		plan.decode_batch_rowgroups =
+		    options.decode_batch_rowgroups == 0 ? kDefaultJpegDctDecodeBatchRowgroups : options.decode_batch_rowgroups;
+		plan.decode_workset_capacity_bytes        = options.decode_workset_capacity_bytes == 0U
+		                                                ? kDefaultJpegDctDeviceDecodeWorksetCapacityBytes
+		                                                : options.decode_workset_capacity_bytes;
+		plan.bounded_read_amplification_ppm       = options.bounded_read_amplification_ppm;
+		plan.bounded_read_local_amplification_ppm = options.bounded_read_local_amplification_ppm;
+		plan.bounded_read_max_run_bytes           = options.bounded_read_max_run_bytes;
+		plan.bounded_io_uring_enabled             = uses_bounded_io_uring(options.crop_execution_mode);
+		plan.bounded_io_uring_queue_depth =
+		    plan.bounded_io_uring_enabled ? kDefaultJpegDctBoundedIoUringQueueDepth : 0U;
+		plan.scheduling_policy                = options.scheduling_policy;
+		plan.transform_blocks_per_launch      = options.transform_blocks_per_launch;
+		plan.transform_ctas_per_launch        = options.transform_ctas_per_launch;
+		plan.use_low_priority_streams         = options.use_low_priority_streams;
+		plan.async_planless_completion        = options.async_planless_completion;
+		plan.output_batch_images              = options.output_batch_images;
+		plan.transform_submission_gate        = options.transform_submission_gate;
+		plan.block_major_double_buffer_policy = options.block_major_double_buffer_policy;
+		plan.rowgroup_prefetch.enabled        = options.enable_rowgroup_prefetch;
+		plan.rowgroup_prefetch.depth = options.rowgroup_prefetch_depth == 0 ? kDefaultJpegDctDeviceRowgroupPrefetchDepth
+		                                                                    : options.rowgroup_prefetch_depth;
+		plan.rowgroup_prefetch.workers            = options.rowgroup_prefetch_workers == 0
+		                                                ? kDefaultJpegDctDeviceRowgroupPrefetchWorkers
+		                                                : options.rowgroup_prefetch_workers;
+		plan.rowgroup_prefetch.min_decode_batches = options.rowgroup_prefetch_min_decode_batches == 0
+		                                                ? kDefaultJpegDctDeviceRowgroupPrefetchMinDecodeBatches
+		                                                : options.rowgroup_prefetch_min_decode_batches;
+		plan.image_layouts.resize(requests.size());
+		plan.ycbcr_dct_grid_shape.y = {
+		    requests.size(), 1U, transform.y_output_height_blocks, transform.y_output_width_blocks, 8U, 8U};
+		plan.ycbcr_dct_grid_shape.cbcr = {
+		    requests.size(), 2U, transform.cbcr_output_height_blocks, transform.cbcr_output_width_blocks, 8U, 8U};
+
+		struct AxisRelation {
+			uint16_t up_factor   = 0U;
+			uint16_t down_factor = 0U;
+		};
+		const auto reduced_axis_relation = [](const uint32_t source_extent,
+		                                      const uint32_t output_extent) -> std::optional<AxisRelation> {
+			if (source_extent == 0U || output_extent == 0U) {
+				return std::nullopt;
+			}
+			const auto divisor     = std::gcd(source_extent, output_extent);
+			const auto up_factor   = output_extent / divisor;
+			const auto down_factor = source_extent / divisor;
+			if (up_factor > kMaxPlanlessRationalAxisFactor || down_factor > kMaxPlanlessRationalAxisFactor) {
+				return std::nullopt;
+			}
+			return AxisRelation {static_cast<uint16_t>(up_factor), static_cast<uint16_t>(down_factor)};
+		};
+		const auto supported_axis = [&](const uint32_t crop_extent, const uint32_t output_extent) {
+			// Fixed-grid profiles keep the requested crop geometry and zero-pad source
+			// blocks which lie outside a component.  This matters for uncommon
+			// sampling layouts such as 4:1:1 and 4:4:0, whose chroma plane can be
+			// smaller than the profile's fixed half-resolution crop.
+			return reduced_axis_relation(crop_extent, output_extent).has_value();
+		};
+
+		std::map<std::array<uint16_t, 64>, uint32_t> batch_quant_tables;
+		const auto batch_quant_table_index = [&](const JpegImageMetadata& image, int table_id) {
+			const auto found = std::find_if(image.quant_tables.begin(),
+			                                image.quant_tables.end(),
+			                                [&](const auto& table) { return table.table_id == table_id; });
+			if (found == image.quant_tables.end())
+				throw std::runtime_error(
+				    "transformed DCT grid requires the JPEG quantization table for every component");
+			const auto [it, inserted] = batch_quant_tables.try_emplace(found->values, batch_quant_tables.size());
+			if (inserted)
+				plan.fixed_quant_tables.insert(
+				    plan.fixed_quant_tables.end(), found->values.begin(), found->values.end());
+			return it->second;
+		};
+		std::unordered_map<uint32_t, uint32_t> planless_axis_program_bases;
+		planless_axis_program_bases.reserve(6U);
+		const auto planless_axis_program_base = [&](const AxisRelation relation) -> std::optional<uint32_t> {
+			if (planless_axis_uses_reference_program(relation.up_factor, relation.down_factor)) {
+				return std::numeric_limits<uint32_t>::max();
+			}
+			const auto key = (static_cast<uint32_t>(relation.up_factor) << 16U) | relation.down_factor;
+			if (const auto found = planless_axis_program_bases.find(key); found != planless_axis_program_bases.end()) {
+				return found->second;
+			}
+			const auto& matrices = transformed_dct_grid_axis_phase_matrices(relation.up_factor, relation.down_factor);
+			const auto  matrix_count  = matrices.size() / 64U;
+			const auto  current_count = plan.fixed_resize_weight_matrices.size() / 64U;
+			if (matrices.size() % 64U != 0U || current_count + matrix_count > std::numeric_limits<uint32_t>::max()) {
+				return std::nullopt;
+			}
+			const auto base = static_cast<uint32_t>(current_count);
+			plan.fixed_resize_weight_matrices.insert(
+			    plan.fixed_resize_weight_matrices.end(), matrices.begin(), matrices.end());
+			planless_axis_program_bases.emplace(key, base);
+			++plan.planless_axis_program_count;
+			plan.planless_axis_phase_matrix_count += matrix_count;
+			return base;
+		};
+		plan.shards->emplace_back();
+		auto& logical_shard           = plan.shards->front();
+		auto  image_major_vector_plan = std::make_shared<detail::JpegDctDeviceImageMajorPlanlessPlan>();
+		image_major_vector_plan->images.reserve(requests.size());
+		std::unordered_set<uint64_t> bound_rowgroups;
+		std::unordered_set<uint32_t> bound_images;
+		// Identical component grids and crops share the same vector selection within the batch.
+		std::map<std::array<uint32_t, 7>, std::vector<uint32_t>> crop_vectors;
+		size_t                                                   compact_full_vector_count = 0U;
+		std::vector<uint32_t>                                    image_selected_vectors;
+		std::vector<uint32_t>                                    compact_row_images;
+		detail::JpegDctDeviceRowgroupPlan                        compact_vector_policy;
+		compact_vector_policy.full_vector_count     = 1U;
+		compact_vector_policy.selected_vector_count = 1U;
+		compact_vector_policy.selected_chunks_fit   = true;
+		compact_vector_policy.has_vector_plan       = true;
+		compact_vector_policy.image_major_planless  = true;
+		constexpr size_t bytes_per_vector = fastlanes::CFG::VEC_SZ * detail::kJpegDctCoefficientCount * sizeof(int16_t);
+		compact_vector_policy.estimated_workset_resident_bytes = 2U * bytes_per_vector;
+		configure_crop_execution_mode(compact_vector_policy, options.crop_execution_mode);
+
+		const auto dynamic_images_begin = PlanningClock::now();
+		for (size_t request_index = 0; request_index < requests.size(); ++request_index) {
+			const auto  crop_geometry_begin = PlanningClock::now();
+			const auto& request             = requests[request_index];
+			const auto& shard               = shard_for_global_image(request.global_image_index);
+			const auto  shard_index         = shard.entry.shard_id;
+			if (request_index == 0) {
+				logical_shard.shard_id = shard_index;
+				logical_shard.fls_path = &shard.fls_path;
+			} else if (logical_shard.shard_id != shard_index) {
+				logical_shard.mixed_physical_shards = true;
+			}
+			const auto  local_image_index = request.global_image_index - shard.entry.first_global_image_index;
+			const auto& image_descriptor  = shard.metadata.images[local_image_index];
+			const auto& group             = shard.metadata.image_group_index[local_image_index];
+			const auto  full_vector_count = static_cast<uint32_t>(row_count_to_vector_count(group.row_count));
+			std::array<const JpegComponentMetadata*, 3> components {};
+			std::array<uint32_t, 3>                     offsets {};
+			uint32_t                                    offset = 0;
+			for (const auto& c : image_descriptor.components) {
+				if (!c.present)
+					continue;
+				if (c.local_component_index >= components.size() || c.width_in_blocks > UINT16_MAX ||
+				    c.height_in_blocks > UINT16_MAX)
+					return std::nullopt;
+				components[c.local_component_index] = &c;
+				offsets[c.local_component_index]    = offset;
+				offset += c.width_in_blocks * c.height_in_blocks;
+			}
+			if (!components[0] || (components[1] == nullptr) != (components[2] == nullptr) ||
+			    (!components[1] && !transform.allow_grayscale))
+				return std::nullopt;
+			const auto& y  = *components[0];
+			const auto* cb = components[1];
+			const auto* cr = components[2];
+			if (cb && (cb->h_samp_factor != cr->h_samp_factor || cb->v_samp_factor != cr->v_samp_factor ||
+			           !sampling_ratio_allowed(y, *cb, transform)))
+				return std::nullopt;
+			int32_t    y_crop_x      = 0;
+			int32_t    y_crop_y      = 0;
+			uint32_t   y_crop_w      = 0;
+			uint32_t   y_crop_h      = 0;
+			int32_t    chroma_crop_x = 0;
+			int32_t    chroma_crop_y = 0;
+			uint32_t   chroma_crop_w = 0;
+			uint32_t   chroma_crop_h = 0;
+			const bool explicit_crop = request.source_crop.width != 0U && request.source_crop.height != 0U;
+			if (explicit_crop) {
+				if (image_descriptor.image_width == 0U || image_descriptor.image_height == 0U) {
+					throw std::runtime_error("JPEG DCT compact crop requires exact JPEG pixel dimensions");
+				}
+				auto crop = request.source_crop;
+				if (crop.x >= image_descriptor.image_width || crop.y >= image_descriptor.image_height) {
+					throw std::out_of_range("JPEG DCT crop starts outside the source image");
+				}
+				crop.width  = std::min<uint32_t>(crop.width, image_descriptor.image_width - crop.x);
+				crop.height = std::min<uint32_t>(crop.height, image_descriptor.image_height - crop.y);
+				struct ComponentCrop {
+					int32_t  x      = 0;
+					int32_t  y      = 0;
+					uint32_t width  = 0;
+					uint32_t height = 0;
+				};
+				const auto component_crop = [&](const JpegComponentMetadata& component) {
+					const auto x0 = floor_mul_div_u32(crop.x, component.width_in_blocks, image_descriptor.image_width);
+					const auto y0 =
+					    floor_mul_div_u32(crop.y, component.height_in_blocks, image_descriptor.image_height);
+					const auto x1 = std::min<uint32_t>(
+					    component.width_in_blocks,
+					    ceil_mul_div_u32(crop.x + crop.width, component.width_in_blocks, image_descriptor.image_width));
+					const auto y1 = std::min<uint32_t>(component.height_in_blocks,
+					                                   ceil_mul_div_u32(crop.y + crop.height,
+					                                                    component.height_in_blocks,
+					                                                    image_descriptor.image_height));
+					return ComponentCrop {static_cast<int32_t>(x0),
+					                      static_cast<int32_t>(y0),
+					                      std::max<uint32_t>(1U, x1 - x0),
+					                      std::max<uint32_t>(1U, y1 - y0)};
+				};
+				const auto y_box = component_crop(y);
+				y_crop_x         = y_box.x;
+				y_crop_y         = y_box.y;
+				y_crop_w         = y_box.width;
+				y_crop_h         = y_box.height;
+				if (cb) {
+					const auto chroma_box = component_crop(*cb);
+					chroma_crop_x         = chroma_box.x;
+					chroma_crop_y         = chroma_box.y;
+					chroma_crop_w         = chroma_box.width;
+					chroma_crop_h         = chroma_box.height;
+				}
+			} else {
+				y_crop_w = closest_aligned_crop_extent(y.width_in_blocks,
+				                                       transform.y_output_width_blocks,
+				                                       transform.crop_reference_width_blocks,
+				                                       transform.preferred_small_crop_width_blocks);
+				y_crop_h = closest_aligned_crop_extent(y.height_in_blocks,
+				                                       transform.y_output_height_blocks,
+				                                       transform.crop_reference_height_blocks,
+				                                       transform.preferred_small_crop_height_blocks);
+				y_crop_x = floor_div_i32(static_cast<int32_t>(y.width_in_blocks) - static_cast<int32_t>(y_crop_w), 2);
+				y_crop_y = floor_div_i32(static_cast<int32_t>(y.height_in_blocks) - static_cast<int32_t>(y_crop_h), 2);
+				const auto alignment = static_cast<int32_t>(transform.crop_origin_alignment_blocks);
+				y_crop_x             = floor_div_i32(y_crop_x, alignment) * alignment;
+				y_crop_y             = floor_div_i32(y_crop_y, alignment) * alignment;
+				chroma_crop_x        = floor_div_i32(y_crop_x, static_cast<int32_t>(transform.chroma_crop_scale_x));
+				chroma_crop_y        = floor_div_i32(y_crop_y, static_cast<int32_t>(transform.chroma_crop_scale_y));
+				chroma_crop_w        = std::max<uint32_t>(1U, y_crop_w / transform.chroma_crop_scale_x);
+				chroma_crop_h        = std::max<uint32_t>(1U, y_crop_h / transform.chroma_crop_scale_y);
+			}
+			if (!supported_axis(y_crop_w, transform.y_output_width_blocks) ||
+			    !supported_axis(y_crop_h, transform.y_output_height_blocks) ||
+			    (cb && (!supported_axis(chroma_crop_w, transform.cbcr_output_width_blocks) ||
+			            !supported_axis(chroma_crop_h, transform.cbcr_output_height_blocks)))) {
+				return std::nullopt;
+			}
+			plan.crop_geometry_planning_ms += planning_elapsed_ms(crop_geometry_begin, PlanningClock::now());
+
+			detail::JpegDctDevicePlanlessImageDescriptor launch;
+			launch.request_index     = static_cast<uint32_t>(request_index);
+			launch.shard_id          = shard_index;
+			launch.local_image_index = static_cast<uint32_t>(local_image_index);
+			launch.zigzag_columns    = shard.metadata.zigzag_columns;
+			launch.spatial_order     = static_cast<uint8_t>(JpegDctSpatialOrder::kTiledZ32);
+			launch.horizontal_flip   = request.horizontal_flip ? 1U : 0U;
+			uint64_t source_blocks   = 0;
+			image_selected_vectors.clear();
+			for (size_t slot = 0; slot < launch.components.size(); ++slot) {
+				if (!components[slot])
+					continue;
+				const auto& source     = *components[slot];
+				const bool  luma       = slot == 0U;
+				const auto  crop_x     = luma ? y_crop_x : chroma_crop_x;
+				const auto  crop_y     = luma ? y_crop_y : chroma_crop_y;
+				const auto  crop_w     = luma ? y_crop_w : chroma_crop_w;
+				const auto  crop_h     = luma ? y_crop_h : chroma_crop_h;
+				const auto  output_w   = luma ? transform.y_output_width_blocks : transform.cbcr_output_width_blocks;
+				const auto  output_h   = luma ? transform.y_output_height_blocks : transform.cbcr_output_height_blocks;
+				const auto  x_relation = reduced_axis_relation(crop_w, output_w);
+				const auto  y_relation = reduced_axis_relation(crop_h, output_h);
+				if (!x_relation.has_value() || !y_relation.has_value()) {
+					return std::nullopt;
+				}
+				const auto axis_program_begin = PlanningClock::now();
+				const auto x_program_base     = planless_axis_program_base(*x_relation);
+				const auto y_program_base     = planless_axis_program_base(*y_relation);
+				plan.axis_program_planning_ms += planning_elapsed_ms(axis_program_begin, PlanningClock::now());
+				if (!x_program_base.has_value() || !y_program_base.has_value()) {
+					return std::nullopt;
+				}
+				auto& component                = launch.components[slot];
+				component.component_row_offset = offsets[slot];
+				component.width_in_blocks      = source.width_in_blocks;
+				component.height_in_blocks     = source.height_in_blocks;
+				component.crop_x               = crop_x;
+				component.crop_y               = crop_y;
+				component.crop_width           = crop_w;
+				component.crop_height          = crop_h;
+				component.x_up_factor          = x_relation->up_factor;
+				component.y_up_factor          = y_relation->up_factor;
+				component.x_down_factor        = x_relation->down_factor;
+				component.y_down_factor        = y_relation->down_factor;
+				component.x_phase_matrix_base  = *x_program_base;
+				component.y_phase_matrix_base  = *y_program_base;
+				component.quant_table_index    = batch_quant_table_index(image_descriptor, source.quant_tbl_no);
+				component.present              = 1U;
+				const auto clip_coordinate     = [](const int64_t value, const uint32_t extent) {
+                    return static_cast<uint32_t>(std::clamp<int64_t>(value, 0, extent));
+				};
+				const auto clipped_x0 = clip_coordinate(crop_x, source.width_in_blocks);
+				const auto clipped_y0 = clip_coordinate(crop_y, source.height_in_blocks);
+				const auto clipped_x1 = clip_coordinate(static_cast<int64_t>(crop_x) + crop_w, source.width_in_blocks);
+				const auto clipped_y1 = clip_coordinate(static_cast<int64_t>(crop_y) + crop_h, source.height_in_blocks);
+				if (clipped_x0 < clipped_x1 && clipped_y0 < clipped_y1) {
+					const auto                    interval_begin = PlanningClock::now();
+					const std::array<uint32_t, 7> key {source.width_in_blocks,
+					                                   source.height_in_blocks,
+					                                   offsets[slot],
+					                                   clipped_x0,
+					                                   clipped_y0,
+					                                   clipped_x1,
+					                                   clipped_y1};
+					auto [it, inserted] = crop_vectors.try_emplace(key);
+					auto& vectors       = it->second;
+					if (inserted) {
+						++plan.compiled_access_profile_misses;
+						const auto intervals =
+						    detail::block_order_rectangle_rank_intervals(source.width_in_blocks,
+						                                                 source.height_in_blocks,
+						                                                 clipped_x0,
+						                                                 clipped_y0,
+						                                                 clipped_x1 - clipped_x0,
+						                                                 clipped_y1 - clipped_y0,
+						                                                 JpegDctSpatialOrder::kTiledZ32);
+						for (const auto& interval : intervals) {
+							const auto first = (offsets[slot] + interval.begin) / fastlanes::CFG::VEC_SZ;
+							const auto limit = row_count_to_vector_count(offsets[slot] + interval.end);
+							for (auto v = first; v < limit; ++v)
+								vectors.push_back(static_cast<uint32_t>(v));
+						}
+					} else {
+						++plan.compiled_access_profile_hits;
+					}
+					image_selected_vectors.insert(image_selected_vectors.end(), vectors.begin(), vectors.end());
+					plan.crop_interval_planning_ms += planning_elapsed_ms(interval_begin, PlanningClock::now());
+					source_blocks += static_cast<uint64_t>(clipped_x1 - clipped_x0) * (clipped_y1 - clipped_y0);
+				}
+				++plan.fixed_transform_component_count;
+			}
+
+			const auto binding_begin = PlanningClock::now();
+			std::sort(image_selected_vectors.begin(), image_selected_vectors.end());
+			image_selected_vectors.erase(std::unique(image_selected_vectors.begin(), image_selected_vectors.end()),
+			                             image_selected_vectors.end());
+			if (image_selected_vectors.empty()) {
+				throw std::runtime_error("JPEG DCT compact crop selected no source vectors");
+			}
+
+			if (image_major_vector_plan->vector_sources.size() > UINT32_MAX - full_vector_count)
+				throw std::runtime_error("JPEG DCT compact image vector binding range is invalid");
+			launch.vector_binding_base  = static_cast<uint32_t>(image_major_vector_plan->vector_sources.size());
+			launch.vector_binding_count = full_vector_count;
+			image_major_vector_plan->vector_sources.resize(image_major_vector_plan->vector_sources.size() +
+			                                               full_vector_count);
+			if (bound_images.insert(request.global_image_index).second)
+				compact_full_vector_count += full_vector_count;
+			for (const auto local_vector : image_selected_vectors) {
+				const uint32_t physical_rowgroup = group.fls_rowgroup_index + local_vector;
+				image_major_vector_plan->vector_sources[launch.vector_binding_base + local_vector] = {
+				    shard_index, physical_rowgroup};
+				const auto key = (static_cast<uint64_t>(shard_index) << 32U) | physical_rowgroup;
+				if (!bound_rowgroups.insert(key).second)
+					continue;
+				auto& row           = logical_shard.rowgroups.emplace_back(compact_vector_policy);
+				row.rowgroup_index  = physical_rowgroup;
+				row.source_shard_id = shard_index;
+				row.source_fls_path = &shard.fls_path;
+				compact_row_images.push_back(request.global_image_index);
+				plan.rowgroups.push_back({shard_index, physical_rowgroup});
+			}
+			image_major_vector_plan->images.push_back(launch);
+			if (source_blocks > std::numeric_limits<uint32_t>::max()) {
+				throw std::runtime_error("JPEG DCT compact image source block count overflow");
+			}
+			plan.image_layouts[request_index] =
+			    JpegDctDeviceImageLayout {request.global_image_index, 0U, static_cast<uint32_t>(source_blocks)};
+			plan.rowgroup_binding_planning_ms += planning_elapsed_ms(binding_begin, PlanningClock::now());
+		}
+		plan.dynamic_image_planning_ms           = planning_elapsed_ms(dynamic_images_begin, PlanningClock::now());
+		const auto finalize_begin                = PlanningClock::now();
+		logical_shard.image_major_planless_owner = image_major_vector_plan;
+		plan.full_vector_count                   = compact_full_vector_count;
+		plan.planned_selected_vector_count       = logical_shard.rowgroups.size();
+		plan.estimated_selected_vector_count     = logical_shard.rowgroups.size();
+		const auto row_bytes                     = compact_vector_policy.estimated_workset_resident_bytes;
+		const auto rows                          = logical_shard.rowgroups.size();
+		if (options.async_planless_completion && plan.rowgroup_prefetch.enabled && plan.rowgroup_prefetch.workers > 1 &&
+		    options.block_major_double_buffer_policy != JpegDctBlockMajorDoubleBufferPolicy::kDisabled) {
+			// Use the same byte budget as block-major, keeping each image intact.
+			plan.decode_batch_rowgroups = rows;
+			const auto limit            = plan.decode_workset_capacity_bytes / 2 / row_bytes;
+			if (rows > limit &&
+			    !partition_compact_worksets(
+			        *image_major_vector_plan, logical_shard.rowgroups, compact_row_images, requests, limit))
+				return std::nullopt;
+		} else {
+			if (rows > plan.decode_workset_capacity_bytes / row_bytes)
+				return std::nullopt;
+			plan.decode_batch_rowgroups = std::max(plan.decode_batch_rowgroups, rows);
+		}
+		size_t max_rows = rows;
+		if (!image_major_vector_plan->worksets.empty()) {
+			max_rows = 0;
+			for (const auto& workset : image_major_vector_plan->worksets)
+				max_rows = std::max(max_rows, workset.rowgroups);
+		}
+		plan.estimated_max_decode_workset_bytes = max_rows * row_bytes;
+		plan.compact_plan_bytes =
+		    image_major_vector_plan->images.size() * sizeof(detail::JpegDctDevicePlanlessImageDescriptor) +
+		    image_major_vector_plan->vector_sources.size() * sizeof(detail::JpegDctDevicePlanlessVectorSource);
+		plan.compact_plan_peak_bytes = plan.compact_plan_bytes;
+		for (auto& image_layout : plan.image_layouts) {
+			image_layout.block_offset = plan.fixed_transform_source_block_count;
+			plan.fixed_transform_source_block_count += image_layout.block_count;
+		}
+		plan.fixed_transform_output_block_count =
+		    (plan.ycbcr_dct_grid_shape.y_count() + plan.ycbcr_dct_grid_shape.cbcr_count()) / 64U;
+		plan.planned_saved_vector_count   = plan.full_vector_count - plan.planned_selected_vector_count;
+		plan.estimated_saved_vector_count = plan.full_vector_count - plan.estimated_selected_vector_count;
+		plan.planned_selected_vector_ratio =
+		    plan.full_vector_count == 0U
+		        ? 0.0
+		        : static_cast<double>(plan.planned_selected_vector_count) / static_cast<double>(plan.full_vector_count);
+		plan.estimated_selected_vector_ratio = plan.full_vector_count == 0U
+		                                           ? 0.0
+		                                           : static_cast<double>(plan.estimated_selected_vector_count) /
+		                                                 static_cast<double>(plan.full_vector_count);
+		const auto resize_cache_delta =
+		    dct_resize_cache_counter_delta(resize_cache_counters_before, dct_resize_cache_counters());
+		plan.resize_weight_build_ms             = resize_cache_delta.resize_weight_build_ms;
+		plan.dct_resize_weight_cache_hits       = resize_cache_delta.resize_weight_hits;
+		plan.dct_resize_weight_cache_misses     = resize_cache_delta.resize_weight_misses;
+		plan.dct_conversion_matrix_cache_hits   = resize_cache_delta.conversion_hits;
+		plan.dct_conversion_matrix_cache_misses = resize_cache_delta.conversion_misses;
+		plan.plan_finalize_ms                   = planning_elapsed_ms(finalize_begin, PlanningClock::now());
+		return plan;
+	}
 
 	detail::JpegDctDeviceBatchPlan plan_device_batch(const std::vector<JpegDctImageCropRequest>& requests,
 	                                                 const JpegDctDeviceBatchOptions&            options) const {
@@ -2265,7 +2869,7 @@ struct JpegDctShardDatasetReader::Impl {
 		if (options.grid_transform.has_value()) {
 			validate_grid_transform_spec(*options.grid_transform);
 		}
-		if (auto planless = try_block_major_planless_device_batch(requests, options); planless.has_value()) {
+		if (auto planless = try_planless_device_batch(requests, options); planless.has_value()) {
 			return std::move(*planless);
 		}
 		if (options.crop_execution_mode == JpegDctCropExecutionMode::kFullSourceDecode) {
@@ -2277,7 +2881,8 @@ struct JpegDctShardDatasetReader::Impl {
 		plan.layout                                                 = options.layout;
 		// Transformed blocks from multiple rowgroups contribute to the same output;
 		// preserve their deterministic accumulation order across partitions.
-		plan.unify_rowgroups_across_shards = output_transformed_dct_grid;
+		plan.compact_v3_storage = manifest.is_image_major();
+		plan.unify_rowgroups_across_shards = manifest.is_image_major() || output_transformed_dct_grid;
 		if (options.grid_transform.has_value()) {
 			plan.grid_transform = *options.grid_transform;
 		}
@@ -3163,7 +3768,7 @@ struct JpegDctShardDatasetReader::Impl {
 		// Compact plans are cheaper to rebuild than to hash, retain, and look up.
 		// Bypass and retire the exact-batch cache even if the caller leaves
 		// a nonzero cache capacity configured.
-		auto planless = try_block_major_planless_device_batch(requests, options);
+		auto planless = try_planless_device_batch(requests, options);
 		if (planless.has_value()) {
 			std::vector<detail::JpegDctDeviceBatchPlan> retired_plans;
 			{
@@ -3321,6 +3926,13 @@ struct JpegDctShardDatasetReader::Impl {
 
 				for (uint32_t block_y = y0; block_y < y1; ++block_y) {
 					for (uint32_t block_x = x0; block_x < x1; ++block_x) {
+						if (manifest.is_image_major()) {
+							const auto ref = locate_row_in_shard(
+							    shard, local_image_index, component.semantic_slot_id, block_x, block_y);
+							++estimate.block_count;
+							add_rowgroup(shard, ref.fls_rowgroup_index);
+							continue;
+						}
 						const auto* group = find_group_or_null(shard, component.semantic_slot_id, block_x, block_y);
 						if (group == nullptr) {
 							throw std::runtime_error("JPEG DCT block group was not found in shard metadata");
@@ -3585,6 +4197,26 @@ MaterializedJpegDctImage JpegDctShardDatasetReader::MaterializeImageDct(const ui
 	const auto&                                     shard = impl_->shard_for_global_image(global_image_index);
 	std::vector<detail::JpegDctMaterializeBlockRef> blocks;
 
+	if (shard.metadata.row_ordering == JpegDctRowOrdering::kDatasetImageMajorComponentBlockMajor) {
+		const auto local_image_index = static_cast<uint32_t>(global_image_index - shard.entry.first_global_image_index);
+		const auto& image_metadata   = shard.metadata.images.at(local_image_index);
+		for (const auto& component : image_metadata.components) {
+			if (!component.present) {
+				continue;
+			}
+			for (uint32_t block_y = 0; block_y < component.height_in_blocks; ++block_y) {
+				for (uint32_t block_x = 0; block_x < component.width_in_blocks; ++block_x) {
+					blocks.push_back(detail::JpegDctMaterializeBlockRef {
+					    component.semantic_slot_id,
+					    block_x,
+					    block_y,
+					    Impl::locate_row_in_shard(
+					        shard, local_image_index, component.semantic_slot_id, block_x, block_y)});
+				}
+			}
+		}
+		return impl_->cpu_reader.MaterializeImage(shard.fls_path, global_image_index, blocks);
+	}
 	for (const auto& group : shard.metadata.block_group_index) {
 		auto ref = LocateRow(global_image_index, group.semantic_slot_id, group.block_x, group.block_y);
 		if (!ref.present || ref.row_offset_in_block_group >= group.row_count) {

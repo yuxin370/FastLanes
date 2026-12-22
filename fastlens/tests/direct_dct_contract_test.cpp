@@ -51,6 +51,14 @@ void expect_sampling_ratio_equal(const fastlens::jpeg::JpegDctSamplingRatio& leg
 
 void expect_transform_equal(const fastlens::jpeg::JpegDctGridTransformSpec& legacy,
                             const fastlens::jpeg::JpegDctGridTransformSpec& shadow) {
+	expect_named_equal("rgb", legacy.rgb.has_value(), shadow.rgb.has_value());
+	if (legacy.rgb && shadow.rgb) {
+		EXPECT_EQ(legacy.rgb->resize, shadow.rgb->resize);
+		for (size_t c = 0; c < 3; ++c) {
+			EXPECT_EQ(legacy.rgb->mean[c], shadow.rgb->mean[c]);
+			EXPECT_EQ(legacy.rgb->stddev[c], shadow.rgb->stddev[c]);
+		}
+	}
 	expect_named_equal("y_output_width_blocks", legacy.y_output_width_blocks, shadow.y_output_width_blocks);
 	expect_named_equal("y_output_height_blocks", legacy.y_output_height_blocks, shadow.y_output_height_blocks);
 	expect_named_equal("cbcr_output_width_blocks", legacy.cbcr_output_width_blocks, shadow.cbcr_output_width_blocks);

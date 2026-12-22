@@ -145,9 +145,10 @@ uint64_t fingerprint(const std::array<uint16_t, 64>& values) {
 
 std::vector<uint8_t> detail::serialize_jpeg_dct_metadata(const JpegDctDatasetMetadata&       metadata,
                                                          const JpegDctMetadataWriterOptions& options) {
-	if (metadata.row_ordering != JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor ||
+	if ((metadata.row_ordering != JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor &&
+	     metadata.row_ordering != JpegDctRowOrdering::kDatasetImageMajorComponentBlockMajor) ||
 	    metadata.images.size() != metadata.image_count || metadata.semantic_components.empty())
-		throw std::runtime_error("release v1 requires complete block-major JPEG configuration");
+		throw std::runtime_error("release v1 requires complete JPEG configuration");
 	const auto                                   slots = static_cast<uint32_t>(metadata.semantic_components.size());
 	std::map<std::array<uint16_t, 64>, uint32_t> ids;
 	std::vector<std::array<uint16_t, 64>>        matrices;
@@ -172,7 +173,7 @@ std::vector<uint8_t> detail::serialize_jpeg_dct_metadata(const JpegDctDatasetMet
 		writer.u16(1);
 		writer.u16(static_cast<uint16_t>(options.profile));
 		writer.u16(1);
-		writer.u16(2);
+		writer.u16(metadata.row_ordering == JpegDctRowOrdering::kDatasetImageMajorComponentBlockMajor ? 3 : 2);
 		writer.u16(static_cast<uint16_t>((metadata.zigzag_columns ? 1 : 0) | (metadata.z_curve_block_order ? 2 : 0)));
 		writer.u64(metadata.image_count);
 		writer.u32(slots);
@@ -255,7 +256,9 @@ std::vector<uint8_t> detail::serialize_jpeg_dct_metadata(const JpegDctDatasetMet
 
 void write_jpeg_dct_shard_manifest(const JpegDctShardManifest& manifest, const std::filesystem::path& path) {
 	write_binary_file(path, build_bytes([&](BinaryWriter& writer) {
-		                  writer.bytes(reinterpret_cast<const uint8_t*>("FLXMAN01"), 8);
+		                  writer.bytes(reinterpret_cast<const uint8_t*>(
+		                                   manifest.is_image_major() ? detail::kImageManifestMagic : "FLXMAN01"),
+		                               8);
 		                  writer.u32(static_cast<uint32_t>(manifest.shards.size()));
 		                  writer.u64(manifest.image_count);
 		                  writer.bytes(manifest.source_order_sha256.data(), manifest.source_order_sha256.size());
@@ -293,13 +296,16 @@ JpegDctDatasetMetadata detail::read_jpeg_dct_metadata_bytes(std::vector<uint8_t>
 	if (reader.u16() != 1)
 		throw std::runtime_error("unsupported JPEG configuration version");
 	const auto profile = reader.u16();
-	if (profile > 2 || reader.u16() != 1 || reader.u16() != 2)
+	const auto policy_id = reader.u16();
+	const auto ordering  = reader.u16();
+	if (profile > 2 || policy_id != 1 || (ordering != 2 && ordering != 3))
 		throw std::runtime_error("JPEG configuration contract");
 	const auto flags = reader.u16();
 	if (flags & ~3U)
 		throw std::runtime_error("JPEG layout flags");
 	JpegDctDatasetMetadata metadata;
-	metadata.row_ordering        = JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor;
+	metadata.row_ordering        = ordering == 3 ? JpegDctRowOrdering::kDatasetImageMajorComponentBlockMajor
+	                                             : JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor;
 	metadata.zigzag_columns      = flags & 1;
 	metadata.z_curve_block_order = flags & 2;
 	metadata.image_count         = reader.u64();

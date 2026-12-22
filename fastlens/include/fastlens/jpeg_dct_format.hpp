@@ -119,10 +119,12 @@ struct JpegImageMetadata {
 enum class JpegDctRowOrdering {
 	kSingleImageComponentMajorBlockMajor,
 	kDatasetComponentMajorBlockMajorImageMinor,
+	kDatasetImageMajorComponentBlockMajor,
 };
 
 enum class JpegDctPhysicalLayout {
 	kSpatialMajorImageMinor,
+	kImageMajor, // Each tiled-Z image starts a new sequence of single-vector rowgroups.
 };
 
 struct JpegDctBlockGroupIndex {
@@ -134,6 +136,12 @@ struct JpegDctBlockGroupIndex {
 	uint32_t row_count             = 0;
 	uint32_t fls_rowgroup_index    = 0;
 	uint32_t row_start_in_rowgroup = 0;
+};
+
+struct JpegDctImageGroupIndex {
+	uint64_t row_start          = 0;
+	uint32_t row_count          = 0;
+	uint32_t fls_rowgroup_index = 0;
 };
 
 struct JpegDctDatasetMetadata {
@@ -148,6 +156,7 @@ struct JpegDctDatasetMetadata {
 	std::vector<JpegDctBlockGroupIndex>      block_group_index;
 	JpegCompressionPartitionPolicy      compression_partition_policy = JpegCompressionPartitionPolicy::kBySemanticSlot;
 	JpegDctCoefficientEncoding          coefficient_encoding         = JpegDctCoefficientEncoding::kDense64FastLanes;
+	std::vector<JpegDctImageGroupIndex>      image_group_index;
 };
 
 struct JpegDctTable {

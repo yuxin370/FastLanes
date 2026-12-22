@@ -156,6 +156,11 @@ struct JpegDctDevicePlanlessVectorSource {
 };
 
 struct JpegDctDeviceImageMajorPlanlessPlan {
+	struct Workset {
+		size_t              rowgroups = 0;
+		std::vector<size_t> images;
+	};
+	std::vector<Workset> worksets;
 	std::vector<JpegDctDevicePlanlessImageDescriptor> images;
 	std::vector<JpegDctDevicePlanlessVectorSource>    vector_sources;
 };

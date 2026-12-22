@@ -3,6 +3,7 @@
 #include "fls/cfg/cfg.hpp"
 #include "fls/connection.hpp"
 #include "fls/table/memory_table.hpp"
+#include "format/compact_descriptor_v3.hpp"
 #include "format/read_columns.hpp"
 #include "format/write_fls.hpp"
 #include "jpeg/jpeg_dct_container.hpp"
@@ -163,6 +164,54 @@ std::vector<uint64_t> make_block_group_aligned_rowgroups(JpegDctDatasetMetadata&
 		throw std::runtime_error(msg.str());
 	}
 	return rowgroups;
+}
+
+fastlens::format::CompactV3BuildOptions make_image_vector_rowgroups(JpegDctTable& table) {
+	fastlens::format::CompactV3BuildOptions options;
+	options.vector_size   = fastlanes::CFG::VEC_SZ;
+	options.spatial_order = static_cast<uint32_t>(JpegDctSpatialOrder::kTiledZ32);
+	options.images.reserve(table.metadata.images.size());
+	for (size_t i = 0; i < table.metadata.images.size(); ++i) {
+		auto& group              = table.metadata.image_group_index[i];
+		group.fls_rowgroup_index = static_cast<uint32_t>(table.rowgroup_n_tuples.size());
+		for (uint32_t left = group.row_count; left != 0;) {
+			const auto rows = std::min(left, options.vector_size);
+			table.rowgroup_n_tuples.push_back(rows);
+			left -= rows;
+		}
+		auto& image              = options.images.emplace_back();
+		image.first_rowgroup     = group.fls_rowgroup_index;
+		image.rowgroup_count     = static_cast<uint32_t>(table.rowgroup_n_tuples.size() - image.first_rowgroup);
+		image.first_physical_row = group.row_start;
+		image.real_row_count     = group.row_count;
+		uint32_t offset          = 0;
+		for (const auto& c : table.metadata.images[i].components) {
+			if (!c.present)
+				continue;
+			image.components.push_back({c.semantic_slot_id,
+			                            c.width_in_blocks,
+			                            c.height_in_blocks,
+			                            c.padded_width_in_blocks,
+			                            c.padded_height_in_blocks,
+			                            offset,
+			                            static_cast<uint32_t>(c.local_component_index)});
+			offset += c.width_in_blocks * c.height_in_blocks;
+		}
+	}
+	return options;
+}
+
+uint64_t decoded_image_vector_count(const DecodedImage& image) {
+	uint64_t image_rows = 0U;
+	for (const auto& component : image.components) {
+		const auto component_rows =
+		    static_cast<uint64_t>(component.metadata.width_in_blocks) * component.metadata.height_in_blocks;
+		if (component_rows > std::numeric_limits<uint64_t>::max() - image_rows) {
+			throw std::runtime_error("JPEG DCT image-major row count overflow");
+		}
+		image_rows += component_rows;
+	}
+	return (image_rows + fastlanes::CFG::VEC_SZ - 1U) / fastlanes::CFG::VEC_SZ;
 }
 
 struct ShardSizingContext {
@@ -346,8 +395,13 @@ JpegDctShardOptions effective_shard_options(JpegDctShardOptions options) {
 	if (!options.rowgroups_per_shard_specified && options.rowgroups_per_shard == kBalancedRowgroupsPerShard) {
 		options.rowgroups_per_shard = preset_rowgroups_per_shard;
 	}
-	if (options.physical_layout != JpegDctPhysicalLayout::kSpatialMajorImageMinor)
-		throw std::runtime_error("release v1 stores use block-major layout");
+	if (options.physical_layout == JpegDctPhysicalLayout::kImageMajor) {
+		if (options.rowgroup_vectors_specified && options.rowgroup_vectors != 1)
+			throw std::invalid_argument("image-major requires one vector per rowgroup");
+		options.rowgroup_vectors = 1;
+		if (!options.rowgroups_per_shard_specified && options.rowgroups_per_shard == kBalancedRowgroupsPerShard)
+			options.rowgroups_per_shard = 8192;
+	}
 
 	const bool shared_threads_selected = options.threads_specified || options.threads != 1U;
 	const bool layout_threads_selected = options.layout_threads_specified || options.layout_threads != 1U;
@@ -417,7 +471,8 @@ JpegDctShardManifest compress_jpeg_dct_dataset_to_sharded_fls(const std::vector<
 	detail::validate_decoded_dataset(global_layout_images);
 	const auto global_slots = detail::normalize_component_slots(global_layout_images);
 	JpegDctShardManifest manifest;
-	manifest.physical_layout     = "dct-major/spatial-major-image-minor";
+	const bool           image_major = effective_options.physical_layout == JpegDctPhysicalLayout::kImageMajor;
+	manifest.physical_layout         = image_major ? kImageMajorLayout : kBlockMajorLayout;
 	manifest.rowgroup_vectors    = effective_options.rowgroup_vectors;
 	manifest.rowgroups_per_shard = effective_options.rowgroups_per_shard;
 	manifest.image_count         = jpeg_paths.size();
@@ -434,15 +489,33 @@ JpegDctShardManifest compress_jpeg_dct_dataset_to_sharded_fls(const std::vector<
 	};
 	std::vector<ShardWorkItem>        shard_work_items;
 	std::optional<ShardSizingContext> sizing_ctx;
-	if (effective_options.physical_layout == JpegDctPhysicalLayout::kSpatialMajorImageMinor) {
+	if (!image_major) {
 		sizing_ctx.emplace(build_shard_sizing_context(
 		    global_layout_images, global_slots, read_options, effective_options.rowgroup_vectors));
 	}
 	std::vector<uint64_t> sizing_scratch;
 	for (size_t first_image = 0; first_image < jpeg_paths.size();) {
 		const auto max_shard_image_count = std::min(effective_options.shard_images, jpeg_paths.size() - first_image);
-		const size_t shard_image_count     = choose_shard_image_count(
-            *sizing_ctx, first_image, max_shard_image_count, effective_options, sizing_scratch);
+		size_t     shard_image_count     = 0;
+		if (image_major) {
+			uint64_t shard_rowgroups = 0U;
+			while (shard_image_count < max_shard_image_count) {
+				const auto image_vectors =
+				    decoded_image_vector_count(global_layout_images[first_image + shard_image_count]);
+				if (image_vectors == 0U || image_vectors > effective_options.rowgroups_per_shard) {
+					throw std::runtime_error(
+					    "JPEG DCT image requires more vector rowgroups than --rowgroups-per-shard permits");
+				}
+				if (shard_rowgroups + image_vectors > effective_options.rowgroups_per_shard) {
+					break;
+				}
+				shard_rowgroups += image_vectors;
+				++shard_image_count;
+			}
+		} else {
+			shard_image_count = choose_shard_image_count(
+			    *sizing_ctx, first_image, max_shard_image_count, effective_options, sizing_scratch);
+		}
 		if (shard_image_count == 0) {
 			throw std::runtime_error("JPEG DCT shard sizing produced an empty shard");
 		}
@@ -485,10 +558,18 @@ JpegDctShardManifest compress_jpeg_dct_dataset_to_sharded_fls(const std::vector<
 
         auto shard_images = detail::decode_jpeg_coefficients_parallel(
             shard_paths, read_options, effective_options.shard_decode_threads);
-        auto table = detail::make_dataset_table(
-            std::move(shard_images), read_options, &global_slots, effective_options.physical_layout);
-		table.rowgroup_n_tuples =
-		    make_block_group_aligned_rowgroups(table.metadata, table.row_count, effective_options.rowgroup_vectors);
+		auto                                    table = detail::make_dataset_table(std::move(shard_images),
+                                                read_options,
+                                                &global_slots,
+                                                effective_options.physical_layout,
+                                                nullptr,
+                                                effective_options.encoding_workers_per_shard);
+		fastlens::format::CompactV3BuildOptions compact;
+		if (image_major)
+			compact = make_image_vector_rowgroups(table);
+		else
+			table.rowgroup_n_tuples =
+			    make_block_group_aligned_rowgroups(table.metadata, table.row_count, effective_options.rowgroup_vectors);
 		if (table.rowgroup_n_tuples.size() > effective_options.rowgroups_per_shard) {
 			std::ostringstream msg;
 			msg << "JPEG DCT shard produced " << table.rowgroup_n_tuples.size()
@@ -499,15 +580,21 @@ JpegDctShardManifest compress_jpeg_dct_dataset_to_sharded_fls(const std::vector<
 
 		const auto& output_paths = shard_output_paths[shard_id];
 
-		const auto worker_count = effective_options.encoding_workers_per_shard;
+		const auto& partition = output_paths.fls_staged;
+		const auto  standard  = image_major ? std::filesystem::path(partition.string() + ".standard.tmp") : partition;
 		write_jpeg_dct_fls_data(table,
-		                        output_paths.fls_staged,
+		                        standard,
 		                        effective_options.rowgroup_vectors,
 		                        table.rowgroup_n_tuples,
 		                        true,
-		                        worker_count);
-		detail::validate_jpeg_dct_fls_gpu_expressions(output_paths.fls_staged, static_cast<uint32_t>(shard_id));
+		                        effective_options.encoding_workers_per_shard);
+		detail::validate_jpeg_dct_fls_gpu_expressions(standard, static_cast<uint32_t>(shard_id));
 		JpegDctShardManifestEntry entry;
+		if (image_major) {
+			const auto report   = fastlens::format::compact_standard_fls_to_v3(standard, partition, compact);
+			entry.payload_crc64 = report.payload_crc64;
+			std::filesystem::remove(standard);
+		}
 		entry.shard_id                 = static_cast<uint32_t>(shard_id);
 		entry.first_global_image_index = first_image;
         entry.image_count              = static_cast<uint32_t>(shard_image_count);

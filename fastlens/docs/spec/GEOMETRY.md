@@ -1,9 +1,11 @@
 # Release v1 geometry
 
 Normative. [Format index](README.md). The fourth container section starts on a
-4096-byte boundary and can be mapped independently. Its 216-byte header is
-followed by five spatial-index sections. Image records and quantization matrices
-are read from [JPEG configuration](IMAGE_METADATA.md), not duplicated here.
+4096-byte boundary and can be mapped independently. Both layouts have a
+216-byte header. [Image-major](STORE.md#image-major) uses the header alone.
+The fields and five following spatial-index sections described below apply to
+Block-major. Image records and quantization matrices come from the
+[JPEG configuration](IMAGE_METADATA.md).
 
 CRC64-ECMA uses polynomial `0x42f0e1eba9ea3693`, initial zero, no reflection or
 final xor. Geometry CRC is calculated over the entire geometry section with

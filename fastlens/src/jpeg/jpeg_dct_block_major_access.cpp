@@ -1476,9 +1476,46 @@ JpegDctBlockMajorAccessValidationReport JpegDctBlockMajorAccessDescriptor::Valid
 	return report;
 }
 
-std::vector<uint8_t> detail::build_block_major_geometry(const JpegDctShardManifest&      manifest,
-                                                        const JpegDctShardManifestEntry& shard,
-                                                        const JpegDctDatasetMetadata&    metadata) {
+static void write_geometry_header(std::vector<uint8_t>&            descriptor,
+                                  const JpegDctShardManifest&      manifest,
+                                  const JpegDctShardManifestEntry& shard) {
+	if (manifest.is_image_major())
+		std::copy_n(detail::kImageGeometryMagic, 8, descriptor.begin());
+	else
+		std::copy(kMagic.begin(), kMagic.end(), descriptor.begin());
+	put_le<uint16_t>(descriptor, 8U, kJpegDctBlockMajorAccessVersion);
+	put_le<uint16_t>(descriptor, 10U, kHeaderBytes);
+	put_le<uint32_t>(descriptor, 12U, manifest.is_image_major() ? kFlagLittleEndian | kFlagCrc64Ecma : kKnownFlags);
+	put_le<uint64_t>(descriptor, 16U, descriptor.size());
+	std::copy(manifest.source_order_sha256.begin(), manifest.source_order_sha256.end(), descriptor.begin() + 32);
+	put_le<uint64_t>(descriptor, 64U, shard.payload_crc64);
+	put_le<uint64_t>(descriptor, 72U, shard.fls_file_size);
+	put_le<uint64_t>(descriptor, 80U, shard.first_global_image_index);
+	put_le<uint32_t>(descriptor, 88U, shard.shard_id);
+	put_le<uint32_t>(descriptor, 92U, shard.image_count);
+	put_le<uint32_t>(descriptor, 96U, manifest.rowgroup_vectors);
+	put_le<uint32_t>(descriptor, 100U, fastlanes::CFG::VEC_SZ);
+	put_le<uint32_t>(descriptor, 104U, shard.rowgroup_count);
+	put_le<uint32_t>(descriptor, 112U, shard.block_group_count);
+	put_le<uint64_t>(descriptor, 168U, shard.real_row_count);
+	put_le<uint64_t>(descriptor, 176U, shard.physical_row_count);
+	put_le<uint64_t>(descriptor, 184U, shard.metadata_crc64);
+	put_le<uint64_t>(descriptor, 192U, shard.metadata_file_size);
+	put_le<uint64_t>(descriptor, 200U, shard.block_group_crc64);
+	put_le<uint64_t>(descriptor, 208U, shard.block_group_file_size);
+	put_le<uint64_t>(
+	    descriptor, kDescriptorChecksumByte, compute_descriptor_crc64(descriptor.data(), descriptor.size()));
+}
+
+std::vector<uint8_t> detail::build_partition_geometry(const JpegDctShardManifest&      manifest,
+                                                      const JpegDctShardManifestEntry& shard,
+                                                      const JpegDctDatasetMetadata&    metadata) {
+	// Image-major keeps the image and component directories in the DCT descriptor.
+	if (manifest.is_image_major()) {
+		std::vector<uint8_t> header(kHeaderBytes, 0U);
+		write_geometry_header(header, manifest, shard);
+		return header;
+	}
 	const JpegDctBlockMajorAccessBuildOptions options;
 	if (shard.image_count == 0 || shard.image_count > 65535 ||
 	    metadata.row_ordering != JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor ||
@@ -1727,35 +1764,12 @@ std::vector<uint8_t> detail::build_block_major_geometry(const JpegDctShardManife
 		append_le<uint32_t>(descriptor, checkpoint.row_in_rowgroup);
 	}
 
-	std::copy(kMagic.begin(), kMagic.end(), descriptor.begin());
-	put_le<uint16_t>(descriptor, 8U, kJpegDctBlockMajorAccessVersion);
-	put_le<uint16_t>(descriptor, 10U, kHeaderBytes);
-	put_le<uint32_t>(descriptor, 12U, kKnownFlags);
-	put_le<uint64_t>(descriptor, 16U, descriptor.size());
-	std::copy(manifest.source_order_sha256.begin(), manifest.source_order_sha256.end(), descriptor.begin() + 32);
-	put_le<uint64_t>(descriptor, 64U, shard.payload_crc64);
-	put_le<uint64_t>(descriptor, 72U, shard.fls_file_size);
-	put_le<uint64_t>(descriptor, 80U, shard.first_global_image_index);
-	put_le<uint32_t>(descriptor, 88U, shard.shard_id);
-	put_le<uint32_t>(descriptor, 92U, shard.image_count);
-	put_le<uint32_t>(descriptor, 96U, manifest.rowgroup_vectors);
-	put_le<uint32_t>(descriptor, 100U, fastlanes::CFG::VEC_SZ);
-	put_le<uint32_t>(descriptor, 104U, shard.rowgroup_count);
 	put_le<uint32_t>(descriptor, 108U, static_cast<uint32_t>(slots.size()));
-	put_le<uint32_t>(descriptor, 112U, shard.block_group_count);
 	put_le<uint32_t>(descriptor, 116U, static_cast<uint32_t>(cells.size()));
 	put_le<uint32_t>(descriptor, 120U, static_cast<uint32_t>(topology.size()));
 	put_le<uint16_t>(descriptor, 124U, options.rank_checkpoint_images);
 	put_le<uint16_t>(descriptor, 126U, options.topology_checkpoint_coordinates);
-	put_le<uint64_t>(descriptor, 168U, shard.real_row_count);
-	put_le<uint64_t>(descriptor, 176U, shard.physical_row_count);
-	put_le<uint64_t>(descriptor, 184U, shard.metadata_crc64);
-	put_le<uint64_t>(descriptor, 192U, shard.metadata_file_size);
-	put_le<uint64_t>(descriptor, 200U, shard.block_group_crc64);
-	put_le<uint64_t>(descriptor, 208U, shard.block_group_file_size);
-	put_le<uint64_t>(descriptor,
-	                 kDescriptorChecksumByte,
-	                 compute_descriptor_crc64(descriptor.data(), descriptor.size()));
+	write_geometry_header(descriptor, manifest, shard);
 
 	return descriptor;
 }

@@ -14,8 +14,7 @@ using DecodedDctRow = std::array<int16_t, 64>;
 
 struct DecodedComponent {
 	JpegComponentMetadata      metadata;
-	std::vector<DecodedDctRow> blocks;
-	std::vector<size_t>        coord_to_block_index;
+	std::vector<DecodedDctRow> blocks; // Raster order, as returned by libjpeg.
 };
 
 struct DecodedImage {
@@ -63,7 +62,8 @@ JpegDctTable make_dataset_table(std::vector<DecodedImage>         images,
                                 const JpegDctReaderOptions&       options,
                                 const std::vector<ComponentSlot>* global_slots,
                                 JpegDctPhysicalLayout             physical_layout,
-                                JpegDctTableBuildStats*           build_stats = nullptr);
+                                JpegDctTableBuildStats*           build_stats = nullptr,
+                                size_t                            workers     = 1);
 
 } // namespace fastlens::jpeg::detail
 

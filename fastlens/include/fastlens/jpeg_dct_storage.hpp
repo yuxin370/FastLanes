@@ -67,6 +67,9 @@ struct JpegDctShardManifestEntry {
 	std::string metadata_file_name;
 };
 
+inline constexpr char kBlockMajorLayout[] = "dct-major/spatial-major-image-minor";
+inline constexpr char kImageMajorLayout[] = "image-major-vector-rowgroups";
+
 struct JpegDctShardManifest {
 	std::array<uint8_t, 32>                source_order_sha256 {};
 	uint32_t                               version             = 1;
@@ -77,6 +80,9 @@ struct JpegDctShardManifest {
 	uint32_t                               vector_size = 1024U;
 	std::vector<JpegDctShardManifestEntry> shards;
 
+	[[nodiscard]] bool is_image_major() const noexcept {
+		return physical_layout == kImageMajorLayout;
+	}
 };
 
 using JpegDctCoefficientRow = std::array<int16_t, 64>;

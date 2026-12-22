@@ -21,6 +21,7 @@
 #include "fls/std/variant.hpp"
 #include "fls/std/vector.hpp"
 #include "fls/table/rowgroup.hpp"
+#include <array>
 #include <cstring>
 #include <stdexcept> // for std::runtime_error
 #include <variant>   // for std::monostate
@@ -86,10 +87,19 @@ void enc_dict_map_opr<VALUE_PT, INDEX_PT>::Map() {
 		throw std::runtime_error("typed_column_view.Data() returned null");
 	}
 
-	for (n_t idx = 0; idx < CFG::VEC_SZ; ++idx) {
-		const auto value = value_p[idx];
-		// wrap get_key in try/catch if your bimap might throw
-		index_arr[idx] = static_cast<INDEX_PT>(bimap_frequency.get_key(value));
+	if constexpr (sizeof(VALUE_PT) == 1) {
+		// The dictionary was built from this column, so every input byte has an index.
+		std::array<INDEX_PT, 256> lookup;
+		for (const auto& [value, key] : bimap_frequency.value_to_key) {
+			lookup[static_cast<uint8_t>(value)] = static_cast<INDEX_PT>(key);
+		}
+		for (n_t idx = 0; idx < CFG::VEC_SZ; ++idx) {
+			index_arr[idx] = lookup[static_cast<uint8_t>(value_p[idx])];
+		}
+	} else {
+		for (n_t idx = 0; idx < CFG::VEC_SZ; ++idx) {
+			index_arr[idx] = static_cast<INDEX_PT>(bimap_frequency.get_key(value_p[idx]));
+		}
 	}
 }
 

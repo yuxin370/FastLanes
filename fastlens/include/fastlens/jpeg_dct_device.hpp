@@ -63,8 +63,32 @@ struct JpegDctOutputChannel {
 	float   divide    = 1.0F;
 };
 
+// JPEG 4:2:0 with a 2:1 antialiased resize. The 224 center crop includes
+// one extra block per edge for chroma interpolation and the resize filter.
+struct JpegDctRgbOutput {
+	static constexpr uint32_t kSourceSide = 512;
+	enum class Resize : uint8_t { kBilinear224, kBicubic224, kBilinear256 };
+
+	struct Grid {
+		uint32_t side, y_blocks, c_blocks;
+		constexpr uint32_t blocks() const {
+			return y_blocks * y_blocks + 2 * c_blocks * c_blocks;
+		}
+	};
+	static constexpr Grid kCrop {224, 58, 30};
+	static constexpr Grid kFull {256, 64, 32};
+
+	float  mean[3];
+	float  stddev[3];
+	Resize resize = Resize::kBilinear224;
+
+	constexpr Grid grid() const {
+		return resize == Resize::kBilinear256 ? kFull : kCrop;
+	}
+};
+
 struct JpegDctGridTransformSpec {
-	// Empty retains the component grids. Otherwise emit these channels in contiguous NCHW.
+	// Empty retains the component grids unless RGB reconstruction is requested.
 	std::vector<JpegDctOutputChannel> output_channels;
 
 	uint32_t                          y_output_width_blocks        = 0;
@@ -90,6 +114,7 @@ struct JpegDctGridTransformSpec {
 	std::vector<uint32_t>             preferred_small_crop_width_blocks;
 	std::vector<uint32_t>             preferred_small_crop_height_blocks;
 	std::vector<JpegDctSamplingRatio> allowed_chroma_sampling_ratios;
+	std::optional<JpegDctRgbOutput>   rgb;
 };
 
 inline constexpr uint8_t kJpegDctYcbcrDctGridTensorY    = 1;

@@ -1,15 +1,17 @@
 #include "jpeg/jpeg_dct_decode.hpp"
 #include "fastlens/jpeg_dct_storage.hpp"
 #include "jpeg/jpeg_dct_order.hpp"
+#include "jpeg/jpeg_dct_parallel.hpp"
 #include <algorithm>
 #include <csetjmp>
 #include <cstdio>
-#include <future>
+#include <cstring>
 #include <jpeglib.h>
 #include <limits>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace fastlens::jpeg::detail {
@@ -160,28 +162,6 @@ std::vector<size_t> selected_component_indices(const int num_components, const J
 	return {static_cast<size_t>(options.selected_component_index)};
 }
 
-DecodedDctRow block_to_row(const JCOEF* block, const bool use_zigzag_columns) {
-	DecodedDctRow row {};
-	for (size_t column = 0; column < row.size(); ++column) {
-		const auto natural_index = use_zigzag_columns ? kZigzagColumnToNaturalIndex[column] : column;
-		const auto value         = block[natural_index];
-		if (value < std::numeric_limits<int16_t>::min() || value > std::numeric_limits<int16_t>::max()) {
-			throw std::runtime_error("JPEG DCT coefficient is outside int16_t range");
-		}
-		row[column] = static_cast<int16_t>(value);
-	}
-	return row;
-}
-
-std::vector<size_t>
-make_coord_to_index(const uint32_t width, const uint32_t height, const std::vector<MortonBlockCoord>& order) {
-	std::vector<size_t> result(static_cast<size_t>(width) * height);
-	for (size_t index = 0; index < order.size(); ++index) {
-		result[static_cast<size_t>(order[index].y) * width + order[index].x] = index;
-	}
-	return result;
-}
-
 const JpegQuantTableMetadata* find_quant_table(const JpegImageMetadata& image, const int table_number) {
 	if (table_number < 0) {
 		return nullptr;
@@ -214,38 +194,52 @@ std::vector<DecodedImage> decode_parallel(const std::vector<std::filesystem::pat
                                           const JpegDctReaderOptions&               options,
                                           const size_t                              requested_threads,
                                           DecodeFunction&&                          decode) {
-	if (paths.empty()) {
-		return {};
-	}
-	const size_t thread_count = std::max<size_t>(1, std::min(requested_threads, paths.size()));
-	if (thread_count == 1) {
-		std::vector<DecodedImage> images;
-		images.reserve(paths.size());
-		for (const auto& path : paths) {
-			images.push_back(decode(path, options));
+	std::vector<DecodedImage> images(paths.size());
+	parallel_ranges(paths.size(), requested_threads, [&](size_t begin, size_t end) {
+		for (size_t index = begin; index < end; ++index) {
+			images[index] = decode(paths[index], options);
 		}
-		return images;
-	}
-
-	std::vector<DecodedImage>      images(paths.size());
-	std::vector<std::future<void>> futures;
-	futures.reserve(thread_count);
-	for (size_t worker = 0; worker < thread_count; ++worker) {
-		futures.push_back(std::async(std::launch::async, [&, worker] {
-			for (size_t index = worker; index < paths.size(); index += thread_count) {
-				images[index] = decode(paths[index], options);
-			}
-		}));
-	}
-	for (auto& future : futures) {
-		future.get();
-	}
+	});
 	return images;
+}
+
+void append_spatial_rows(JpegDctTable& table, const std::vector<const DecodedDctRow*>& rows, size_t workers) {
+	std::array<int16_t*, 64> outputs;
+	parallel_ranges(table.columns.size(), workers, [&](size_t begin, size_t end) {
+		for (size_t col = begin; col < end; ++col) {
+			table.columns[col].resize(table.row_count + rows.size());
+			const auto source = table.metadata.zigzag_columns ? kZigzagColumnToNaturalIndex[col] : col;
+			outputs[source]   = table.columns[col].data() + table.row_count;
+		}
+	});
+	// Gather one tile of rows, then write one cache line to each frequency column.
+	parallel_ranges(rows.size(), workers, [&](size_t begin, size_t end) {
+		alignas(64) std::array<DecodedDctRow, 32> tile;
+		size_t                                    base = begin;
+		for (; base + tile.size() <= end; base += tile.size()) {
+			for (size_t i = 0; i < tile.size(); ++i) {
+				tile[i] = *rows[base + i];
+			}
+			for (size_t col = 0; col < outputs.size(); ++col) {
+				for (size_t i = 0; i < tile.size(); ++i) {
+					outputs[col][base + i] = tile[i][col];
+				}
+			}
+		}
+		for (; base < end; ++base) {
+			for (size_t col = 0; col < outputs.size(); ++col) {
+				outputs[col][base] = (*rows[base])[col];
+			}
+		}
+	});
+	table.row_count += rows.size();
+	table.real_row_count += rows.size();
 }
 
 void append_row(JpegDctTable& table, const DecodedDctRow& row) {
 	for (size_t column = 0; column < row.size(); ++column) {
-		table.columns[column].push_back(row[column]);
+		const auto source = table.metadata.zigzag_columns ? kZigzagColumnToNaturalIndex[column] : column;
+		table.columns[column].push_back(row[source]);
 	}
 	++table.row_count;
 	++table.real_row_count;
@@ -306,7 +300,6 @@ void update_peak_row_slots(const JpegDctTable& table, JpegDctTableBuildStats* st
 void release_component_storage(DecodedComponent& component, JpegDctTableBuildStats* stats) {
 	const auto decoded_rows = component.blocks.size();
 	std::vector<DecodedDctRow>().swap(component.blocks);
-	std::vector<size_t>().swap(component.coord_to_block_index);
 	if (stats == nullptr) {
 		return;
 	}
@@ -455,12 +448,7 @@ const DecodedDctRow* find_component_block(const DecodedComponent& component, con
 	if (x >= component.metadata.width_in_blocks || y >= component.metadata.height_in_blocks) {
 		return nullptr;
 	}
-	const size_t flat_index = static_cast<size_t>(y) * component.metadata.width_in_blocks + x;
-	if (flat_index >= component.coord_to_block_index.size()) {
-		return nullptr;
-	}
-	const size_t block_index = component.coord_to_block_index[flat_index];
-	return block_index < component.blocks.size() ? &component.blocks[block_index] : nullptr;
+	return &component.blocks[static_cast<size_t>(y) * component.metadata.width_in_blocks + x];
 }
 
 DatasetLayout make_dataset_layout(const std::vector<DecodedImage>&  images,
@@ -474,7 +462,7 @@ DatasetLayout make_dataset_layout(const std::vector<DecodedImage>&  images,
 } // namespace
 
 DecodedImage decode_jpeg_coefficients(const std::filesystem::path& path, const JpegDctReaderOptions& options) {
-	static_assert(sizeof(JCOEF) <= sizeof(int16_t), "JCOEF wider than int16_t requires an explicit conversion policy");
+	static_assert(std::is_same_v<JCOEF, int16_t> && sizeof(JBLOCK) == sizeof(DecodedDctRow));
 	JpegDecoder decoder(path);
 	decoder.set_stdio_src();
 	if (options.capture_metadata_markers) {
@@ -528,17 +516,11 @@ DecodedImage decode_jpeg_coefficients(const std::filesystem::path& path, const J
 		component.metadata.v_samp_factor           = source.v_samp_factor;
 		component.metadata.quant_tbl_no            = source.quant_tbl_no;
 		component.metadata.quant_table_fingerprint = quant_table_fingerprint(image.metadata, source.quant_tbl_no);
-		const auto order =
-		    make_block_order(source.width_in_blocks, source.height_in_blocks, options.use_z_curve_block_order);
-		component.blocks.resize(order.size());
-		component.coord_to_block_index = make_coord_to_index(source.width_in_blocks, source.height_in_blocks, order);
+		const size_t width                         = source.width_in_blocks;
+		component.blocks.resize(width * source.height_in_blocks);
 		for (JDIMENSION y = 0; y < source.height_in_blocks; ++y) {
 			JBLOCKARRAY rows = decoder.access_virt_barray(coefficient_arrays[component_index], y);
-			for (JDIMENSION x = 0; x < source.width_in_blocks; ++x) {
-				const auto block_index =
-				    component.coord_to_block_index[static_cast<size_t>(y) * source.width_in_blocks + x];
-				component.blocks[block_index] = block_to_row(rows[0][x], options.use_zigzag_columns);
-			}
+			std::memcpy(component.blocks.data() + y * width, rows[0], width * sizeof(JBLOCK));
 		}
 		image.metadata.components.push_back(component.metadata);
 		image.components.push_back(std::move(component));
@@ -677,7 +659,7 @@ JpegDctTable make_single_image_table(DecodedImage image, const JpegDctReaderOpti
 			group.row_start        = table.row_count;
 			group.row_count        = 1;
 			table.metadata.block_group_index.push_back(group);
-			append_row(table, component.blocks[block_index]);
+			append_row(table, *find_component_block(component, group.block_x, group.block_y));
 		}
 		release_component_storage(component, nullptr);
 	}
@@ -689,8 +671,9 @@ JpegDctTable make_single_image_table(DecodedImage image, const JpegDctReaderOpti
 JpegDctTable make_dataset_table(std::vector<DecodedImage>         images,
                                 const JpegDctReaderOptions&       options,
                                 const std::vector<ComponentSlot>* global_slots,
-                                JpegDctPhysicalLayout /*physical_layout*/,
-                                JpegDctTableBuildStats* build_stats) {
+                                JpegDctPhysicalLayout             physical_layout,
+                                JpegDctTableBuildStats*           build_stats,
+                                size_t                            workers) {
 	validate_supported_layout_options(options);
 	if (global_slots == nullptr) {
 		validate_decoded_dataset(images);
@@ -706,11 +689,14 @@ JpegDctTable make_dataset_table(std::vector<DecodedImage>         images,
 		build_stats->remaining_decoded_rows     = build_stats->initial_decoded_rows;
 		build_stats->peak_coefficient_row_slots = build_stats->initial_decoded_rows;
 	}
-	table.metadata.row_ordering                 = JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor;
+	const bool image_major = physical_layout == JpegDctPhysicalLayout::kImageMajor;
+	table.metadata.row_ordering                 = image_major
+	                                                  ? JpegDctRowOrdering::kDatasetImageMajorComponentBlockMajor
+	                                                  : JpegDctRowOrdering::kDatasetComponentMajorBlockMajorImageMinor;
 	table.metadata.compression_partition_policy = options.compression_partition_policy;
 	table.metadata.coefficient_encoding         = options.coefficient_encoding;
 	table.metadata.zigzag_columns               = options.use_zigzag_columns;
-	table.metadata.z_curve_block_order          = options.use_z_curve_block_order;
+	table.metadata.z_curve_block_order          = !image_major && options.use_z_curve_block_order;
 	table.metadata.image_count                  = images.size();
 	table.metadata.semantic_components          = dataset_component_metadata(layout.slots);
 	table.metadata.images.reserve(images.size());
@@ -721,9 +707,45 @@ JpegDctTable make_dataset_table(std::vector<DecodedImage>         images,
 		                                                          table.metadata.encoding_profiles));
 	}
 
+	if (image_major) {
+		table.metadata.image_group_index.reserve(images.size());
+		for (size_t image_index = 0; image_index < images.size(); ++image_index) {
+			JpegDctImageGroupIndex group;
+			group.row_start         = table.row_count;
+			for (size_t slot_index = 0; slot_index < layout.slots.size(); ++slot_index) {
+				const auto* component = layout.image_slot_components[image_index][slot_index];
+				if (component == nullptr) {
+					continue;
+				}
+				for (const auto& coordinate : make_block_order(component->metadata.width_in_blocks,
+				                                               component->metadata.height_in_blocks,
+				                                               JpegDctSpatialOrder::kTiledZ32)) {
+					const auto* row = find_component_block(*component, coordinate.x, coordinate.y);
+					if (row == nullptr) {
+						throw std::runtime_error("JPEG DCT image-major writer found a hole in a component grid");
+					}
+					append_row(table, *row);
+					++group.row_count;
+				}
+			}
+			table.metadata.image_group_index.push_back(group);
+			update_peak_row_slots(table, build_stats);
+			release_image_storage(images[image_index], build_stats);
+		}
+		finalize_build_stats(table, reserved_capacities, expected_rows, build_stats);
+		return table;
+	}
 
 	for (size_t slot_index = 0; slot_index < layout.slots.size(); ++slot_index) {
 		const auto& slot = layout.slots[slot_index];
+		std::vector<const DecodedDctRow*> rows;
+		size_t                            slot_rows = 0;
+		for (const auto& components : layout.image_slot_components) {
+			if (const auto* component = components[slot_index]) {
+				slot_rows += component->blocks.size();
+			}
+		}
+		rows.reserve(slot_rows);
 		const auto  order =
 		    make_block_order(slot.max_width_in_blocks, slot.max_height_in_blocks, options.use_z_curve_block_order);
 		for (size_t order_index = 0; order_index < order.size(); ++order_index) {
@@ -732,13 +754,13 @@ JpegDctTable make_dataset_table(std::vector<DecodedImage>         images,
 			group.z_order_index    = static_cast<uint32_t>(order_index);
 			group.block_x          = order[order_index].x;
 			group.block_y          = order[order_index].y;
-			group.row_start        = table.row_count;
+			group.row_start        = table.row_count + rows.size();
 			for (const auto& components : layout.image_slot_components) {
 				const auto* component = components[slot_index];
 				const auto* row =
 				    component == nullptr ? nullptr : find_component_block(*component, group.block_x, group.block_y);
 				if (row != nullptr) {
-					append_row(table, *row);
+					rows.push_back(row);
 					++group.row_count;
 				}
 			}
@@ -746,6 +768,7 @@ JpegDctTable make_dataset_table(std::vector<DecodedImage>         images,
 				table.metadata.block_group_index.push_back(group);
 			}
 		}
+		append_spatial_rows(table, rows, workers);
 		update_peak_row_slots(table, build_stats);
 		for (auto& image : images) {
 			if (auto* component = find_mutable_component_for_slot(image, slot)) {

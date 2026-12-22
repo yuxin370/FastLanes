@@ -40,7 +40,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.exception.code, 0)
 
     def test_invalid_arguments(self):
-        for extra in (("--layout", "image-major"), ("--workers", "0"), ("--partition-images", "-1"),
+        for extra in (("--layout", "unknown"), ("--workers", "0"), ("--partition-images", "-1"),
                       ("--verify", "quick"), ("--preset", "random-access"), ("--layout-threads", "no")):
             with self.subTest(extra=extra), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 self.args(*extra)

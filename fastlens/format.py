@@ -5,6 +5,7 @@ import struct
 MANIFEST = struct.Struct("<8sIQ32s")
 ENTRY = struct.Struct("<IQIQQ")
 DIRECTORY = struct.Struct("<8Q8s")
+IMAGE_MAJOR = "image-major-vector-rowgroups"
 
 
 def _require(condition, message):
@@ -17,7 +18,7 @@ def read_manifest(path: Path) -> dict:
     data = path.read_bytes()
     _require(len(data) >= MANIFEST.size, "truncated release v1 manifest")
     magic, count, images, digest = MANIFEST.unpack_from(data)
-    _require(magic == b"FLXMAN01", "unsupported FastLens manifest; expected release v1")
+    _require(magic in (b"FLXMAN01", b"FLXIMA01"), "unsupported FastLens manifest; expected release v1")
     _require(count > 0 and len(data) == MANIFEST.size + count * ENTRY.size, "invalid manifest length")
     shards = []
     first = 0
@@ -33,7 +34,8 @@ def read_manifest(path: Path) -> dict:
                            fls_path=str(member), metadata_path=str(member)))
         first += n
     _require(first == images, "manifest image count mismatch")
-    return dict(path=str(path), version=1, physical_layout="dct-major/spatial-major-image-minor",
+    layout = IMAGE_MAJOR if magic == b"FLXIMA01" else "dct-major/spatial-major-image-minor"
+    return dict(path=str(path), version=1, physical_layout=layout,
                 image_count=images, source_order_sha256=digest.hex(), shard_count=count, shards=shards)
 
 
@@ -67,6 +69,8 @@ def read_directory(path: Path) -> tuple[tuple[int, int], ...]:
 def parse_manifest(path: Path) -> dict:
     """Load partition geometry counters for scheduling and storage accounting."""
     manifest = read_manifest(path)
+    image_major = manifest["physical_layout"] == IMAGE_MAJOR
+    geometry_magic = b"FLXIMG01" if image_major else b"GALPBMA\0"
     capacity = None
     for shard in manifest["shards"]:
         member = Path(shard["fls_path"])
@@ -76,7 +80,7 @@ def parse_manifest(path: Path) -> dict:
         u64 = lambda offset: struct.unpack_from("<Q", head, offset)[0]
         _require(member.stat().st_size == shard["fls_file_size"] and regions[3][1] == shard["geometry_file_size"],
                  "manifest container size mismatch")
-        _require(head[:8] == b"GALPBMA\0" and struct.unpack_from("<HH", head, 8) == (1, 216)
+        _require(head[:8] == geometry_magic and struct.unpack_from("<HH", head, 8) == (1, 216)
                  and u64(16) == regions[3][1], "unsupported geometry header")
         _require(head[32:64].hex() == manifest["source_order_sha256"] and
                  u64(80) == shard["first_global_image_index"] and u32(88) == shard["shard_id"] and
@@ -84,6 +88,9 @@ def parse_manifest(path: Path) -> dict:
         _require(u64(72) == regions[0][1] and u64(192) == regions[2][1] and u64(208) == regions[1][1],
                  "geometry section size mismatch")
         _require(u32(96) > 0 and u32(100) == 1024 and u64(176) >= u64(168), "invalid geometry row counts")
+        if image_major:
+            _require(regions[1][1] == 0 and regions[3][1] == 216 and u32(96) == 1 and u32(112) == 0
+                     and u64(168) == u64(176), "invalid image-major geometry")
         _require(capacity is None or capacity == u32(96), "inconsistent rowgroup capacity")
         capacity = u32(96)
         shard.update(rowgroup_count=u32(104), block_group_count=u32(112), real_row_count=u64(168),

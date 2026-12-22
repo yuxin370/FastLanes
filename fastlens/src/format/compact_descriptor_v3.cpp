@@ -834,9 +834,23 @@ CompactDescriptorV3 CompactDescriptorV3::Open(const std::filesystem::path& shard
 	const uint64_t file_size = file.Size();
 	if (file_size < sizeof(fastlanes::FileFooter) ||
 	    footer.table_descriptor_offset > file_size - sizeof(fastlanes::FileFooter) ||
-	    footer.table_descriptor_size > file_size - sizeof(fastlanes::FileFooter) - footer.table_descriptor_offset ||
-	    footer.table_descriptor_offset + footer.table_descriptor_size + sizeof(fastlanes::FileFooter) != file_size) {
+	    footer.table_descriptor_size > file_size - sizeof(fastlanes::FileFooter) - footer.table_descriptor_offset) {
 		fail("compact descriptor footer range is invalid");
+	}
+	const auto dct_end = footer.table_descriptor_offset + footer.table_descriptor_size + sizeof(footer);
+	if (dct_end != file_size) {
+		// A partition container repeats the DCT footer after its section directory.
+		std::array<uint8_t, 96> directory {};
+		if (file_size - dct_end < directory.size())
+			fail("truncated compact container directory");
+		file.ReadRangeUnchecked(directory.data(), file_size - directory.size(), directory.size());
+		fastlanes::FileFooter embedded {};
+		file.ReadRangeUnchecked(&embedded, dct_end - sizeof(footer), sizeof(footer));
+		if (std::memcmp(directory.data() + 64, "FLXDIR01", 8) != 0 ||
+		    read_le<uint64_t>(directory.data(), directory.size(), 0, "DCT offset") != 0 ||
+		    read_le<uint64_t>(directory.data(), directory.size(), 8, "DCT size") != dct_end ||
+		    std::memcmp(&embedded, &footer, sizeof(footer)) != 0)
+			fail("invalid compact container DCT section or footer");
 	}
 	if (footer.table_descriptor_size < kHeaderBytes) {
 		fail("descriptor is too small for a CompactDescriptorV3 header");

@@ -1067,12 +1067,13 @@ struct DirectDctPlsPipeline::Impl {
 	std::thread                                   worker;
 
 	Impl(const std::filesystem::path& manifest_path,
+	     const JpegDctShardManifest&  manifest,
 	     const std::filesystem::path& mapping_csv,
 	     DirectDctPlsPipelineOptions  source_options)
 	    : options(std::move(source_options))
 	    , runtime(manifest_path)
 	    , layout(DirectDctPlsLayout::LoadPremixedCsv(mapping_csv,
-	                                                 read_jpeg_dct_shard_manifest(manifest_path),
+	                                                 manifest,
 	                                                 options.segment_images,
 	                                                 options.expected_mapping_sha256,
 	                                                 options.model_classes)) {
@@ -1087,10 +1088,11 @@ struct DirectDctPlsPipeline::Impl {
 		    std::make_shared<detail::DirectDctPlsCudaPostprocess::Stream>(cuda_device);
 		if (options.require_block_major_planless) {
 			const auto stats = runtime.InitializationStats();
-			if (!stats.block_major_metadata_lazy || !options.device.enable_planless_execution ||
+			if ((!stats.block_major_metadata_lazy && !manifest.is_image_major()) ||
+			    !options.device.enable_planless_execution ||
 			    options.device.layout != JpegDctDeviceLayout::kTransformedDctGrid ||
 			    !options.device.grid_transform.has_value()) {
-				throw std::runtime_error("production PLS pipeline requires block-major access sidecars and "
+				throw std::runtime_error("production PLS requires a block-major index or independent image vectors and "
 				                         "transformed-grid planless execution");
 			}
 		}
@@ -1227,7 +1229,8 @@ struct DirectDctPlsPipeline::Impl {
 DirectDctPlsPipeline::DirectDctPlsPipeline(const std::filesystem::path& manifest_path,
                                            const std::filesystem::path& premixed_mapping_csv,
                                            DirectDctPlsPipelineOptions  options)
-    : impl_(std::make_unique<Impl>(manifest_path, premixed_mapping_csv, std::move(options))) {
+    : impl_(std::make_unique<Impl>(
+          manifest_path, read_jpeg_dct_shard_manifest(manifest_path), premixed_mapping_csv, std::move(options))) {
 }
 
 DirectDctPlsPipeline::~DirectDctPlsPipeline()                                          = default;

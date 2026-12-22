@@ -4,6 +4,9 @@
 #include <span>
 
 namespace fastlens::jpeg::detail {
+inline constexpr char kImageManifestMagic[] = "FLXIMA01";
+inline constexpr char kImageGeometryMagic[] = "FLXIMG01";
+
 struct ContainerRegion {
 	uint64_t offset;
 	uint64_t size;
@@ -21,7 +24,7 @@ void                   append_partition_container(const std::filesystem::path&  
                                                   JpegDctShardManifestEntry&          entry,
                                                   const JpegDctDatasetMetadata&       metadata,
                                                   const JpegDctMetadataWriterOptions& options);
-std::vector<uint8_t>   build_block_major_geometry(const JpegDctShardManifest&      manifest,
+std::vector<uint8_t>   build_partition_geometry(const JpegDctShardManifest&      manifest,
                                                   const JpegDctShardManifestEntry& shard,
                                                   const JpegDctDatasetMetadata&    metadata);
 } // namespace fastlens::jpeg::detail

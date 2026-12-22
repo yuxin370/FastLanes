@@ -11,6 +11,8 @@
 #include "fls/cfg/cfg.hpp"
 #include "fls/common/alias.hpp"
 #include "fls/expression/data_type.hpp"
+#include <array>
+#include <limits>
 
 namespace fastlanes {
 
@@ -18,6 +20,35 @@ template <typename PT>
 void AnalyzeHistogram<PT>::Cal(PT* data) {
 	val_vec.clear();
 	rep_vec.clear();
+
+	if constexpr (sizeof(PT) <= 2) {
+		// The common byte and narrow 16-bit ranges fit a counting histogram.
+		constexpr size_t bins  = sizeof(PT) == 1 ? 256 : CFG::VEC_SZ;
+		int              first = std::numeric_limits<PT>::lowest();
+		int              last  = std::numeric_limits<PT>::max();
+		if constexpr (sizeof(PT) == 2) {
+			first = last = data[0];
+			for (size_t i = 1; i < CFG::VEC_SZ; ++i) {
+				first = std::min<int>(first, data[i]);
+				last  = std::max<int>(last, data[i]);
+			}
+		}
+		if (static_cast<size_t>(last - first) < bins) {
+			// Stripe counters to avoid a dependency chain on long runs of zeroes.
+			std::array<std::array<uint16_t, bins>, 4> counts {};
+			for (size_t i = 0; i < CFG::VEC_SZ; ++i) {
+				++counts[i % counts.size()][static_cast<size_t>(data[i] - first)];
+			}
+			for (size_t i = 0; i <= static_cast<size_t>(last - first); ++i) {
+				const auto count = counts[0][i] + counts[1][i] + counts[2][i] + counts[3][i];
+				if (count != 0) {
+					val_vec.push_back(static_cast<PT>(static_cast<int>(i) + first));
+					rep_vec.push_back(static_cast<uint16_t>(count));
+				}
+			}
+			return;
+		}
+	}
 
 	/* Sort. */
 	std::sort(data, data + CFG::VEC_SZ);

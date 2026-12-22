@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from fastlens import annotations, cli
-from fastlens.format import read_directory
+from fastlens.format import parse_manifest, read_directory
 
 
 class NativeCliFixture(unittest.TestCase):
@@ -80,6 +80,39 @@ class NativeCliTests(NativeCliFixture):
         parsed = describe_store(self.output)
         self.assertEqual(parsed['manifest_header']['12'], 4)
 
+
+    def test_image_major_mixed_geometry_order_and_integrity(self):
+        # Cross a vector boundary within one image. Keep the progressive and grayscale inputs.
+        self.Image.new("RGB", (357, 275), (41, 89, 25)).save(self.paths[0], subsampling=0)
+        labels = self.root / "labels.jsonl"
+        labels.write_text("".join(json.dumps({"path": str(path), "sample_id": path.name, "label": i}) + "\n"
+                                  for i, path in enumerate(self.paths)))
+        self.assertEqual(self.convert(extra=("--layout", "image-major", "--labels-jsonl", str(labels),
+                                             "--shuffle-seed", "42")), 0)
+        manifest = parse_manifest(self.output / "manifest.bin")
+        info = cli.inspect_standard_store(self.output, self.tools[cli.TOOL_NAMES[1]])
+        self.assertEqual(info["physical_layout"], manifest["physical_layout"])
+        self.assertEqual(info["block_group_bytes"], 0)
+        self.assertEqual([s["image_count"] for s in manifest["shards"]], [2, 1])
+        self.assertEqual(sorted(p.name for p in (self.output / "partitions").iterdir()),
+                         ["000000.container", "000001.container"])
+        samples, _ = annotations.load_annotations(self.output)
+        ordered = (self.output / "conversion/sources.txt").read_text().splitlines()
+        self.assertEqual([s["label"] for s in samples], [self.paths.index(Path(path)) for path in ordered])
+        self.assertEqual(self.verify().returncode, 0)
+        self.assertNotEqual(self.verify(self.listing).returncode, 0)
+
+        member = Path(manifest["shards"][0]["fls_path"])
+        regions = read_directory(member)
+        data = member.read_bytes()
+        descriptor, = struct.unpack_from("<Q", data, len(data) - 24)
+        for offset in (descriptor, regions[2][0], regions[3][0] + 24):
+            with self.subTest(offset=offset):
+                damaged = bytearray(data)
+                damaged[offset] ^= 1
+                member.write_bytes(damaged)
+                with self.assertRaises(cli.ConversionError):
+                    cli.inspect_standard_store(self.output, self.tools[cli.TOOL_NAMES[1]])
 
     def test_payload_crc_survives_relocation_and_detects_accidental_damage(self):
         self.assertEqual(self.convert(extra=('--record-payload-crc',)), 0)

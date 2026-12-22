@@ -262,7 +262,7 @@ class DirectDctBatch:
 
     @property
     def projected(self) -> Any:
-        """CNN CUDA NCHW output; retains the native storage lease."""
+        """DCT or RGB CUDA NCHW output retaining the native storage lease."""
         return self._native.projected
 
     def projected_range(self, first: int, count: int) -> Any:
@@ -325,7 +325,7 @@ class DirectDctBatch:
 
 
 class _ProjectedBatch:
-    """A model batch within one native-owned CNN preparation batch."""
+    """A projected model batch within one native-owned preparation batch."""
 
     __slots__ = ("_native", "_first", "_count", "_ids")
 
@@ -368,7 +368,7 @@ class DirectDctPipeline:
     """Model-facing iterator over existing inference and training backends.
 
     ``reset`` accepts explicit preparation batches, just like the reader API.
-    CNN inference yields at most ``batch_size`` images using native range
+    CNN and RGB profiles yield at most ``batch_size`` images using native range
     views, without changing those preparation batches. Registered Transformer
     profiles retain their explicit batch boundaries. Training delegates epoch
     ordering, preparation pools and microbatches to PLS.
@@ -425,7 +425,10 @@ class DirectDctPipeline:
                     **_cnn_pipeline_options(profile), output_batch_images=batch_size,
                 )
             else:
-                self.profile_id = reader.profile_info(profile)["id"]
+                info = reader.profile_info(profile)
+                self.profile_id = info["id"]
+                if info.get("output_layout") == "rgb_nchw":
+                    self._batch_size = batch_size
                 self._native = reader._native.pipeline(self.profile_id, dct_coeffs="all")
 
     @classmethod

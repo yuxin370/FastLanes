@@ -66,11 +66,27 @@ aliases) are rejected. `conversion/sources.txt` records the resulting absolute p
 image-ID order. It is useful for re-verification; the online reader does not need
 the original JPEGs or this list.
 
-`block-major` is the public Converter layout: native `--shard --physical-layout
-spatial-major --metadata-profile reconstruct`, manifest v1. Corresponding spatial
-blocks are grouped across images, with DCT frequencies stored as columns.
-The `balanced`, `throughput` and `crop-latency` presets all write release v1
-Block-major containers.
+## Choose a layout
+
+A store uses one physical layout. Both layouts keep the same image IDs for
+the same ordered inputs and store all 64 DCT frequencies as columns.
+
+| Converter option | Native `--physical-layout` | Data organization |
+| --- | --- | --- |
+| `--layout block-major` (default) | `spatial-major` | Group corresponding blocks across images. |
+| `--layout image-major` | `image-major` | Start each image in a new vector and select vectors by crop. |
+
+For Image-major, use a fresh output directory.
+
+```bash
+python -m fastlens convert fastlens/data/example-jpegs \
+  --output ./image-store --layout image-major --verify full
+python -m fastlens inspect ./image-store
+```
+
+`--partition-images` is an upper bound. Image-major closes a partition before
+the next image would exceed the vector limit. The image directory is inside
+the container. The reader selects the layout from `manifest.bin`.
 
 Default `--verify full` invokes the native exact
 DCT verifier for every image before publication. Verification compares all 64
@@ -81,7 +97,8 @@ source comparison; index construction and compatibility checks still run.
 ## Preserve source order
 
 Pass an ordered JPEG path list to `--input-list` and omit `--shuffle-seed` to
-assign image IDs in that order. Supply labels and sample IDs with the annotations
+assign image IDs in that order. For mixed image sizes, grouping paths by
+chroma sampling and block dimensions can improve spatial locality. Supply labels and sample IDs with the annotations
 options; they are bound to the generated manifest.
 
 ## Publication and reports

@@ -13,7 +13,7 @@ The header is 38 bytes:
 | 8 | u16 | metadata version, 1 |
 | 10 | u16 | profile: 0 DCT, 1 reconstruct, 2 preserve markers |
 | 12 | u16 | ragged policy, 1 |
-| 14 | u16 | component/spatial/image row ordering, 2 |
+| 14 | u16 | row order, 2 for Block-major or 3 for Image-major |
 | 16 | u16 | flags: bit 0 zigzag coefficient columns, bit 1 Morton block order |
 | 18 | u64 | local image count |
 | 26 | u32 | semantic slot count |

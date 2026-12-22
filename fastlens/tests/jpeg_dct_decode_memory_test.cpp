@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <future>
 #include <gtest/gtest.h>
-#include <numeric>
 #include <string>
 #include <vector>
 
@@ -35,8 +34,6 @@ DecodedImage make_synthetic_image(const size_t image_index, const size_t block_c
 	fastlens::jpeg::detail::DecodedComponent component;
 	component.metadata = metadata;
 	component.blocks.resize(block_count);
-	component.coord_to_block_index.resize(block_count);
-	std::iota(component.coord_to_block_index.begin(), component.coord_to_block_index.end(), size_t {0});
 	for (size_t block_index = 0; block_index < block_count; ++block_index) {
 		DecodedDctRow row {};
 		for (size_t coefficient = 0; coefficient < row.size(); ++coefficient) {

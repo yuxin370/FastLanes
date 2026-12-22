@@ -189,7 +189,8 @@ if (FASTLENS_BUILD_TESTS)
                         COMMAND ${CMAKE_COMMAND} -E env
                                 "PYTHONPATH=${PROJECT_SOURCE_DIR}:$<TARGET_FILE_DIR:_fastlens_direct_dct>"
                                 "FASTLENS_BUILD_DIR=${CMAKE_BINARY_DIR}"
-                                ${Python3_EXECUTABLE} -B -m unittest fastlens.torch.tests.test_converted_store -v
+                                ${Python3_EXECUTABLE} -B -m unittest fastlens.torch.tests.test_converted_store
+                                fastlens.torch.tests.test_image_major fastlens.torch.tests.test_rgb_imagenet -v
                 )
                 set_tests_properties(FastLensConvertedStoreTorchPython PROPERTIES
                         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"

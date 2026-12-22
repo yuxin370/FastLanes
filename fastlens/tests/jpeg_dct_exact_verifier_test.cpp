@@ -1,4 +1,5 @@
 #include "fastlens/jpeg_dct_storage.hpp"
+#include "fastlens/profiles/rgbnomore.hpp"
 #include "jpeg/jpeg_dct_container.hpp"
 #include "jpeg/jpeg_dct_exact_verifier.hpp"
 #include "jpeg/jpeg_dct_metadata.hpp"
@@ -166,12 +167,60 @@ TEST(JpegDctExactVerifier, RejectsWorkerCountsOutsideTheBoundBeforeOpeningTheMan
 	             std::invalid_argument);
 }
 
+TEST(JpegDctExactVerifier, ImageMajorKeepsImagesWholeAndDeduplicatesRepeatedRequests) {
+	using namespace fastlens::jpeg;
+	TemporaryDirectory                       temporary;
+	const auto                               store = temporary.path() / "store";
+	const std::vector<std::filesystem::path> sources {temporary.path() / "a.jpg", temporary.path() / "b.jpg"};
+	write_test_jpeg(sources[0], 512, 512, 1);
+	write_test_jpeg(sources[1], 512, 512, 2);
+	JpegDctShardOptions options;
+	options.physical_layout     = JpegDctPhysicalLayout::kImageMajor;
+	options.rowgroups_per_shard = 7; // Each 4:2:0 image occupies six vectors.
+	const auto manifest         = compress_jpeg_dct_dataset_to_sharded_fls(
+        sources, store, {}, options, {JpegMetadataProfile::kReconstructableJpeg});
+	ASSERT_EQ(manifest.shards.size(), 2U);
+	JpegDctShardDatasetReader reader(store / "manifest.bin");
+	JpegDctReaderOptions      raster;
+	raster.use_z_curve_block_order = false;
+	const auto source              = read_jpeg_dct_file(sources[1], raster);
+	const auto image               = reader.MaterializeImageDct(1);
+	ASSERT_EQ(image.blocks.size(), source.row_count);
+	for (size_t row = 0; row < image.blocks.size(); ++row) {
+		const auto& block    = image.blocks[row];
+		const auto& expected = source.metadata.block_group_index[row];
+		ASSERT_EQ(block.semantic_slot_id, expected.semantic_slot_id);
+		ASSERT_EQ(block.block_x, expected.block_x);
+		ASSERT_EQ(block.block_y, expected.block_y);
+		for (size_t k = 0; k < block.coefficients.size(); ++k)
+			ASSERT_EQ(block.coefficients[k], source.columns[k][row]);
+	}
+
+	const std::vector<JpegDctImageCropRequest> requests {
+	    {1, {}, false, "first", "a"}, {0, {}, false, "second", "b"}, {1, {}, true, "duplicate", "c"}};
+	const auto estimate = reader.EstimateDeviceDctBatch(requests);
+	EXPECT_EQ(estimate.block_count, 3 * source.row_count);
+	EXPECT_EQ(estimate.rowgroups.size(), 12U);
+	JpegDctDeviceBatchOptions batch;
+	batch.layout                        = JpegDctDeviceLayout::kTransformedDctGrid;
+	batch.grid_transform                = fastlens::profiles::rgbnomore_val_dct_grid_transform();
+	batch.async_planless_completion     = true;
+	batch.rowgroup_prefetch_workers     = 2;
+	batch.decode_workset_capacity_bytes = 3U << 20U;
+	const auto preview                  = reader.PlanDeviceDctBatch(requests, batch);
+	EXPECT_TRUE(preview.uses_planless_fixed_transform);
+	EXPECT_EQ(preview.image_layouts.size(), requests.size());
+	EXPECT_LE(preview.planned_selected_vector_count, estimate.rowgroups.size());
+	EXPECT_GT(preview.estimated_max_decode_workset_bytes, 0U);
+	EXPECT_LE(preview.estimated_max_decode_workset_bytes, batch.decode_workset_capacity_bytes / 2);
+}
+
 TEST(JpegDctExactVerifier, SpatialMajorPartialRowgroupUsesPersistedGroupOffsets) {
 	TemporaryDirectory                 temporary;
 	std::vector<std::filesystem::path> source_paths;
 	for (size_t index = 0U; index < 11U; ++index) {
 		const auto source_path = temporary.path() / ("partial_" + std::to_string(index) + ".jpg");
-		write_test_jpeg(source_path, 64, 64, static_cast<int>(index) + 31);
+		write_test_jpeg(source_path, 64 + static_cast<int>(index % 3) * 8, 64, static_cast<int>(index) + 31);
 		source_paths.push_back(source_path);
 	}
 
@@ -191,8 +240,17 @@ TEST(JpegDctExactVerifier, SpatialMajorPartialRowgroupUsesPersistedGroupOffsets)
 	ASSERT_EQ(manifest.shards.size(), 1U);
 	ASSERT_EQ(manifest.shards.front().rowgroup_count, 2U);
 	ASSERT_NE(manifest.shards.front().physical_row_count % 1024U, 0U);
-	const auto result = fastlens::jpeg::verify_jpeg_dct_manifest_exact(
-	    output_root / "manifest.bin", source_paths, 4U);
+	options.encoding_workers_per_shard = 3U;
+	const auto parallel_root           = temporary.path() / "parallel";
+	const auto parallel =
+	    fastlens::jpeg::compress_jpeg_dct_dataset_to_sharded_fls(source_paths, parallel_root, {}, options, {});
+	ASSERT_EQ(parallel.shards.size(), 1U);
+	EXPECT_EQ(read_binary_file(output_root / manifest.shards.front().fls_file_name),
+	          read_binary_file(parallel_root / parallel.shards.front().fls_file_name));
+	EXPECT_EQ(read_binary_file(output_root / manifest.shards.front().metadata_file_name),
+	          read_binary_file(parallel_root / parallel.shards.front().metadata_file_name));
+	const auto result =
+	    fastlens::jpeg::verify_jpeg_dct_manifest_exact(parallel_root / "manifest.bin", source_paths, 4U);
 	EXPECT_TRUE(result.exact());
 	EXPECT_EQ(result.expected_blocks, manifest.shards.front().real_row_count);
 }

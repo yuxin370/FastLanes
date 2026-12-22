@@ -1,4 +1,5 @@
 #include "direct_dct/profile_registry.hpp"
+#include "fastlens/profiles/rgb.hpp"
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -85,6 +86,9 @@ SemanticProfileRegistry::SemanticProfile SemanticProfileRegistry::resolve(const 
 		    rgbnomore_transform(),
 		    {},
 		};
+	}
+	if (const auto id = profiles::find_rgb_profile_id(profile_id); !id.empty()) {
+		return {id, jpeg::JpegDctDeviceLayout::kTransformedDctGrid, profiles::rgb_transform(id), {}};
 	}
 	throw std::invalid_argument("unknown Direct-DCT semantic profile '" + std::string(profile_id) + "'");
 }

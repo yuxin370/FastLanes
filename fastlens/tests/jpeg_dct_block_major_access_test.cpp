@@ -1182,6 +1182,49 @@ TEST(JpegDctBlockMajorPlan, SharedIdentityScheduleRepeatsSpatialOwnershipInReque
 	EXPECT_EQ(shared_crop.output_workset_ownership_count, shared_reference.output_workset_ownership_count);
 }
 
+TEST(JpegDctBlockMajorPlan, GroupedActiveOutputsMergeRationalOverlapsPerWorkset) {
+	using namespace fastlens::jpeg;
+	using namespace fastlens::jpeg::detail;
+	JpegDctDeviceBlockMajorPlanlessPlan plan;
+	// The middle row contributes to both output rows. The same workset
+	// reappears on either side of a run owned by the other workset.
+	for (uint32_t y = 0; y < 3; ++y) {
+		for (uint32_t x = 0; x < 5; ++x) {
+			JpegDctDeviceBlockMajorGroupBinding group;
+			group.block_x        = x + 2;
+			group.block_y        = y + 1;
+			group.rowgroup_index = (x == 2 || (y == 1 && x == 3)) ? 1U : 0U;
+			plan.groups.push_back(group);
+		}
+	}
+	build_block_major_coordinate_group_lookup(plan);
+	for (const int32_t crop_x : {2, 3, 2}) {
+		auto& image                           = plan.images.emplace_back();
+		auto& y                               = image.components[0];
+		y.present                             = 1U;
+		y.block_major_coordinate_lookup_index = 0U;
+		y.width_in_blocks                     = 7U;
+		y.height_in_blocks                    = 4U;
+		y.crop_x                              = crop_x; // The singleton extends one block past the right edge.
+		y.crop_y                              = 1;
+		y.crop_width = y.x_down_factor = 5U;
+		y.crop_height = y.y_down_factor = 3U;
+		y.x_up_factor                   = 3U;
+		y.y_up_factor                   = 2U;
+	}
+	JpegDctGridTransformSpec transform;
+	transform.y_output_width_blocks  = 3U;
+	transform.y_output_height_blocks = 2U;
+	const std::vector<JpegDctDeviceBlockMajorRowgroupWorkset> worksets {{0U, 0U, 0U}, {0U, 1U, 1U}};
+	const auto compact   = build_block_major_active_output_schedule(plan, worksets, transform);
+	const auto expanded  = expand_active_output_schedule(compact, 6U);
+	const auto reference = reference_active_output_schedule(plan, worksets, transform);
+	EXPECT_EQ(expanded.offsets, reference.offsets);
+	EXPECT_EQ(expanded.active_output_blocks, reference.active_output_blocks);
+	EXPECT_EQ(expanded.source_contribution_count, reference.source_contribution_count);
+	EXPECT_EQ(expanded.output_workset_ownership_count, reference.output_workset_ownership_count);
+}
+
 TEST(JpegDctBlockMajorPlan, ActiveOutputIntervalSidecarRoundTripsAndBindsEveryDecisionKey) {
 	using namespace fastlens::jpeg;
 	using namespace fastlens::jpeg::detail;

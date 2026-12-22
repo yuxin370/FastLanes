@@ -118,7 +118,6 @@ JpegDctExactMismatch make_mismatch(const uint32_t                 image_index,
 
 constexpr uint64_t kMissingPhysicalRowKey = std::numeric_limits<uint64_t>::max();
 constexpr size_t   kMissingMetadataGroupIndex = std::numeric_limits<size_t>::max();
-constexpr size_t   kMissingSourceRow = std::numeric_limits<size_t>::max();
 
 struct CachedSourceGroupMapping {
 	uint64_t key                  = 0U;
@@ -149,6 +148,69 @@ std::pair<uint32_t, BlockKey> unpack_physical_row_key(const uint64_t packed) {
 	const auto block_y = static_cast<uint32_t>((packed >> 12U) & 0xFFFU);
 	const auto block_x = static_cast<uint32_t>(packed & 0xFFFU);
 	return {image_index, BlockKey {semantic_slot_id, block_y, block_x}};
+}
+
+JpegDctExactVerificationResult verify_image_major_shard(const std::filesystem::path&              manifest_path,
+                                                        const JpegDctShardManifestEntry&          entry,
+                                                        const std::vector<std::filesystem::path>& source_paths) {
+	const auto                                 path     = manifest_path.parent_path() / entry.fls_file_name;
+	const auto                                 metadata = detail::read_jpeg_dct_metadata_file(path);
+	detail::JpegDctSelectedVectorProfileReader reader(path);
+	JpegDctExactVerificationResult             result;
+	for (uint32_t i = 0; i < entry.image_count; ++i) {
+		const auto global = entry.first_global_image_index + i;
+		if (global > std::numeric_limits<uint32_t>::max())
+			throw std::runtime_error("manifest global image index exceeds the reader index type");
+		const auto  source = read_jpeg_dct_file(source_paths.at(global));
+		const auto& stored = metadata.images.at(i);
+		verify_image_metadata(source.metadata.images.front(), stored, metadata, static_cast<uint32_t>(global));
+
+		const auto& group = metadata.image_group_index.at(i);
+		const auto  end =
+            i + 1 < entry.image_count ? metadata.image_group_index[i + 1].fls_rowgroup_index : entry.rowgroup_count;
+		std::array<std::vector<int16_t>, 64> columns;
+		for (auto rg = group.fls_rowgroup_index; rg < end; ++rg)
+			reader.AppendFullRowgroup(rg, columns);
+
+		// Source rows use the JPEG component order. Stored rows use semantic slots.
+		std::vector<size_t> offsets(source.metadata.images.front().components.size());
+		size_t              rows = 0;
+		for (const auto& c : stored.components) {
+			if (c.present) {
+				offsets.at(c.local_component_index) = rows;
+				rows += static_cast<size_t>(c.width_in_blocks) * c.height_in_blocks;
+			}
+		}
+		if (rows != group.row_count || rows != source.row_count || columns.front().size() < rows)
+			throw std::runtime_error("image-major verification row count mismatch");
+		++result.source_images;
+		result.actual_blocks += rows;
+		result.expected_blocks += source.row_count;
+		for (const auto& block : source.metadata.block_group_index) {
+			const auto& c   = source.metadata.images.front().components.at(block.semantic_slot_id);
+			const auto  row = offsets[block.semantic_slot_id] + detail::block_order_rank(c.width_in_blocks,
+                                                                                        c.height_in_blocks,
+                                                                                        block.block_x,
+                                                                                        block.block_y,
+                                                                                        JpegDctSpatialOrder::kTiledZ32);
+			for (uint32_t frequency = 0; frequency < columns.size(); ++frequency) {
+				const auto expected = source.columns[frequency][block.row_start];
+				const auto actual   = columns[frequency][row];
+				if (expected == actual)
+					continue;
+				++result.coefficient_mismatches;
+				result.max_abs_difference = std::max(result.max_abs_difference, std::abs(expected - actual));
+				consider_mismatch(result,
+				                  make_mismatch(static_cast<uint32_t>(global),
+				                                {block.semantic_slot_id, block.block_y, block.block_x},
+				                                frequency,
+				                                expected,
+				                                actual,
+				                                JpegDctExactMismatchKind::kCoefficient));
+			}
+		}
+	}
+	return result;
 }
 
 JpegDctExactVerificationResult verify_spatial_major_shard(
@@ -419,7 +481,9 @@ JpegDctExactVerificationResult verify_jpeg_dct_manifest_exact(const std::filesys
 					return;
 				}
 				const auto&                    entry = tasks[task_index].entry;
-				const auto shard_result              = verify_spatial_major_shard(manifest_path, entry, source_paths);
+				auto                           shard_result = manifest.is_image_major()
+				                                                  ? verify_image_major_shard(manifest_path, entry, source_paths)
+				                                                  : verify_spatial_major_shard(manifest_path, entry, source_paths);
 				shard_results[task_index] = std::move(shard_result);
 			}
 		} catch (...) {

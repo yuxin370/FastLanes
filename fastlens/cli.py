@@ -16,6 +16,7 @@ import tempfile
 import time
 
 from . import annotations
+from .format import IMAGE_MAJOR
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -63,7 +64,7 @@ def make_parser() -> argparse.ArgumentParser:
     convert.add_argument("--shuffle-seed", type=int, help="premix before partitioning using fastlens-shuffle-v1; unsigned 64-bit seed")
     annotation_options(convert, required=False)
     convert.add_argument("--output", type=Path, required=True, help="new or empty destination directory")
-    convert.add_argument("--layout", choices=["block-major"], default="block-major")
+    convert.add_argument("--layout", choices=["block-major", "image-major"], default="block-major")
     convert.add_argument("--partition-images", type=positive_int, default=1024, help="maximum images per partition (default: 1024)")
     convert.add_argument("--preset", choices=["balanced", "throughput", "crop-latency"], default="balanced")
     convert.add_argument("--workers", type=worker_count, default="auto", help="CPU budget for defaults: auto or 1..256")
@@ -337,8 +338,10 @@ def write_report(path: Path, report: dict, other_bytes: int) -> str:
 def convert(args: argparse.Namespace) -> int:
     started = time.perf_counter()
     config = parallel_config(args)
+    image_major = args.layout == "image-major"
+    physical_layout = IMAGE_MAJOR if image_major else PHYSICAL_LAYOUT
     if args.partition_images > 65535:
-        raise ConversionError("--partition-images must be in [1, 65535] for block-major access v1")
+        raise ConversionError("--partition-images must be in [1, 65535] for release v1")
     output = args.output.absolute()
     check_destination(output)
     inputs, source_bytes, ordering = discover_inputs(args.input_dir, args.input_list)
@@ -371,7 +374,7 @@ def convert(args: argparse.Namespace) -> int:
     print("Parallel configuration: " + ", ".join(f"{key}={value}" for key, value in config.items()), flush=True)
     if args.dry_run:
         print(json.dumps({"dry_run": True, "output": str(output), "image_count": len(inputs),
-                          "physical_layout": PHYSICAL_LAYOUT, "partition_images": args.partition_images,
+                          "physical_layout": physical_layout, "partition_images": args.partition_images,
                           "preset": args.preset, "verify": args.verify, "parallelism": config,
                           "record_payload_crc": args.record_payload_crc,
                           "annotations": records is not None, "shuffle": shuffle,
@@ -389,7 +392,8 @@ def convert(args: argparse.Namespace) -> int:
         ordered_list.write_text("".join(f"{path}\n" for path in inputs), encoding="utf-8")
         log = stage / ".native.log"
         jpeg = str(tools[TOOL_NAMES[0]])
-        command = [jpeg, "--shard", "--out-dir", str(stage), "--physical-layout", "spatial-major",
+        command = [jpeg, "--shard", "--out-dir", str(stage), "--physical-layout",
+                   "image-major" if image_major else "spatial-major",
                    "--metadata-profile", "reconstruct", "--preset", args.preset,
                    "--shard-images", str(args.partition_images), "--input-list", str(ordered_list)]
         for key, value in config.items():
@@ -400,9 +404,9 @@ def convert(args: argparse.Namespace) -> int:
         times["compression_seconds"] = time.perf_counter() - phase
         phase = time.perf_counter()
         info = native_inspect(stage, tools[TOOL_NAMES[1]])
-        if (info["manifest_version"] != 1 or info["physical_layout"] != PHYSICAL_LAYOUT
+        if (info["manifest_version"] != 1 or info["physical_layout"] != physical_layout
                 or not info["index"]["compatible"] or info["image_count"] != len(inputs)):
-            raise ConversionError("native output is not the requested complete block-major dataset")
+            raise ConversionError(f"native output is not the requested complete {args.layout} dataset")
         if info["jpeg_warning_image_ids"]:
             bad = inputs[info["jpeg_warning_image_ids"][0]]
             raise ConversionError(f"invalid JPEG: libjpeg reported corruption/recovery warnings for {bad}; repair or remove the source and retry")

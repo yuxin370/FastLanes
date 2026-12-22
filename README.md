@@ -39,10 +39,11 @@ Online:  sample IDs + spatial/frequency requests
 
 The CPU handles selection planning and data staging, while GPU kernels handle decompression and tensor construction.
 
-FastLens release v1 uses the **Block-major** physical layout. The Converter
-writes a manifest and one container per partition, holding compressed DCT
-coefficients, block groups, JPEG configuration and geometry. See the
-[format specification](fastlens/docs/spec/README.md).
+Release v1 defaults to **Block-major**, which groups corresponding blocks
+across images. Select **Image-major** with `--layout image-major` to store each
+image in its own sequence of vectors. Both layouts use a manifest and one
+container per partition. See the [conversion guide](fastlens/docs/guides/CONVERSION.md)
+and [format specification](fastlens/docs/spec/README.md).
 
 ## Requirements and installation
 

@@ -18,17 +18,18 @@ store/
     report.json
 ```
 
-Keep `manifest.bin` and `partitions/` together. One partition container holds
-compressed DCT coefficients, a compressed block-group table, JPEG configuration
-and its spatial index. Readers need no original JPEGs or external geometry files.
+Keep `manifest.bin` and `partitions/` together. Each partition container holds
+compressed DCT coefficients, JPEG configuration and the index for its layout.
+Readers need no original JPEGs or external geometry files.
 The native writer publishes these paths directly. The public Converter stages the
 whole store and publishes it only after inspection and requested verification.
 
 ## Container sections
 
 The container starts with a complete inline-footer DCT FLS file. Its original
-24-byte footer is retained. Next come a complete compressed block-group FLS file
-and the JPEG configuration. Zero padding aligns the geometry start to 4096 bytes.
+24-byte footer is retained. Block-major adds a compressed block-group FLS file.
+Image-major leaves this section empty. The JPEG configuration follows, with
+zero padding to align the geometry start to 4096 bytes.
 After geometry are a 72-byte directory and a copy of the original DCT FLS footer.
 The copied footer keeps absolute DCT descriptor offsets usable by FastLanes.
 
@@ -47,15 +48,41 @@ The directory starts at `file_size - 96`:
 | 64 | byte[8] | `FLXDIR01` |
 
 Sections are ordered, bounded and nonoverlapping. Geometry ends at the directory.
-The trailing footer must equal the DCT section's footer. Both FLS sections use
-inline descriptors; block-group descriptor and rowgroup offsets are relative to
-the start of that embedded FLS section.
+The trailing footer must equal the DCT section's footer. The DCT descriptor
+ends immediately before the original footer.
+
+## Block-major
+
+Both FLS sections use inline descriptors. Block-group descriptor and rowgroup
+offsets are relative to the start of the embedded block-group FLS section.
 
 The block-group table has six u32 columns, in order: semantic slot, block x,
 block y, image-row count, DCT rowgroup index, row offset within that rowgroup.
 Rows follow Block-major spatial order. Cumulative row starts and spatial ranks
 are derived rather than stored. JPEG configuration contains one shared matrix
 dictionary; geometry contains only spatial access data.
+
+## Image-major
+
+`FLXIMA01` identifies an Image-major store. Each image starts a new sequence of
+rowgroups. Each rowgroup contains one vector of up to 1024 real coefficient
+rows. The final vector of an image may be short. Images never span partitions.
+Each row has 64 signed 16-bit coefficients. Present components follow semantic
+slot order. Each component uses 32×32-block tiles in row-major order, with
+Morton order inside each tile. Edge tiles omit coordinates outside the grid.
+
+The DCT section uses the [compact descriptor](../../src/format/compact_descriptor_v3.hpp)
+(`GALPCV3\0`, version 3). The image directory records the first rowgroup,
+rowgroup count, real row count and component range. A component's row offset
+plus the tiled Morton rank gives its block index within the image. Dividing by
+1024 gives the local rowgroup and the remainder gives the lane. The descriptor
+also records coefficient ranges and the payload CRC64.
+
+The [geometry header](GEOMETRY.md) uses `FLXIMG01`, flags 3 (little-endian
+and CRC64), one vector per rowgroup and equal real and physical row counts.
+Its size is exactly 216 bytes. The Block-major fields at bytes 108–167 and
+200–215 are zero. The empty block-group section starts at the end of the DCT
+section. The JPEG configuration uses row order 3.
 
 ## Physical source-order binding
 
@@ -68,14 +95,15 @@ removed for deployment. Annotation loading and GPU reading remain available.
 ## Inspection and storage accounting
 
 `python -m fastlens inspect STORE --json` checks container structure, JPEG and
-block-group CRCs, geometry CRCs, spatial mappings and source-order bindings. It
-does not scan the DCT coefficient payload. `index.compatible=true` describes the
-embedded spatial index, not complete coefficient integrity.
+geometry CRCs, layout-specific mappings and source-order bindings. It checks the
+block-group CRC for Block-major and validates the compact descriptor for
+Image-major. The check does not scan the DCT coefficient payload.
 
 `core_storage_bytes` is manifest bytes plus complete container bytes, including
 alignment and directories. Section sizes (`coefficient_bytes`, `block_group_bytes`,
 `metadata_bytes`, `index_bytes`) describe contents and must not be counted again.
-`container_file_count` counts physical partition files. `annotation_bytes` and
+`index_bytes` counts the geometry section. The Image-major descriptor is
+included in `coefficient_bytes`. `container_file_count` counts physical partition files. `annotation_bytes` and
 `conversion_record_bytes` are separate. `total_stored_bytes` includes all current
 files. The conversion report's `total_output_bytes` records publication size.
 

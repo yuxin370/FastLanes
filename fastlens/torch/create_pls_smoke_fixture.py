@@ -1,4 +1,4 @@
-"""Tiny deterministic PLS input, encoded with the production JPEG/sidecar tools."""
+"""Tiny deterministic PLS input, encoded with the production container writer."""
 
 from __future__ import annotations
 
@@ -27,10 +27,7 @@ def create_fixture(root: Path, jpeg_tool: str, access_tool: str) -> tuple[Path, 
         "--shard-images", "1024", "--metadata-profile", "reconstruct", str(source),
     ], check=True)
     manifest = dataset / "manifest.bin"
-    subprocess.run([access_tool, "--finalize-store", str(manifest)], check=True)
-    subprocess.run([
-        access_tool, str(manifest), "--output-dir", str(dataset / "geometry"),
-    ], check=True)
+    subprocess.run([access_tool, "--inspect", str(manifest)], check=True, stdout=subprocess.DEVNULL)
     # This is the public CSV input contract, not hand-written binary metadata.
     mapping = root / "mapping.csv"
     with mapping.open("w", newline="") as output:

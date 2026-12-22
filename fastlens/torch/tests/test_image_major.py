@@ -1,0 +1,88 @@
+"""Exercise the public DCT readers on both physical layouts."""
+
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from fastlens.profiles.rgbnomore import TRAINING_PLS, VALIDATION
+from fastlens.torch import DirectDctPipeline, DirectDctReader, TrainingPolicy
+
+
+@unittest.skipUnless(os.environ.get("FASTLENS_BUILD_DIR"), "set FASTLENS_BUILD_DIR for the CUDA test")
+class ImageMajorTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import numpy as np
+        import torch
+        from PIL import Image
+
+        if not torch.cuda.is_available():
+            if os.environ.get("FASTLENS_REQUIRE_CUDA_SMOKE") == "1":
+                raise RuntimeError("CUDA device/driver unavailable but FASTLENS_REQUIRE_CUDA_SMOKE=1")
+            raise unittest.SkipTest("CUDA device/driver unavailable")
+
+        build = Path(os.environ["FASTLENS_BUILD_DIR"]).resolve() / "fastlens"
+        cls.module = build / "torch"
+        tools = build / "tools/jpeg_dct"
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        rng = np.random.default_rng(317)
+        paths = []
+        for i in range(5):
+            path = root / f"{i}.jpg"
+            Image.fromarray(rng.integers(0, 256, (512, 512, 3), dtype=np.uint8)).save(
+                path, quality=80 + i, subsampling=2)
+            paths.append(path)
+        listing = root / "paths.txt"
+        listing.write_text("".join(f"{path}\n" for path in paths))
+        cls.mapping = root / "mapping.csv"
+        cls.mapping.write_text(
+            "planned_physical_position,virtual_pls_id,position_in_pls,galp_image_id,logical_sample_id,label\n"
+            + "".join(f"{i},{i // 2},{i % 2},{i},{path.name},{i}\n" for i, path in enumerate(paths)))
+        cls.manifests = []
+        for layout in ("spatial-major", "image-major"):
+            store = root / layout
+            subprocess.run([
+                tools / "fastlens_jpeg_dct_tool", "--shard", "--out-dir", store,
+                "--physical-layout", layout, "--shard-images", "2",
+                "--metadata-profile", "reconstruct", "--threads", "4", "--input-list", listing,
+            ], check=True, stdout=subprocess.DEVNULL)
+            cls.manifests.append(store / "manifest.bin")
+
+    def test_reordered_subset_with_duplicates_and_tail(self):
+        import torch
+
+        ids = [4, 1, 2, 1, 0]
+        outputs = []
+        for manifest in self.manifests:
+            reader = DirectDctReader(manifest, module_path=self.module)
+            batch = reader.read(ids, VALIDATION, coefficients=[5, 0, 2])
+            self.assertEqual(batch.sample_ids, ids)
+            outputs.append((batch.y.cpu(), batch.cbcr.cpu()))
+        torch.testing.assert_close(*outputs, rtol=0, atol=0)
+
+    def test_rgb_requires_block_major(self):
+        from fastlens.profiles.rgb import IMAGENET_224
+
+        reader = DirectDctReader(self.manifests[1], module_path=self.module)
+        with self.assertRaisesRegex(ValueError, "block-major"):
+            reader.read([0], IMAGENET_224)
+
+    def test_training_keeps_sample_order_and_augmentations(self):
+        import torch
+
+        policy = TrainingPolicy(mapping=self.mapping, seed=317, segment_images=2, segments_per_pool=3,
+                                expected_mapping_sha256=hashlib.sha256(self.mapping.read_bytes()).hexdigest())
+        outputs = []
+        for manifest in self.manifests:
+            with DirectDctPipeline(manifest, profile=TRAINING_PLS, training=policy, batch_size=2,
+                                   module_path=self.module) as pipe:
+                batches = [(batch.global_image_ids, batch.y.cpu(), batch.cbcr.cpu(), batch.targets.cpu())
+                           for batch in pipe.start_epoch(1)]
+            self.assertEqual(sorted(i for ids, *_ in batches for i in ids), list(range(5)))
+            outputs.append(batches)
+        torch.testing.assert_close(*outputs, rtol=0, atol=0)

@@ -5,8 +5,8 @@
 The Python API is available through `fastlens.torch`. Run commands from the
 repository root with a compiled Torch extension and a working CUDA device.
 Prepare at least four 512×512 RGB, 4:2:0 JPEGs using the
-[Converter](CONVERSION.md) for these examples. A compatible DCT
-model consumes these tensors; an arbitrary RGB model does not.
+[Converter](CONVERSION.md) for these examples. The DCT reader and training
+pipeline accept both Block-major and Image-major stores.
 
 ## Reader and pipeline
 
@@ -44,7 +44,18 @@ coefficients=[5, 0, 2]
 
 For CNN workloads, `DctModelProfile` defines the output channels, geometry, and normalization. `DirectDctPipeline` then exposes the projected NCHW tensor as `batch.projected`.
 
-The same store also supports the public asynchronous pipeline with a Direct-DCT profile:
+For RGB inference on Block-major stores, choose a profile from `fastlens.profiles.rgb`.
+These profiles require 512×512 4:2:0 JPEGs and all 64 frequencies. They reconstruct
+RGB on CUDA, resize to 256 and return FP32 NCHW values in `batch.projected`.
+The 224 variants take a center crop. Horizontal flips are supported.
+
+| Profile | Output |
+| --- | --- |
+| `IMAGENET_224` | Bilinear resize and ImageNet normalization |
+| `IMAGENET_224_BICUBIC` | Bicubic resize and ImageNet normalization |
+| `RGBNOMORE_224`, `RGBNOMORE_256` | Bilinear resize with values in [-1, 1] |
+
+The asynchronous pipeline accepts the same DCT profiles as the reader.
 
 ```python
 from fastlens.profiles.rgbnomore import VALIDATION

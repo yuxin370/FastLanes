@@ -32,9 +32,11 @@ void inspect_dataset(const std::filesystem::path& path) {
 		const auto member     = root / shard.fls_file_name;
 		const auto directory  = detail::read_container_directory(member);
 		const auto metadata   = detail::read_container_metadata(member);
-		auto       descriptor = JpegDctBlockMajorAccessDescriptor::Open(member);
-		descriptor.ValidateSource(path, shard, member, member);
-		(void)descriptor.ValidateAgainstMetadata(metadata, false);
+		if (!manifest.is_image_major()) {
+			auto descriptor = JpegDctBlockMajorAccessDescriptor::Open(member);
+			descriptor.ValidateSource(path, shard, member, member);
+			(void)descriptor.ValidateAgainstMetadata(metadata, false);
+		}
 		container_bytes += directory.file_size;
 		dct_bytes += directory.sections[0].size;
 		group_bytes += directory.sections[1].size;
@@ -45,7 +47,8 @@ void inspect_dataset(const std::filesystem::path& path) {
 				warning_images.push_back(shard.first_global_image_index + local);
 		}
 	}
-	std::cout << "{\"schema_version\":1,\"manifest_version\":1,\"physical_layout\":\"spatial-major-image-minor\""
+	std::cout << "{\"schema_version\":1,\"manifest_version\":1,\"physical_layout\":\""
+	          << (manifest.is_image_major() ? kImageMajorLayout : "spatial-major-image-minor") << "\""
 	          << ",\"image_count\":" << manifest.image_count << ",\"shard_count\":" << manifest.shards.size()
 	          << ",\"rowgroup_vectors\":" << manifest.rowgroup_vectors
 	          << ",\"rowgroups_per_shard\":" << manifest.rowgroups_per_shard

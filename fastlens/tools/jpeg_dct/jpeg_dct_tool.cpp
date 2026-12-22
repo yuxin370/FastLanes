@@ -77,6 +77,7 @@ void print_usage(const char* prog) {
 	std::cerr << "Usage:\n  " << prog
 	          << " --shard --out-dir STORE [--metadata-profile dct|reconstruct|preserve]"
 	             " [--preset crop-latency|balanced|throughput] [--shard-images N]"
+	             " [--physical-layout spatial-major|image-major]"
 	             " [--rowgroup-vectors N] [--rowgroups-per-shard N] [--threads N]"
 	             " [--layout-threads N] [--shard-decode-threads N] [--shard-workers N]"
 	             " [--encoding-workers-per-shard N] (input_dir | --input-list ordered_paths.txt)\n"
@@ -528,8 +529,10 @@ bool parse_args(const int argc, char** argv, Options& options) {
 			options.physical_layout_specified = true;
 			if (layout == "spatial-major") {
 				options.physical_layout = fastlens::jpeg::JpegDctPhysicalLayout::kSpatialMajorImageMinor;
+			} else if (layout == "image-major") {
+				options.physical_layout = fastlens::jpeg::JpegDctPhysicalLayout::kImageMajor;
 			} else {
-				throw std::runtime_error("release v1 requires --physical-layout spatial-major");
+				throw std::runtime_error("expected --physical-layout spatial-major or image-major");
 			}
 			continue;
 		}

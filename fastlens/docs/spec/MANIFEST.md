@@ -7,7 +7,7 @@ Its exact size is `52 + 32 * partition_count`; trailing bytes are invalid.
 
 | Offset | Type | Meaning |
 | ---: | --- | --- |
-| 0 | byte[8] | `FLXMAN01` |
+| 0 | byte[8] | `FLXMAN01` for Block-major or `FLXIMA01` for Image-major |
 | 8 | u32 | partition count, positive |
 | 12 | u64 | total image count |
 | 20 | byte[32] | source-order SHA-256 |

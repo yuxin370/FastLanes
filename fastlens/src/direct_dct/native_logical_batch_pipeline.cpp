@@ -110,6 +110,13 @@ void hash_transform(StableFingerprint& hash, const jpeg::JpegDctGridTransformSpe
 	hash.integral(transform.dequantize);
 	hash.integral(transform.require_all_coefficients);
 	hash.integral(transform.allow_grayscale);
+	if (transform.rgb) {
+		hash.enumeration(transform.rgb->resize);
+		for (size_t c = 0; c < 3; ++c) {
+			hash.floating(transform.rgb->mean[c]);
+			hash.floating(transform.rgb->stddev[c]);
+		}
+	}
 	hash.integral(transform.preferred_small_crop_width_blocks.size());
 	for (const auto value : transform.preferred_small_crop_width_blocks) {
 		hash.integral(value);

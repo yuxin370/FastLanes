@@ -22,9 +22,11 @@
 #include "fls/std/vector.hpp"
 #include "fls/table/attribute.hpp"
 #include "fls/table/chunk.hpp"
+#include <array>
 #include <cassert>     // if you use asserts, or your macros depend on it
 #include <cstddef>     // ptrdiff_t
 #include <cstdint>     // int8_t, int16_t, int32_t, uint8_t, uint16_t, uint32_t, uint64_t
+#include <cstring>
 #include <fstream>     // std::ifstream
 #include <limits>      // std::numeric_limits
 #include <ostream>     // std::ostream
@@ -189,14 +191,16 @@ struct finalize_visitor {
 
 	template <typename PT>
 	void operator()(up<TypedCol<PT>>& typed_column) const {
-		auto& min = typed_column->m_stats.min;
-		auto& max = typed_column->m_stats.max;
+		auto min = typed_column->m_stats.min;
+		auto max = typed_column->m_stats.max;
 
 		for (n_t val_idx {0}; val_idx < typed_column->data.size(); val_idx++) {
 			const auto current_val = typed_column->data[val_idx];
 			min                    = std::min(min, current_val);
 			max                    = std::max(max, current_val);
 		}
+		typed_column->m_stats.min = min;
+		typed_column->m_stats.max = max;
 	}
 
 	void operator()(up<FLSStrColumn>& str_col) const {
@@ -248,6 +252,53 @@ struct populate_bimap_visitor {
 		auto& min             = typed_column->m_stats.min;
 		auto& max             = typed_column->m_stats.max;
 		auto& bimap_frequency = typed_column->m_stats.bimap_frequency;
+
+		if constexpr (sizeof(PT) <= 2) {
+			constexpr size_t bins = sizeof(PT) == 1 ? 256 : CFG::VEC_SZ;
+			// Finalize supplies the range unless the column was cast. Low bits
+			// uniquely identify values in a range narrower than the histogram.
+			if (bimap_frequency.empty() && (sizeof(PT) == 1 || (min <= max && static_cast<size_t>(max - min) < bins))) {
+				std::array<std::array<n_t, bins>, 4> counts {};
+				std::array<size_t, bins>             last {};
+				const auto*                          data = typed_column->data.data();
+				const auto                           size = typed_column->data.size();
+				// Record values in encounter order, counting a uniform block once.
+				const auto add = [&](size_t i, size_t count) {
+					const auto value = data[i];
+					const auto index = static_cast<size_t>(value) % bins;
+					if (last[index] == 0) {
+						bimap_frequency.insert(bimap_frequency.size(), value);
+						min = std::min(min, value);
+						max = std::max(max, value);
+					}
+					counts[i % counts.size()][index] += count;
+					last[index] = i + count;
+				};
+				constexpr size_t block = 32;
+				for (size_t i = 0; i < size; i += block) {
+					if (i + block <= size && std::memcmp(data + i, data + i + 1, (block - 1) * sizeof(PT)) == 0) {
+						add(i, block);
+					} else {
+						for (size_t j = i; j < std::min(i + block, size); ++j) {
+							add(j, 1);
+						}
+					}
+				}
+				// Incremental insertion breaks ties by the first value to reach the maximum.
+				size_t reached_at = 0;
+				for (auto& [key, entry] : bimap_frequency.key_to_value) {
+					const auto index = static_cast<size_t>(entry.value) % bins;
+					entry.frequency  = counts[0][index] + counts[1][index] + counts[2][index] + counts[3][index];
+					if (entry.frequency > bimap_frequency.max_freq ||
+					    (entry.frequency == bimap_frequency.max_freq && last[index] < reached_at)) {
+						bimap_frequency.max_freq          = entry.frequency;
+						bimap_frequency.most_frequent_key = key;
+						reached_at                        = last[index];
+					}
+				}
+				return;
+			}
+		}
 
 		for (n_t val_idx {0}; val_idx < typed_column->data.size(); val_idx++) {
 			const auto current_val = typed_column->data[val_idx];
@@ -317,11 +368,7 @@ struct col_cast_visitor {
 			switch (column_descriptor.data_type) {
 			case DataType::INT8: {
 				auto       casted_col = make_unique<col_i08>();
-				const auto n_tup      = col->data.size();
-				casted_col->data.resize(n_tup);
-				for (n_t val_idx {0}; val_idx < n_tup; val_idx++) {
-					casted_col->data[val_idx] = static_cast<i08_pt>(col->data[val_idx]);
-				}
+				casted_col->data.assign(col->data.begin(), col->data.end());
 				casted_col->null_map_arr = col->null_map_arr;
 				return casted_col;
 			}
