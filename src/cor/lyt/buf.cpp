@@ -4,6 +4,7 @@
 // src/cor/lyt/buf.cpp
 // ────────────────────────────────────────────────────────
 #include "fls/cor/lyt/buf.hpp"
+#include "fls/api/api.hpp"
 #include "fls/common/alias.hpp"
 #include "fls/common/assert.hpp"
 #include "fls/io/external_memory.hpp"
@@ -41,6 +42,13 @@ Buf::Buf(const sz_t capacity)
 	init();
 }
 
+void Buf::SetSize(n_t size) {
+	if (size > Capacity()) {
+		throw std::length_error("buffer length exceeds capacity");
+	}
+	m_off = size;
+}
+
 void Buf::Rewind() {
 	/**/
 	this->Rewind(0);
@@ -69,7 +77,8 @@ void Buf::UnsafeAppend(const void* data_p, const n_t sz) {
 	/**/
 	FLS_ASSERT_NOT_NULL_POINTER(data_p)
 	FLS_ASSERT_CORRECT_SZ(sz)
-	FLS_ASSERT_LE(m_off + sz, m_capacity)
+	FLS_ASSERT_LE(m_off, Capacity())
+	FLS_ASSERT_LE(sz, Capacity() - m_off)
 
 	std::memcpy(m_active_p + m_off, data_p, sz);
 	m_off += sz;
@@ -81,6 +90,9 @@ uint8_t* Buf::data() const {
 }
 
 void Buf::ensure_space(n_t size) {
+	if (m_off > Capacity() || (m_active_p != m_owned_p && size > Capacity() - m_off)) {
+		throw std::length_error("buffer length exceeds capacity");
+	}
 	constexpr auto limit = std::numeric_limits<n_t>::max();
 	if (size > limit - m_off) {
 		throw std::overflow_error("buffer size overflow");
@@ -248,20 +260,20 @@ void Buf::Clone(const Buf& a_buf) {
 /*---------------------------------------------------------------------------------------------------------------------\
  * Specialization
 \---------------------------------------------------------------------------------------------------------------------*/
-template const ofs_t* Buf::data<ofs_t>();
-template uint32_t*    Buf::mutable_data<uint32_t>();
-template uint64_t*    Buf::mutable_data<uint64_t>();
-template uint8_t*     Buf::mutable_data<uint8_t>();
-template uint8_t**    Buf::mutable_data<uint8_t*>();
+template FLS_API const ofs_t* Buf::data<ofs_t>();
+template FLS_API uint32_t*    Buf::mutable_data<uint32_t>();
+template FLS_API uint64_t*    Buf::mutable_data<uint64_t>();
+template FLS_API uint8_t*     Buf::mutable_data<uint8_t>();
+template FLS_API uint8_t**    Buf::mutable_data<uint8_t*>();
 
-template i64_pt* Buf::GetFixedSizeArray<i64_pt>(n_t length);
-template i32_pt* Buf::GetFixedSizeArray<i32_pt>(n_t length);
-template i16_pt* Buf::GetFixedSizeArray<i16_pt>(n_t length);
-template i08_pt* Buf::GetFixedSizeArray<i08_pt>(n_t length);
-template dbl_pt* Buf::GetFixedSizeArray<dbl_pt>(n_t length);
-template flt_pt* Buf::GetFixedSizeArray<flt_pt>(n_t length);
-template u08_pt* Buf::GetFixedSizeArray<u08_pt>(n_t length);
+template FLS_API i64_pt* Buf::GetFixedSizeArray<i64_pt>(n_t length);
+template FLS_API i32_pt* Buf::GetFixedSizeArray<i32_pt>(n_t length);
+template FLS_API i16_pt* Buf::GetFixedSizeArray<i16_pt>(n_t length);
+template FLS_API i08_pt* Buf::GetFixedSizeArray<i08_pt>(n_t length);
+template FLS_API dbl_pt* Buf::GetFixedSizeArray<dbl_pt>(n_t length);
+template FLS_API flt_pt* Buf::GetFixedSizeArray<flt_pt>(n_t length);
+template FLS_API u08_pt* Buf::GetFixedSizeArray<u08_pt>(n_t length);
 
-template void Buf::TypedAppend(const ofs_t* data_p);
+template FLS_API void Buf::TypedAppend(const ofs_t* data_p);
 
 } // namespace fastlanes

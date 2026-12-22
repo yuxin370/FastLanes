@@ -34,7 +34,7 @@ TEST(Buffer, GrowthPreservesRawWritesAndChecksBounds) {
 	borrowed.Swap(buf);
 	const auto remaining = buf.Capacity() - buf.Size();
 	borrowed.Advance(remaining);
-	EXPECT_THROW(borrowed.Append(input.data(), 1), std::runtime_error);
+	EXPECT_THROW(borrowed.Append(input.data(), 1), std::length_error);
 	EXPECT_EQ(borrowed.mutable_data(), buf.data());
 	EXPECT_EQ(borrowed.Size(), buf.Capacity());
 }
