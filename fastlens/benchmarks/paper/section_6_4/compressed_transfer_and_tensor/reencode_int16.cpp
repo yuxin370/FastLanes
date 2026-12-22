@@ -1,5 +1,4 @@
 // Matched compression control: preserve coefficient columns and rowgroup boundaries.
-#include "../../../../src/format/read_columns.hpp"
 #include "fls/connection.hpp"
 #include "fls/json/nlohmann/json.hpp"
 #include "fls/reader/table_reader.hpp"
@@ -60,7 +59,7 @@ int main(int argc, char** argv) {
 	fastlanes::Connection writer;
 	writer.force_schema(
 	    fastlanes::vector<fastlanes::OperatorToken>(columns.size(), fastlanes::OperatorToken::EXP_UNCOMPRESSED_I16));
-	fastlens::format::read_columns(writer, columns, 128, row_counts);
+	writer.set_n_vectors_per_rowgroup(128).read_memory(columns, row_counts);
 	writer.inline_footer().to_fls(destination);
 	const auto                  encoded  = std::chrono::steady_clock::now();
 	auto                        restored = reader.read_fls(destination)->materialize();

@@ -9,5 +9,5 @@ target_include_directories(fastlens_alp_support PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../../src
         ${CUDAToolkit_INCLUDE_DIRS})
 target_link_libraries(fastlens_alp_support PUBLIC
-        fastlens_engine)
+        FLS::gpu)
 apply_warnings(fastlens_alp_support)

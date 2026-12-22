@@ -20,8 +20,9 @@ python -m fastlens inspect fastlens/data/example-fastlens
 python -m fastlens convert --help
 ```
 
-The CLI currently runs from a **source checkout** with `python -m fastlens`;
-a pip/wheel distribution and installed console script are not provided.
+The [development wheels](../../../README.md#requirements-and-installation)
+install the `fastlens` command and both native tools. Use `fastlens convert`
+and `fastlens inspect` from any directory with the paths to your data.
 No PyTorch import or CUDA device is needed for conversion, inspection, or CLI unit
 tests. Building the existing native targets still requires the CUDA toolkit.
 If you only need to rebuild the converter's tools after configuring CMake:
@@ -30,9 +31,10 @@ If you only need to rebuild the converter's tools after configuring CMake:
 cmake --build build --target fastlens_jpeg_dct_tool fastlens_block_major_access_tool --parallel
 ```
 
-Tool discovery uses `--build-dir`, then `FASTLENS_BUILD_DIR`, then `build/`,
+Tool discovery uses `--build-dir`, then `FASTLENS_BUILD_DIR`, then the installed
+`fastlens/bin` directory. Source checkouts search `build/`,
 `build-native/`, and sorted `cmake-build-*` directories. An explicitly selected
-build must contain both tools; the CLI does not silently switch builds.
+build must contain both tools.
 
 FastLens stores **original JPEG quantized DCT coefficients in FastLanes format**,
 plus quantization tables and spatial geometry. Conversion does not decode to RGB,

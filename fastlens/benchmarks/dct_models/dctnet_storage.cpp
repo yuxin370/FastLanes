@@ -4,8 +4,6 @@
 #include "fls/connection.hpp"
 #include "fls/json/nlohmann/json.hpp"
 #include "fls/table/memory_table.hpp"
-#include "format/read_columns.hpp"
-#include "format/write_fls.hpp"
 #include "jpeg/jpeg_dct_container.hpp"
 #include "jpeg/jpeg_dct_decode.hpp"
 #include "jpeg/jpeg_dct_metadata.hpp"
@@ -64,10 +62,10 @@ void encode_block_major(std::vector<d::DecodedImage> images,
 	}
 	fastlanes::Connection conn;
 
-	fastlens::format::read_columns(conn, columns, 128, groups);
+	conn.set_n_vectors_per_rowgroup(128).read_memory(columns, groups);
 	conn.inline_footer();
 	const auto start = std::chrono::steady_clock::now();
-	fastlens::format::write_fls(conn, base + ".container", threads);
+	conn.to_fls(base + ".container", threads);
 	const double encode_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 	JpegDctShardManifest manifest;
 	if (source_digest.size() != 64)

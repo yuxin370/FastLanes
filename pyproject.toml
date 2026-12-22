@@ -1,0 +1,30 @@
+[build-system]
+requires = [
+    "scikit-build-core>=0.11.3,<0.12",
+    "pyfastlanes==0.1.4.dev0+cu131",
+    "torch==2.11.0+cu128",
+]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "pyfastlanes-fastlens"
+version = "0.1.0.dev0+cu131"
+description = "FastLens JPEG conversion and Direct-DCT PyTorch pipelines"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["pyfastlanes==0.1.4.dev0+cu131", "torch==2.11.0+cu128"]
+
+[project.scripts]
+fastlens = "fastlens.cli:main"
+
+[tool.scikit-build]
+wheel.packages = []
+wheel.license-files = ["LICENSE"]
+cmake.args = [
+    "-DFASTLENS_BUILD_TORCH=ON",
+    "-DFASTLENS_INSTALL_TORCH_PACKAGE=ON",
+    "-DFASTLENS_BUILD_TOOLS=ON",
+    "-DFASTLENS_BUILD_TESTS=OFF",
+    "-DFASTLENS_ENABLE_INSTALL=OFF",
+]
+build.targets = ["_fastlens_direct_dct", "fastlens_jpeg_dct_tool", "fastlens_block_major_access_tool"]

@@ -16,7 +16,6 @@ add_executable(fastlens_jpeg_dct_rowgroup_read_bench
 
 target_link_libraries(fastlens_jpeg_dct_tool PRIVATE
         fastlens_core
-		fastlens_compact_format
 )
 
 target_link_libraries(fastlens_block_major_access_tool PRIVATE

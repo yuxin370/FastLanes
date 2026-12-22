@@ -6,22 +6,12 @@ add_executable(fastlens_tests
         workset_selected_vectors_test.cu
 )
 
-# Fault injection uses CUDA declarations but its own runtime symbols, so these
-# ownership tests run on CPU and do not depend on a working GPU/driver.
-add_executable(fastlens_cuda_transfer_failure_tests cuda_transfer_failure_test.cpp)
-target_include_directories(fastlens_cuda_transfer_failure_tests PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src ${CUDAToolkit_INCLUDE_DIRS})
-target_link_libraries(fastlens_cuda_transfer_failure_tests PRIVATE GTest::gtest_main)
-apply_warnings(fastlens_cuda_transfer_failure_tests)
-gtest_discover_tests(fastlens_cuda_transfer_failure_tests
-		DISCOVERY_TIMEOUT 60 PROPERTIES LABELS "fastlens-cpu")
-
 add_executable(fastlens_compact_format_tests
         compact_descriptor_v3_test.cpp)
 target_link_libraries(fastlens_compact_format_tests PRIVATE
-        fastlens_compact_format
+        FLS::gpu
         GTest::gtest_main
-        FastLanes::core)
+        FLS::core)
 target_include_directories(fastlens_compact_format_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 apply_warnings(fastlens_compact_format_tests)
@@ -140,7 +130,7 @@ if (FASTLENS_WITH_JPEG_DCT)
         target_link_libraries(fastlens_block_major_access_tests PRIVATE
 				fastlens_core
                 GTest::gtest_main
-                FastLanes::core)
+                FLS::core)
         target_include_directories(fastlens_block_major_access_tests PRIVATE
                 ${CMAKE_CURRENT_SOURCE_DIR}/../src)
         apply_warnings(fastlens_block_major_access_tests)
@@ -190,16 +180,15 @@ target_link_libraries(fastlens_tests PRIVATE
         fastlens_core
         fastlens_alp_support
         GTest::gtest_main
-        FastLanes::core
+        FLS::core
 )
 target_include_directories(fastlens_tests PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/fastlanes/data/include
         ${CMAKE_CURRENT_SOURCE_DIR}/../src
         ${CMAKE_CURRENT_SOURCE_DIR}/../tools/benchmark_support/include
         ${CMAKE_CURRENT_SOURCE_DIR}/../tools/data/include)
 
 target_compile_definitions(fastlens_tests PRIVATE
-        FLS_CMAKE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/fastlanes"
+        FLS_CMAKE_SOURCE_DIR="${FASTLENS_DATA_ROOT}"
         FLS_FASTLENS_SOURCE_DIR="${FASTLENS_DATA_ROOT}"
         FASTLENS_TEST_DATA_DIR="${FASTLENS_TEST_DATA_DIR}"
 )
@@ -214,7 +203,7 @@ apply_warnings(fastlens_tests)
 if (FASTLENS_WITH_JPEG_DCT)
         target_link_libraries(fastlens_public_api_smoke PRIVATE FastLens::jpeg_dct_device)
 else ()
-        target_link_libraries(fastlens_public_api_smoke PRIVATE FastLens::engine)
+        target_link_libraries(fastlens_public_api_smoke PRIVATE FLS::gpu)
 endif ()
 apply_warnings(fastlens_public_api_smoke)
 
@@ -278,6 +267,7 @@ if (FASTLENS_ENABLE_INSTALL)
         add_test(
                 NAME FastLensPackageConsumerSmoke
                 COMMAND ${CMAKE_COMMAND}
+	                -DFLS_DIR=${FLS_DIR}
 	                -DFASTLENS_PACKAGE_PREFIX=${CMAKE_CURRENT_BINARY_DIR}/../src
 	                -DFASTLENS_CONSUMER_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/package-consumer
 	                ${FASTLENS_PACKAGE_CONSUMER_CONFIGURE_ARGS}

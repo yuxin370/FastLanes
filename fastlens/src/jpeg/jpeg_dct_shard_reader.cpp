@@ -9,7 +9,6 @@
 #include "fls/reader/table_reader.hpp"
 #include "fls/table/rowgroup.hpp"
 #include "format/compact_descriptor_v3.hpp"
-#include "format/descriptor_slice.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -176,7 +175,7 @@ uint64_t JpegDctShardCpuReader::RowgroupStorageBytes(const uint32_t             
 		fastlanes::FileHeader::Load(header, file);
 		fastlanes::FileFooter::Load(footer, file);
 		if (header.settings.inline_footer) {
-			descriptor = std::make_shared<fastlanes::TableDescriptorHandle>(fastlens::format::descriptor_slice(
+			descriptor = std::make_shared<fastlanes::TableDescriptorHandle>(fastlanes::TableDescriptorHandle::FromSourceSlice(
 			    file, footer.table_descriptor_offset, footer.table_descriptor_size, true));
 		} else {
 			descriptor = std::make_shared<fastlanes::TableDescriptorHandle>(

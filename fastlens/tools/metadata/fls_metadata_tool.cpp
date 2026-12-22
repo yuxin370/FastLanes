@@ -1,4 +1,3 @@
-#include "format/descriptor_slice.hpp"
 #include "fls/common/status.hpp"
 #include "fls/file/file_footer.hpp"
 #include "fls/file/file_header.hpp"
@@ -502,7 +501,7 @@ json analyze(const std::filesystem::path& input) {
 			throw std::runtime_error("inline FLS table descriptor range is out of bounds");
 		}
 		descriptor_path   = input;
-		descriptor_handle = fastlens::format::descriptor_slice(
+		descriptor_handle = fastlanes::TableDescriptorHandle::FromSourceSlice(
 		    file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
 	} else {
 		descriptor_path = input.parent_path() / kExternalDescriptorName;
@@ -828,7 +827,7 @@ LoadedInlineDescriptor load_inline_descriptor(const std::filesystem::path& path)
 	        loaded.file_size - sizeof(fastlanes::FileFooter) - loaded.footer.table_descriptor_offset) {
 		throw std::runtime_error("inline descriptor range is out of bounds: " + path.string());
 	}
-	loaded.descriptor = fastlens::format::descriptor_slice(
+	loaded.descriptor = fastlanes::TableDescriptorHandle::FromSourceSlice(
 	    file, loaded.footer.table_descriptor_offset, loaded.footer.table_descriptor_size, true);
 	return loaded;
 }
@@ -955,7 +954,7 @@ json compact(const Options& options) {
 		throw std::runtime_error("compact refuses files with unclassified trailing bytes");
 	}
 
-	auto descriptor = fastlens::format::descriptor_slice(
+	auto descriptor = fastlanes::TableDescriptorHandle::FromSourceSlice(
 	    input_file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
 	if (!descriptor || descriptor->m_table_binary_size() != footer.table_descriptor_offset) {
 		throw std::runtime_error("table descriptor payload boundary disagrees with FLS footer");

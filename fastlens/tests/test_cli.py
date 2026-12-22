@@ -111,6 +111,17 @@ class CliTests(unittest.TestCase):
             with self.assertRaisesRegex(cli.ConversionError, "cmake --build"):
                 cli.find_tools(self.root / "missing")
 
+    def test_installed_tools_work_outside_a_checkout(self):
+        directory = self.root / "bin"
+        directory.mkdir()
+        for name in cli.TOOL_NAMES:
+            path = directory / name
+            path.touch(mode=0o755)
+        with patch.object(cli, "PACKAGE_DIR", self.root), patch.dict(os.environ, {"FASTLENS_BUILD_DIR": ""}):
+            self.assertEqual(cli.find_tools(None), {name: directory / name for name in cli.TOOL_NAMES})
+            with self.assertRaises(cli.ConversionError):
+                cli.find_tools(self.root / "missing")
+
     def test_nonempty_and_symlink_destinations_are_protected(self):
         self.output.mkdir()
         marker = self.output / "manifest.bin"

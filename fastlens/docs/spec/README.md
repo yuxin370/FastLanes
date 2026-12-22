@@ -21,8 +21,7 @@ All integers are little-endian unless a hash contract explicitly says otherwise.
 `uN` / `iN` mean unsigned / signed N-bit integers. Offsets are zero-based;
 there is no implicit struct padding. `\0` in magic strings means one zero byte.
 
-Block-major coefficient and block-group sections use the bundled FastLanes codec with
-inline FlatBuffers descriptors. See its
-[header](../../../third_party/fastlanes/src/include/fls/file/file_header.hpp),
-[footer](../../../third_party/fastlanes/src/include/fls/file/file_footer.hpp), and
-[descriptor bindings](../../../third_party/fastlanes/src/include/fls/footer/table_descriptor_generated.h).
+Block-major coefficient and block-group sections use the FastLanes codec with
+inline FlatBuffers descriptors. The SDK installs `fls/file/file_header.hpp`,
+`fls/file/file_footer.hpp` and `fls/footer/table_descriptor_generated.h`
+under its include directory.

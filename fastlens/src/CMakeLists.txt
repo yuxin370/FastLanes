@@ -16,55 +16,8 @@ function(fastlens_configure_library target)
         apply_warnings(${target})
 endfunction()
 
-add_library(fastlens_compact_format STATIC
-        format/compact_descriptor_v3.cpp
-        format/compact_read_plan.cpp
-        format/compact_shard_reader.cpp
-        format/range_reader.cpp)
-add_library(FastLens::compact_format ALIAS fastlens_compact_format)
-set_target_properties(fastlens_compact_format PROPERTIES EXPORT_NAME compact_format)
-fastlens_configure_library(fastlens_compact_format)
-target_link_libraries(fastlens_compact_format PUBLIC
-        $<BUILD_INTERFACE:FastLanes::core>
-        $<INSTALL_INTERFACE:FLS::FastLanes>)
-
-set(FASTLENS_ENGINE_SOURCES
-        api/table.cu
-        core/enums.cu
-        core/expression.cu
-        cuda/memory/device_arena.cu
-        engine/operators/column.cu
-        engine/operators/rowgroup.cu
-        engine/table/table.cu
-        io/csv_writer.cu
-        engine/materialization/metadata.cu
-        engine/materialization/pinned_d2h.cu
-        engine/table/pipeline_state.cu
-        engine/workset/streams.cu
-        engine/workset/upload.cu
-        format/reader.cu
-        format/rowgroup_io.cu
-        format/schema_plan.cu
-        engine/materialization/zero_copy_materializer.cu
-)
-
-add_library(fastlens_engine STATIC ${FASTLENS_ENGINE_SOURCES})
-add_library(FastLens::engine ALIAS fastlens_engine)
-set_target_properties(fastlens_engine PROPERTIES
-        EXPORT_NAME engine
-        CUDA_SEPARABLE_COMPILATION ON
-        CUDA_RESOLVE_DEVICE_SYMBOLS ON)
-fastlens_configure_library(fastlens_engine)
-target_link_libraries(fastlens_engine PUBLIC
-        fastlens_compact_format
-        CUDA::cudart
-        Thrust::Thrust
-        $<BUILD_INTERFACE:FastLanes::core>
-        $<INSTALL_INTERFACE:FLS::FastLanes>)
-
 if (FASTLENS_WITH_JPEG_DCT)
-	set_source_files_properties(engine/materialization/selected_vector_compactor.cpp PROPERTIES LANGUAGE CUDA)
-		add_library(fastlens_jpeg_dct_storage STATIC
+        add_library(fastlens_jpeg_dct_storage STATIC
 				jpeg/jpeg_dct_block_major_access.cpp
 				jpeg/jpeg_dct_canonical_plan.cpp
 				jpeg/jpeg_dct_block_major_plan.cpp
@@ -81,16 +34,14 @@ if (FASTLENS_WITH_JPEG_DCT)
         fastlens_configure_library(fastlens_jpeg_dct_storage)
         target_compile_definitions(fastlens_jpeg_dct_storage PRIVATE FASTLENS_WITH_JPEG_DCT=1)
         target_link_libraries(fastlens_jpeg_dct_storage PUBLIC
-                fastlens_compact_format
-                JPEG::JPEG
-                $<BUILD_INTERFACE:FastLanes::core>
-                $<INSTALL_INTERFACE:FLS::FastLanes>)
+                FLS::core
+                FLS::gpu
+                JPEG::JPEG)
 
         add_library(fastlens_jpeg_dct_device STATIC
                 api/direct_dct.cpp
                 api/direct_dct_pls.cpp
                 api/direct_dct_pls_postprocess.cu
-                engine/materialization/selected_vector_compactor.cpp
                 jpeg/jpeg_dct_device_bridge.cpp
 				jpeg/jpeg_dct_active_output_schedule.cpp
                 jpeg/jpeg_dct_exact_verifier.cpp
@@ -107,24 +58,21 @@ if (FASTLENS_WITH_JPEG_DCT)
         fastlens_configure_library(fastlens_jpeg_dct_device)
         target_compile_definitions(fastlens_jpeg_dct_device PRIVATE FASTLENS_WITH_JPEG_DCT=1)
         target_link_libraries(fastlens_jpeg_dct_device PUBLIC
-                fastlens_engine
+                FLS::gpu
                 fastlens_jpeg_dct_storage)
 endif ()
 
-# Compatibility umbrella: existing consumers of FastLens::core retain the complete
-# feature set, while internal non-JPEG targets can link FastLens::engine directly
-# and avoid the JPEG CUDA archive and its device-link requirements.
 add_library(fastlens_core STATIC core/compatibility.cpp)
 add_library(FastLens::core ALIAS fastlens_core)
 set_target_properties(fastlens_core PROPERTIES EXPORT_NAME core)
 fastlens_configure_library(fastlens_core)
-target_link_libraries(fastlens_core PUBLIC fastlens_engine)
+target_link_libraries(fastlens_core PUBLIC FLS::gpu)
 if (FASTLENS_WITH_JPEG_DCT)
         target_link_libraries(fastlens_core PUBLIC fastlens_jpeg_dct_device)
 endif ()
 
 if (FASTLENS_ENABLE_INSTALL)
-        set(FASTLENS_INSTALL_TARGETS fastlens_core fastlens_engine fastlens_compact_format)
+        set(FASTLENS_INSTALL_TARGETS fastlens_core)
         if (FASTLENS_WITH_JPEG_DCT)
                 list(APPEND FASTLENS_INSTALL_TARGETS fastlens_jpeg_dct_storage fastlens_jpeg_dct_device)
         endif ()

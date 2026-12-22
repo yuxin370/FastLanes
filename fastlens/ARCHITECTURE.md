@@ -1,9 +1,10 @@
 # FastLens architecture
 
-FastLens is a GPU image-input system. Its implementation is in
-`fastlens/`; a modified FastLanes library is an internal dependency under
-`third_party/fastlanes/`. The root CMake project builds both. Dependency
-provenance and modifications are documented in `third_party/fastlanes/CHANGES.md`.
+FastLens is a GPU image-input system. The build consumes an installed
+FastLanes SDK through `FLS::core` and `FLS::gpu`. FastLens owns JPEG ingestion,
+image layout planning, model transforms, scheduling and tensor construction.
+The SDK provides columnar encoding, range reads, worksets, CUDA resources
+and mixed-codec GPU decoding.
 See the [documentation index](docs/README.md) for user guides and
 [Development](docs/DEVELOPMENT.md) for builds and tests.
 
@@ -30,16 +31,12 @@ Paths are relative to the FastLens repository root.
 | --- | --- |
 | `CMakeLists.txt`, `scripts/` | Standalone build, installation and smoke checks |
 | `fastlens/include/fastlens/` | Public C++ headers |
-| `fastlens/src/api/` | Table, Direct-DCT and PLS entry points |
-| `fastlens/src/core/`, `fastlens/src/format/` | Data types, descriptors and file readers |
-| `fastlens/src/engine/`, `fastlens/src/codecs/` | Execution worksets and compression primitives |
-| `fastlens/src/cuda/` | Streams, events, allocation and resource management |
+| `fastlens/src/api/` | Direct-DCT and PLS entry points |
 | `fastlens/src/jpeg/` | JPEG-DCT metadata, planning, decoding and transforms |
 | `fastlens/src/direct_dct/` | Logical batches, physical layouts, lifetime and metrics |
 | `fastlens/torch/`, `fastlens/profiles/` | PyTorch bindings and model input profiles |
 | `fastlens/tools/`, `fastlens/examples/` | Data conversion and runnable consumers |
 | `fastlens/benchmarks/paper/` | Section-based experiments and published tables |
-| `third_party/fastlanes/` | Vendored FastLanes dependency |
 
 ## Python interface
 

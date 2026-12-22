@@ -1,5 +1,3 @@
-#include "format/read_columns.hpp"
-#include "format/descriptor_slice.hpp"
 #include "fls/connection.hpp"
 #include "fls/file/file_footer.hpp"
 #include "fls/file/file_header.hpp"
@@ -58,7 +56,7 @@ void write_standard_vector_rowgroups(const std::filesystem::path& path) {
 	const std::array<fastlanes::n_t, 2> rowgroup_rows {{1024U, 476U}};
 	fastlanes::Connection connection;
 
-	fastlens::format::read_columns(connection, columns, 1U, rowgroup_rows);
+	connection.set_n_vectors_per_rowgroup(1U).read_memory(columns, rowgroup_rows);
 	connection.inline_footer();
 	connection.to_fls(path);
 }
@@ -74,7 +72,7 @@ void write_standard_zero_payload_rowgroup(const std::filesystem::path& path) {
 	const std::array<fastlanes::n_t, 1> rowgroup_rows {{1024U}};
 	fastlanes::Connection connection;
 
-	fastlens::format::read_columns(connection, columns, 1U, rowgroup_rows);
+	connection.set_n_vectors_per_rowgroup(1U).read_memory(columns, rowgroup_rows);
 	connection.inline_footer();
 	connection.to_fls(path);
 }
@@ -88,7 +86,7 @@ void replace_zero_payload_operator(const std::filesystem::path& path,
 		throw std::runtime_error("failed to load zero-payload fixture header/footer");
 	}
 	auto descriptor =
-	    fastlens::format::descriptor_slice(file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
+	    fastlanes::TableDescriptorHandle::FromSourceSlice(file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
 	auto native = descriptor.Unpack();
 	if (native == nullptr || native->m_rowgroup_descriptors.size() != 1U ||
 	    native->m_rowgroup_descriptors.front() == nullptr ||
@@ -119,7 +117,7 @@ fastlanes::TableDescriptorHandle load_standard_descriptor(const std::filesystem:
                                                           fastlanes::FileFooter&       footer) {
 	fastlanes::File file(path);
 	EXPECT_TRUE(fastlanes::FileFooter::Load(footer, file).success);
-	return fastlens::format::descriptor_slice(file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
+	return fastlanes::TableDescriptorHandle::FromSourceSlice(file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
 }
 
 void clear_expression_candidate_sizes(fastlanes::ColumnDescriptorT& column) {

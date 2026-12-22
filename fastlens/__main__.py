@@ -1,4 +1,4 @@
-"""Source-checkout entry point; a console script can also call cli.main."""
+"""Run the FastLens command line interface with python -m fastlens."""
 
 from .cli import main
 

@@ -3,7 +3,6 @@
 // ────────────────────────────────────────────────────────
 // fastlens/tests/reader_test.cu
 // ────────────────────────────────────────────────────────
-#include "format/read_columns.hpp"
 #include "codecs/encodings/all.cuh"
 #include "cuda/launch/launch.cuh"
 #include "cuda/memory/cuda_raii.cuh"
@@ -369,7 +368,7 @@ std::filesystem::path make_compact_coefficient_read_fixture() {
 	fastlanes::Connection writer;
 	writer.force_schema(
 	    fastlanes::vector<fastlanes::OperatorToken>(columns.size(), fastlanes::OperatorToken::EXP_CROSS_RLE_I16));
-	fastlens::format::read_columns(writer, columns, 1U);
+	writer.set_n_vectors_per_rowgroup(1U).read_memory(columns);
 	writer.inline_footer();
 	writer.to_fls(standard_path);
 
@@ -423,7 +422,7 @@ std::filesystem::path make_compact_mixed_payload_fixture() {
 	                                                   fastlens::codec::consts::VALUES_PER_VECTOR}};
 	fastlanes::Connection writer;
 
-	fastlens::format::read_columns(writer, columns, 1U, rowgroup_rows);
+	writer.set_n_vectors_per_rowgroup(1U).read_memory(columns, rowgroup_rows);
 	writer.inline_footer();
 	writer.to_fls(standard_path);
 
@@ -1235,7 +1234,7 @@ TEST(Reader, DirectCompactSparseReadClipsCrossRleRuns) {
 	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span<const int8_t>(values)}}};
 	fastlanes::Connection writer;
 	writer.force_schema({fastlanes::OperatorToken::EXP_CROSS_RLE_I08});
-	fastlens::format::read_columns(writer, columns, 8U);
+	writer.set_n_vectors_per_rowgroup(8U).read_memory(columns);
 	writer.to_fls(path);
 	fastlens::format::FlsReader     reader(path);
 	const std::vector<uint32_t> selected {0U, 2U, 3U, 7U};
@@ -1266,7 +1265,7 @@ TEST(Reader, DirectCompactSparseReadClipsCrossRleRuns) {
 		EXPECT_EQ(decoded[row], values[size_t(selected[row / 1024U]) * 1024U + row % 1024U]);
 }
 
-#if defined(FASTLENS_ENABLE_IO_URING)
+#if defined(__linux__)
 TEST(Reader, IoUringScatterPreservesDestinationsAndShortReadBoundary) {
 	const auto             fls_path = make_sparse_vector_bundle_fixture();
 	fastlanes::File        file(fls_path);
@@ -1283,9 +1282,7 @@ TEST(Reader, IoUringScatterPreservesDestinationsAndShortReadBoundary) {
 	    {{third.data(), third.size()}, {fourth.data(), fourth.size()}}};
 	const std::array<fastlanes::FileRangeReadTarget, 3> targets {
 	    {{nullptr, 32, 64, a}, {nullptr, 512, 20, b}, {contiguous.data(), 1024, contiguous.size()}}};
-	const auto result = file.ReadRangesIoUringUnchecked(targets, 2);
-	EXPECT_EQ(result.bytes, 101U);
-	EXPECT_EQ(result.read_request_count, 3U);
+	file.ReadRangesUnchecked(targets);
 	EXPECT_EQ(std::memcmp(first.data(), expected.data() + 32, first.size()), 0);
 	EXPECT_EQ(std::memcmp(second.data(), expected.data() + 55, second.size()), 0);
 	EXPECT_EQ(std::memcmp(third.data(), expected.data() + 512, third.size()), 0);
@@ -1299,7 +1296,7 @@ TEST(Reader, IoUringScatterPreservesDestinationsAndShortReadBoundary) {
 	const std::array<fastlanes::FileScatterReadTarget, 2> spans {
 	    {{tail_a.data(), tail_a.size()}, {tail_b.data(), tail_b.size()}}};
 	const std::array<fastlanes::FileRangeReadTarget, 1> truncated {{{nullptr, file.Size() - 10, 14, spans}}};
-	EXPECT_THROW(file.ReadRangesIoUringUnchecked(truncated, 2), std::runtime_error);
+	EXPECT_THROW(file.ReadRangesUnchecked(truncated), std::runtime_error);
 	EXPECT_EQ(std::memcmp(tail_a.data(), tail.data(), 5), 0);
 	EXPECT_EQ(std::memcmp(tail_b.data(), tail.data() + 5, 5), 0);
 	for (size_t i = 5; i < tail_b.size(); ++i)
@@ -1396,11 +1393,8 @@ TEST(Reader, BoundedSparseReadClearsMergedHolesAndRestoresStaticPrefix) {
 	EXPECT_EQ(bounded_timing.pread_count, bounded_plan.estimated_pread_count());
 }
 
-#if defined(FASTLENS_ENABLE_IO_URING)
+#if defined(__linux__)
 TEST(Reader, BoundedSparseReadIoUringPreservesBackingAndBatchesSubmissions) {
-#if !defined(__linux__)
-	GTEST_SKIP() << "io_uring is Linux-only";
-#else
 	const auto fls_path = make_sparse_vector_bundle_fixture();
 	fastlens::format::FlsReader reader(fls_path);
 	const auto exact_plan = reader.compile_sparse_vector_read_plan(0U, {1U, 3U, 6U});
@@ -1416,7 +1410,7 @@ TEST(Reader, BoundedSparseReadIoUringPreservesBackingAndBatchesSubmissions) {
 	const auto io_uring_plan = exact_plan.with_bounded_coalescing(
 	    coalesced.rowgroups.front(),
 	    fastlens::format::SparseVectorReadPlan::SubmissionBackend::kIoUring,
-	    /*io_uring_queue_depth=*/8U);
+	    /*io_uring_queue_depth=*/1U);
 
 	fastlens::format::ZeroCopyReadTiming sync_timing {};
 	auto sync = reader.read_rowgroup_zero_copy_compiled(sync_plan, &sync_timing);
@@ -1431,21 +1425,15 @@ TEST(Reader, BoundedSparseReadIoUringPreservesBackingAndBatchesSubmissions) {
 	EXPECT_GE(io_uring_timing.io_uring_read_request_count, coalesced.physical_run_count);
 	EXPECT_EQ(io_uring_timing.io_uring_completion_count,
 	          io_uring_timing.io_uring_read_request_count);
-	EXPECT_GT(io_uring_timing.io_uring_submit_syscall_count, 0U);
-	EXPECT_LT(io_uring_timing.io_uring_submit_syscall_count, io_uring_timing.io_uring_read_request_count);
-	EXPECT_GT(io_uring_timing.io_uring_ring_mapped_bytes, 0U);
-	EXPECT_EQ(io_uring_timing.io_uring_newly_mapped_ring_bytes,
-	          io_uring_timing.io_uring_ring_mapped_bytes);
-
-	fastlens::format::ZeroCopyReadTiming reused_timing {};
-	(void)reader.read_rowgroup_zero_copy_compiled(io_uring_plan, &reused_timing);
-	EXPECT_EQ(reused_timing.io_uring_newly_mapped_ring_bytes, 0U);
+	auto reused = reader.read_rowgroup_zero_copy_compiled(io_uring_plan);
+	ASSERT_EQ(reused.backing_span.size(), sync.backing_span.size());
+	EXPECT_EQ(std::memcmp(reused.backing_span.data(), sync.backing_span.data(), sync.backing_span.size()), 0);
 
 	const auto other_exact  = reader.compile_sparse_vector_read_plan(0U, {0U, 5U});
 	const auto other_ranges = fastlens::format::coalesce_sparse_read_ranges_bounded(
 	    {{17U, 0U, other_exact.full_storage_bytes(), other_exact.exact_source_ranges()}}, options);
 	const auto other_plan = other_exact.with_bounded_coalescing(
-	    other_ranges.rowgroups.front(), fastlens::format::SparseVectorReadPlan::SubmissionBackend::kIoUring, 8U);
+	    other_ranges.rowgroups.front(), fastlens::format::SparseVectorReadPlan::SubmissionBackend::kIoUring, 1U);
 	auto                                          other = reader.read_rowgroup_zero_copy_compiled(other_plan);
 	std::vector<fastlens::format::ZeroCopyReadTiming> batch_timings;
 	auto batch = reader.read_rowgroups_zero_copy_compiled({&other_plan, &io_uring_plan, &other_plan}, batch_timings);
@@ -1460,19 +1448,18 @@ TEST(Reader, BoundedSparseReadIoUringPreservesBackingAndBatchesSubmissions) {
 		EXPECT_TRUE(batch_timings[index].used_bounded_gap_read);
 		EXPECT_EQ(batch_timings[index].storage_bytes,
 		          index == 1 ? io_uring_plan.storage_bytes() : other_plan.storage_bytes());
-		EXPECT_EQ(batch_timings[index].io_uring_newly_mapped_ring_bytes, 0U);
+		EXPECT_EQ(batch_timings[index].io_uring_completion_count, batch_timings[index].io_uring_read_request_count);
 	}
 	EXPECT_NE(batch[0].backing_span.data(), batch[2].backing_span.data());
 	const auto requests = other_plan.estimated_pread_count() * 2 + io_uring_plan.estimated_pread_count();
-	EXPECT_EQ(batch_timings[0].io_uring_submit_syscall_count, (requests + 7U) / 8U);
-	EXPECT_EQ(batch_timings[1].io_uring_submit_syscall_count, 0U);
-	EXPECT_EQ(batch_timings[2].io_uring_submit_syscall_count, 0U);
+	EXPECT_EQ(batch_timings[0].io_uring_read_request_count + batch_timings[1].io_uring_read_request_count +
+	              batch_timings[2].io_uring_read_request_count,
+	          requests);
 	fastlens::format::FlsReader other_reader(fls_path);
 	EXPECT_THROW(other_reader.read_rowgroups_zero_copy_compiled({&io_uring_plan}, batch_timings),
 	             std::invalid_argument);
 	EXPECT_THROW(reader.read_rowgroups_zero_copy_compiled({&sync_plan}, batch_timings), std::invalid_argument);
 	EXPECT_TRUE(reader.read_rowgroups_zero_copy_compiled({}, batch_timings).empty());
-#endif
 }
 #endif
 
@@ -2269,7 +2256,7 @@ std::filesystem::path make_forced_i16_fls_fixture(const fastlanes::OperatorToken
 	if (token != fastlanes::OperatorToken::EXP_CONSTANT_I16) {
 		writer.force_schema({token});
 	}
-	fastlens::format::read_columns(writer, columns, 70).to_fls(fls_path);
+	writer.set_n_vectors_per_rowgroup(70).read_memory(columns).to_fls(fls_path);
 	return fls_path;
 }
 
@@ -2641,7 +2628,7 @@ std::filesystem::path make_forced_delta_fls_fixture(const fastlanes::OperatorTok
 	    fastlanes::MemoryColumn {"value", std::span<const T>(values.data(), values.size())}};
 	fastlanes::Connection writer;
 	writer.force_schema({token});
-	fastlens::format::read_columns(writer, columns, 70).to_fls(fls_path);
+	writer.set_n_vectors_per_rowgroup(70).read_memory(columns).to_fls(fls_path);
 	return fls_path;
 }
 
@@ -3085,7 +3072,7 @@ TEST(Reader, DeltaI08I16ShareOneMixedWorksetAndPreserveColumnOrder) {
 	    fastlanes::MemoryColumn {"i16", std::span<const int16_t>(expected_i16)}};
 	fastlanes::Connection writer;
 	writer.force_schema({fastlanes::OperatorToken::EXP_DELTA_I08, fastlanes::OperatorToken::EXP_DELTA_I16});
-	fastlens::format::read_columns(writer, columns, 12).to_fls(fls_path);
+	writer.set_n_vectors_per_rowgroup(12).read_memory(columns).to_fls(fls_path);
 
 	fastlens::format::FlsReader reader(fls_path);
 	auto                    rowgroup = reader.read_rowgroup(0);

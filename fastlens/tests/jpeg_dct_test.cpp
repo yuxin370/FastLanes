@@ -14,8 +14,6 @@
 #include "fls/footer/table_descriptor.hpp"
 #include "fls/io/file.hpp"
 #include "fls/table/memory_table.hpp"
-#include "format/descriptor_slice.hpp"
-#include "format/read_columns.hpp"
 #include "jpeg/jpeg_dct_container.hpp"
 #include "jpeg/jpeg_dct_cuda_internal.cuh"
 #include "jpeg/jpeg_dct_expression_validation.hpp"
@@ -141,7 +139,7 @@ std::vector<fastlanes::OperatorToken> read_first_rowgroup_root_tokens(const std:
 		throw std::runtime_error("expected inline footer in synthetic mixed-expression shard");
 	}
 	const auto descriptor =
-	    fastlens::format::descriptor_slice(file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
+	    fastlanes::TableDescriptorHandle::FromSourceSlice(file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
 	if (descriptor.Get() == nullptr || descriptor.Get()->m_rowgroup_descriptors() == nullptr ||
 	    descriptor.Get()->m_rowgroup_descriptors()->size() != 1U) {
 		throw std::runtime_error("expected one rowgroup in synthetic mixed-expression shard");
@@ -224,7 +222,7 @@ void rewrite_shard_expression(const fastlens::jpeg::JpegDctTable& table,
 	}
 
 	const auto staged_path = fls_path.string() + ".mixed.tmp";
-	fastlens::format::read_columns(connection, columns, rowgroup_vectors, rowgroup_n_tuples);
+	connection.set_n_vectors_per_rowgroup(rowgroup_vectors).read_memory(columns, rowgroup_n_tuples);
 	connection.inline_footer();
 	connection.to_fls(staged_path);
 	fastlens::jpeg::detail::validate_jpeg_dct_fls_gpu_expressions(staged_path, shard_id);
@@ -674,7 +672,7 @@ TEST(JpegDct, StagedExpressionValidationRejectsUnsupportedTokenWithFullLocation)
 	schema.front() = fastlanes::OperatorToken::EXP_NULL_I16;
 
 	connection.force_schema(schema);
-	fastlens::format::read_columns(connection, columns, 2);
+	connection.set_n_vectors_per_rowgroup(2).read_memory(columns);
 	connection.inline_footer();
 	connection.to_fls(fls_path);
 

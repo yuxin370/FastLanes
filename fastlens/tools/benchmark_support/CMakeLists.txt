@@ -13,7 +13,7 @@ target_include_directories(fastlens_benchmark_support PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../../src
         ${CUDAToolkit_INCLUDE_DIRS})
 target_link_libraries(fastlens_benchmark_support PUBLIC
-        fastlens_engine)
+        FLS::gpu)
 if (FASTLENS_WITH_JPEG_DCT)
         target_link_libraries(fastlens_benchmark_support PUBLIC fastlens_jpeg_dct_device)
 endif ()

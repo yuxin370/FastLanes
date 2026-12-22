@@ -3,8 +3,7 @@
 
 This script intentionally checks only lightweight include and CMake target
 boundaries. It does not move files, inspect transitive dependencies, or classify
-algorithms. Production engine source membership is taken from the fastlens_engine source list
-rather than inferred only from paths.
+algorithms. Production source membership comes from the FastLens library targets.
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ from pathlib import Path
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]')
 CMAKE_CALL_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 CMAKE_SCOPES = {"PUBLIC", "PRIVATE", "INTERFACE"}
+CORE_TARGETS = {"fastlens_core", "fastlens_jpeg_dct_storage", "fastlens_jpeg_dct_device"}
 
 SOURCE_EXTENSIONS = {
     ".c",
@@ -193,39 +193,20 @@ def parse_includes(path: Path) -> list[tuple[int, str]]:
     return includes
 
 
-def parse_cmake_source_set_entries(cmake_file: Path, variable: str) -> list[tuple[int, str]]:
-    text = cmake_file.read_text(encoding="utf-8", errors="ignore").splitlines()
-    in_set = False
-    entries: list[tuple[int, str]] = []
-    start_re = re.compile(rf"^\s*set\s*\(\s*{re.escape(variable)}(?:\s+|$)")
-
-    for line_number, raw_line in enumerate(text, start=1):
-        line = raw_line.split("#", 1)[0].strip()
-        if not line:
+def core_source_entries(cmake_file: Path) -> list[tuple[int, str]]:
+    entries = []
+    for command, line, text in iter_cmake_calls(cmake_file):
+        if command.lower() != "add_library":
             continue
-        if not in_set:
-            if start_re.match(line):
-                in_set = True
-                line = start_re.sub("", line).strip()
-            else:
-                continue
-        if ")" in line:
-            before_close = line.split(")", 1)[0].strip()
-            if before_close:
-                entries.extend((line_number, entry) for entry in before_close.split())
-            break
-        entries.extend((line_number, entry) for entry in line.split())
-
-    return [(line_number, entry) for line_number, entry in entries if entry]
-
-
-def parse_cmake_source_set(cmake_file: Path, variable: str) -> list[str]:
-    return [entry for _, entry in parse_cmake_source_set_entries(cmake_file, variable)]
+        args = cmake_call_args(command, text)
+        if args and args[0] in CORE_TARGETS:
+            entries.extend((line, entry) for entry in args[1:] if Path(entry).suffix in SOURCE_EXTENSIONS)
+    return entries
 
 
 def fastlens_core_sources(fastlens_root: Path) -> set[str]:
-    source_entries = parse_cmake_source_set(fastlens_root / "src" / "CMakeLists.txt", "FASTLENS_ENGINE_SOURCES")
-    return {(fastlens_root / "src" / entry).resolve().as_posix() for entry in source_entries}
+    sources = core_source_entries(fastlens_root / "src" / "CMakeLists.txt")
+    return {(fastlens_root / "src" / entry).resolve().as_posix() for _, entry in sources}
 
 
 def iter_cmake_files(fastlens_root: Path) -> list[Path]:
@@ -367,7 +348,7 @@ def check_fastlens_core_sources(fastlens_root: Path, repo_root: Path) -> list[tu
     violations: list[tuple[str, int, str, str, str]] = []
     forbidden_roots = [(name, fastlens_root / name) for name in FORBIDDEN_CORE_SOURCE_ROOTS]
 
-    for line_number, entry in parse_cmake_source_set_entries(cmake_file, "FASTLENS_ENGINE_SOURCES"):
+    for line_number, entry in core_source_entries(cmake_file):
         entry_path = Path(entry)
         source_path = entry_path if entry_path.is_absolute() else (fastlens_root / "src" / entry)
         resolved = source_path.resolve()
@@ -408,13 +389,13 @@ def check_cmake_boundaries(fastlens_root: Path, repo_root: Path) -> list[tuple[s
             if not args:
                 continue
 
-            if command_lower == "target_link_libraries" and args[0] == "fastlens_core":
+            if command_lower == "target_link_libraries" and args[0] in CORE_TARGETS:
                 for token in args[1:]:
                     reason = fastlens_core_link_violation(token, forbidden_targets)
                     if reason is not None:
                         violations.append((file_rel, line_number, token, reason, "references"))
 
-            if command_lower == "target_include_directories" and args[0] == "fastlens_core":
+            if command_lower == "target_include_directories" and args[0] in CORE_TARGETS:
                 scope: str | None = None
                 for token in args[1:]:
                     if token in CMAKE_SCOPES:

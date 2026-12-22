@@ -29,6 +29,16 @@ option(FASTLENS_ENABLE_INSTALL "Generate FASTLENS install and package targets" $
 # 1. CUDA Toolkit
 # ────────────────────────────────────────────────
 find_package(CUDAToolkit REQUIRED)
+if (SKBUILD AND NOT FLS_DIR)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" -c
+                "from importlib.metadata import distribution; print(distribution('pyfastlanes').locate_file('pyfastlanes'))"
+        OUTPUT_VARIABLE FASTLENS_SDK_PREFIX OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND_ERROR_IS_FATAL ANY)
+    list(PREPEND CMAKE_PREFIX_PATH "${FASTLENS_SDK_PREFIX}")
+endif ()
+find_package(FLS 0.1.4 EXACT CONFIG REQUIRED COMPONENTS core gpu)
 
 if (FASTLENS_WITH_JPEG_DCT)
     find_package(JPEG QUIET)

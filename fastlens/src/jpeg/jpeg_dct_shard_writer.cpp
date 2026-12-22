@@ -4,8 +4,6 @@
 #include "fls/connection.hpp"
 #include "fls/table/memory_table.hpp"
 #include "format/compact_descriptor_v3.hpp"
-#include "format/read_columns.hpp"
-#include "format/write_fls.hpp"
 #include "jpeg/jpeg_dct_container.hpp"
 #include "jpeg/jpeg_dct_decode.hpp"
 #include "jpeg/jpeg_dct_expression_validation.hpp"
@@ -353,11 +351,11 @@ void write_jpeg_dct_fls_data(const JpegDctTable&             table,
 	}
 
 	fastlanes::Connection connection;
-	fastlens::format::read_columns(connection, columns, vectors, groups);
+	connection.set_n_vectors_per_rowgroup(vectors).read_memory(columns, groups);
 	if (inline_footer) {
 		connection.inline_footer();
 	}
-	fastlens::format::write_fls(connection, fls_output_path, worker_count);
+	connection.to_fls(fls_output_path, worker_count);
 }
 
 std::string shard_file_name(const uint32_t shard_id, const std::string_view suffix) {

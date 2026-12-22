@@ -1,12 +1,12 @@
 #include "jpeg/jpeg_dct_container.hpp"
 #include "format/compact_descriptor_v3.hpp"
-#include "format/read_columns.hpp"
 #include "jpeg/container_table.hpp"
 #include "jpeg/jpeg_dct_metadata.hpp"
 #include "jpeg/jpeg_dct_order.hpp"
 #include <algorithm>
 #include <cstring>
 #include <fls/connection.hpp>
+#include <fls/table/memory_table.hpp>
 #include <fls/table/rowgroup.hpp>
 #include <fstream>
 #include <iomanip>
@@ -289,7 +289,7 @@ static std::vector<uint8_t> encode_block_groups(const std::filesystem::path&  pa
 		columns.push_back({names[i], std::span<const uint32_t>(cols[i])});
 	fastlanes::Connection connection;
 	connection.inline_footer();
-	fastlens::format::read_columns(connection, columns, 128).to_fls(group_path);
+	connection.set_n_vectors_per_rowgroup(128).read_memory(columns).to_fls(group_path);
 	return read_container_region(group_path, {0, std::filesystem::file_size(group_path)});
 }
 

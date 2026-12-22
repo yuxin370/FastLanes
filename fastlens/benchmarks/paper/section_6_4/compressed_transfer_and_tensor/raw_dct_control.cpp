@@ -5,8 +5,6 @@
 #include "fls/io/file.hpp"
 #include "fls/json/nlohmann/json.hpp"
 #include "fls/table/memory_table.hpp"
-#include "format/descriptor_slice.hpp"
-#include "format/read_columns.hpp"
 #include "jpeg/jpeg_dct_container.hpp"
 #include "jpeg/jpeg_dct_shard_reader.hpp"
 #include <algorithm>
@@ -23,7 +21,7 @@ fastlanes::TableDescriptorHandle descriptor(const std::filesystem::path& path) {
 	if (!fastlanes::FileFooter::Load(footer, file).success) {
 		throw std::runtime_error("cannot read FLS footer: " + path.string());
 	}
-	return fastlens::format::descriptor_slice(file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
+	return fastlanes::TableDescriptorHandle::FromSourceSlice(file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
 }
 } // namespace
 
@@ -97,7 +95,7 @@ int main(int argc, char** argv) try {
 	fastlanes::Connection writer;
 	writer.force_schema(
 	    fastlanes::vector<fastlanes::OperatorToken>(columns.size(), fastlanes::OperatorToken::EXP_UNCOMPRESSED_I16));
-	fastlens::format::read_columns(writer, inputs, manifest.rowgroup_vectors, rows);
+	writer.set_n_vectors_per_rowgroup(manifest.rowgroup_vectors).read_memory(inputs, rows);
 	writer.inline_footer();
 	writer.to_fls(output);
 	const auto encoded = descriptor(output);

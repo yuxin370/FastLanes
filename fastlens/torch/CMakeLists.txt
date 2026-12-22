@@ -72,6 +72,8 @@ if (FASTLENS_TORCH_PYTHON_LIBRARY)
 endif ()
 
 target_compile_features(_fastlens_direct_dct PRIVATE cxx_std_20)
+# The tensor reader must not preload the converter's libjpeg ahead of Pillow.
+target_link_options(_fastlens_direct_dct PRIVATE $<$<PLATFORM_ID:Linux>:LINKER:--as-needed>)
 
 if (TORCH_CXX_FLAGS)
         separate_arguments(FASTLENS_TORCH_CXX_FLAGS NATIVE_COMMAND "${TORCH_CXX_FLAGS}")
@@ -85,12 +87,21 @@ set_target_properties(_fastlens_direct_dct PROPERTIES
 
 if (FASTLENS_INSTALL_TORCH_PACKAGE)
 	set_target_properties(_fastlens_direct_dct PROPERTIES
-		INSTALL_RPATH "$ORIGIN/../../torch/lib")
+		INSTALL_RPATH "$ORIGIN/../../pyfastlanes/lib;$ORIGIN/../../torch/lib")
 	install(TARGETS _fastlens_direct_dct
 		LIBRARY DESTINATION fastlens/torch
 		RUNTIME DESTINATION fastlens/torch)
+	if (FASTLENS_BUILD_TOOLS)
+		set_target_properties(fastlens_jpeg_dct_tool fastlens_block_major_access_tool PROPERTIES
+			INSTALL_RPATH "$ORIGIN/../../pyfastlanes/lib")
+		install(TARGETS fastlens_jpeg_dct_tool fastlens_block_major_access_tool
+			RUNTIME DESTINATION fastlens/bin)
+	endif ()
 	install(FILES
 		${CMAKE_CURRENT_SOURCE_DIR}/../__init__.py
+		${CMAKE_CURRENT_SOURCE_DIR}/../__main__.py
+		${CMAKE_CURRENT_SOURCE_DIR}/../cli.py
+		${CMAKE_CURRENT_SOURCE_DIR}/../format.py
 		${CMAKE_CURRENT_SOURCE_DIR}/../annotations.py
 		DESTINATION fastlens)
 	install(FILES

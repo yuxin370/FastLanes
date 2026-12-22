@@ -19,7 +19,8 @@ from . import annotations
 from .format import IMAGE_MAJOR
 
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+PACKAGE_DIR = Path(__file__).resolve().parent
+REPO_ROOT = PACKAGE_DIR.parent
 TOOL_NAMES = ("fastlens_jpeg_dct_tool", "fastlens_block_major_access_tool")
 REPORT_NAME = "conversion/report.json"
 PHYSICAL_LAYOUT = "spatial-major-image-minor"
@@ -171,7 +172,12 @@ def discover_inputs(input_dir: Path | None, input_list: Path | None) -> tuple[li
 
 def find_tools(build_dir: Path | None, names: tuple[str, ...] = TOOL_NAMES) -> dict[str, Path]:
     selected = build_dir or os.environ.get("FASTLENS_BUILD_DIR")
-    roots = [Path(selected)] if selected else [REPO_ROOT / "build", REPO_ROOT / "build-native", *sorted(REPO_ROOT.glob("cmake-build-*"))]
+    if selected:
+        roots = [Path(selected)]
+    elif (PACKAGE_DIR / "bin").is_dir():
+        roots = [PACKAGE_DIR]
+    else:
+        roots = [REPO_ROOT / "build", REPO_ROOT / "build-native", *sorted(REPO_ROOT.glob("cmake-build-*"))]
     for root in roots:
         for directory in (root / "fastlens/tools/jpeg_dct", root / "bin", root):
             tools = {name: directory / name for name in names}
@@ -304,7 +310,7 @@ def build_info(tools: dict[str, Path]) -> dict:
     git = shutil.which("git")
     revision = None
     dirty = None
-    if git:
+    if git and (REPO_ROOT / ".git").exists():
         result = subprocess.run([git, "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True)
         if result.returncode == 0:
             revision = result.stdout.strip()

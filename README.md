@@ -47,30 +47,24 @@ and [format specification](fastlens/docs/spec/README.md).
 
 ## Requirements and installation
 
-Run commands from the repository root. FastLens currently runs from a source
-checkout; a pip/wheel distribution is not provided.
+The local preview uses two wheels. The `pyfastlanes` wheel supplies the
+FastLanes SDK, including the shared CPU and GPU libraries. The
+`pyfastlanes-fastlens` wheel supplies the `fastlens` Python package, CLI,
+native tools and PyTorch extension.
 
-The tested setup uses Ubuntu 22.04/24.04, Python 3.11, CUDA 12.8 and PyTorch 2.11.
-Building requires CMake 3.22+, a C++20 compiler and libjpeg development headers.
-Conversion and inspection need the native tools but do not import PyTorch or
-require a CUDA device. The CUDA toolkit is required to configure the project.
-Reading GPU tensors additionally requires the Torch extension and a working GPU.
+For the Linux x86-64 H100 build, use Python 3.11, PyTorch 2.11.0+cu128,
+the CUDA 13 runtime and libjpeg.so.8. With PyTorch already installed and
+both development wheels in `WHEELS`, run outside the source checkout.
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y build-essential clang cmake libjpeg-dev numactl
-conda env create -f environment.yml
-conda activate fastlens
-./scripts/build.sh \
-  -DCMAKE_CUDA_COMPILER="$CONDA_PREFIX/bin/nvcc" \
-  -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++ \
-  -DCMAKE_CUDA_ARCHITECTURES='89;90'
-./scripts/smoke_test.sh
+python -m pip install --no-index --find-links "$WHEELS" "pyfastlanes[fastlens]==0.1.4.dev0+cu131"
+fastlens --help
 ```
 
-Architectures 89 and 90 target RTX 4090 and H100. Select the architecture of your
-GPU and a CUDA-supported host compiler. See [Development](fastlens/docs/DEVELOPMENT.md)
-for native-only builds, alternate toolkits, build options and offline dependencies.
+Conversion and inspection run without a CUDA device or a PyTorch import.
+Reading GPU tensors requires the PyTorch extension and a working GPU.
+See [Development](fastlens/docs/DEVELOPMENT.md) for the separate FastLanes
+SDK build, FastLens build and tests.
 
 ## Quick start
 
@@ -162,8 +156,5 @@ separates paper experiments, baseline implementations and development tools.
 
 ## License
 
-See [LICENSE](LICENSE) for the project license. FastLens includes a modified
-FastLanes dependency under `third_party/fastlanes/`, linked through
-`FastLanes::core`. Its [changes and provenance](third_party/fastlanes/CHANGES.md)
-and [upstream license](third_party/fastlanes/LICENSE) are retained with the
-original copyright notices.
+See [LICENSE](LICENSE) for the FastLens license. The separately installed
+FastLanes SDK is distributed under its own license.

@@ -11,14 +11,14 @@ if (FASTLENS_WITH_JPEG_DCT AND UNIX)
         set_target_properties(fastlens_input_boundary_controls PROPERTIES OUTPUT_NAME input_boundary_controls)
         target_include_directories(fastlens_input_boundary_controls SYSTEM PRIVATE
                 ../src ../include ${CUDAToolkit_INCLUDE_DIRS})
-        target_link_libraries(fastlens_input_boundary_controls PRIVATE FastLanes::headers ${CMAKE_DL_LIBS})
+        target_link_libraries(fastlens_input_boundary_controls PRIVATE FLS::fls_headers ${CMAKE_DL_LIBS})
         add_executable(fastlens_dct_storage dct_models/dctnet_storage.cpp)
         target_include_directories(fastlens_dct_storage PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
-        target_link_libraries(fastlens_dct_storage PRIVATE fastlens_core fastlens_compact_format)
+        target_link_libraries(fastlens_dct_storage PRIVATE fastlens_core FLS::gpu)
         apply_warnings(fastlens_dct_storage)
         add_executable(fastlens_raw_dct_control paper/section_6_4/compressed_transfer_and_tensor/raw_dct_control.cpp)
         target_include_directories(fastlens_raw_dct_control PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
-        target_link_libraries(fastlens_raw_dct_control PRIVATE fastlens_jpeg_dct_storage FastLanes::core)
+        target_link_libraries(fastlens_raw_dct_control PRIVATE fastlens_jpeg_dct_storage FLS::core)
         apply_warnings(fastlens_raw_dct_control)
 endif ()
 
@@ -149,7 +149,7 @@ target_include_directories(fastlens_generated_bindings PRIVATE
 target_link_libraries(fastlens_generated_bindings PRIVATE
         CUDA::cudart
         Thrust::Thrust
-        fastlens_engine
+        FLS::gpu
         fastlens_alp_support)
 apply_warnings(fastlens_generated_bindings)
 set_target_properties(fastlens_generated_bindings PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
@@ -168,7 +168,7 @@ if (FASTLENS_WITH_NVCOMP)
                 ${CMAKE_CURRENT_SOURCE_DIR}/../src
                 ${CMAKE_CURRENT_SOURCE_DIR}/../tools/data/include)
         target_link_libraries(compressor_bench PRIVATE
-                fastlens_engine
+                FLS::gpu
                 fastlens_alp_support
                 nvcomp::nvcomp)
         target_compile_definitions(compressor_bench PRIVATE FLS_FASTLENS_SOURCE_DIR="${FASTLENS_DATA_ROOT}")
@@ -181,6 +181,6 @@ target_include_directories(micro_bench PRIVATE
         ${FASTLENS_GENERATED_INCLUDE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_link_libraries(micro_bench PRIVATE
-        fastlens_engine
+        FLS::gpu
         fastlens_generated_bindings
         fastlens_alp_support)

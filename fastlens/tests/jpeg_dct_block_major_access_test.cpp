@@ -2,7 +2,6 @@
 #include "fastlens/jpeg_dct_block_major_plan.hpp"
 #include "fastlens/jpeg_dct_storage.hpp"
 #include "fastlens/profiles/rgbnomore.hpp"
-#include "format/read_columns.hpp"
 #include "jpeg/jpeg_dct_active_output_schedule.hpp"
 #include "jpeg/jpeg_dct_container.hpp"
 #include "jpeg/jpeg_dct_order.hpp"
@@ -16,6 +15,7 @@
 #include <exception>
 #include <filesystem>
 #include <fls/connection.hpp>
+#include <fls/table/memory_table.hpp>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <limits>
@@ -160,7 +160,7 @@ SyntheticDataset make_synthetic_dataset(const std::filesystem::path& directory) 
 	const std::vector<fastlanes::MemoryColumn> columns {{"test", std::span<const uint32_t>(dummy)}};
 	fastlanes::Connection                      connection;
 	connection.inline_footer();
-	fastlens::format::read_columns(connection, columns, 1).to_fls(result.fls_path);
+	connection.set_n_vectors_per_rowgroup(1).read_memory(columns).to_fls(result.fls_path);
 	JpegDctShardManifestEntry entry;
 	entry.shard_id                 = 0U;
 	entry.first_global_image_index = 0U;

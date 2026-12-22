@@ -34,7 +34,8 @@ promise compatibility between arbitrary CUDA/PyTorch releases.
 Conversion and inspection run on CPU without initializing CUDA or importing
 PyTorch, but the current native build requires a CUDA toolkit. Direct-DCT tensor
 execution requires a working NVIDIA GPU. A skipped GPU job is not GPU validation.
-The project distributes a source checkout, not a supported wheel/ABI matrix.
+Local development wheels target the specific runtime versions in the installation guide.
+The project does not yet promise a stable binary interface across releases.
 
 ## Store compatibility
 

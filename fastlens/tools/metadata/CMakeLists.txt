@@ -1,7 +1,7 @@
 add_library(fastlens_metadata_interning STATIC
         interned_table_descriptor.cpp
 )
-target_link_libraries(fastlens_metadata_interning PUBLIC FastLanes::core)
+target_link_libraries(fastlens_metadata_interning PUBLIC FLS::core)
 target_include_directories(fastlens_metadata_interning PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 apply_warnings(fastlens_metadata_interning)
 
@@ -10,7 +10,7 @@ add_executable(fastlens_fls_metadata_tool
 )
 
 target_link_libraries(fastlens_fls_metadata_tool PRIVATE
-        FastLanes::core
+        FLS::core
         fastlens_metadata_interning
 )
 
@@ -20,7 +20,7 @@ apply_warnings(fastlens_fls_metadata_tool)
 add_executable(fastlens_fls_metadata_benchmark
         fls_metadata_benchmark.cpp
 )
-target_link_libraries(fastlens_fls_metadata_benchmark PRIVATE FastLanes::core)
+target_link_libraries(fastlens_fls_metadata_benchmark PRIVATE FLS::core)
 target_include_directories(fastlens_fls_metadata_benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 apply_warnings(fastlens_fls_metadata_benchmark)
 
@@ -32,7 +32,7 @@ if (FASTLENS_BUILD_TESTS)
 
         add_executable(fastlens_metadata_interning_test interned_table_descriptor_test.cpp)
         target_link_libraries(fastlens_metadata_interning_test PRIVATE
-                FastLanes::core
+                FLS::core
                 fastlens_metadata_interning
         )
         apply_warnings(fastlens_metadata_interning_test)
