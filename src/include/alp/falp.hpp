@@ -6,11 +6,12 @@
 #ifndef ALP_FALP_HPP
 #define ALP_FALP_HPP
 
+#include "fls/api/api.hpp"
 #include <cstdint>
 
 namespace generated::falp::fallback::scalar {
 
-void falp(const uint64_t* __restrict in,
+FLS_API void falp(const uint64_t* __restrict in,
           double* __restrict out,
           uint8_t bw,
           const uint64_t* __restrict a_base_p,
@@ -28,7 +29,7 @@ inline void falp(const int64_t* __restrict in,
 	falp(in_p, out, bw, base_p, factor, exponent);
 }
 
-void falp(const uint32_t* __restrict in,
+FLS_API void falp(const uint32_t* __restrict in,
           float* __restrict out,
           uint8_t bw,
           const uint32_t* __restrict base,

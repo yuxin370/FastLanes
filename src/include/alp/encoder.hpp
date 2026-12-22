@@ -6,6 +6,7 @@
 #ifndef ALP_ENCODER_HPP
 #define ALP_ENCODER_HPP
 
+#include "fls/api/api.hpp"
 #include "alp/common.hpp"
 #include "alp/config.hpp"
 #include "alp/state.hpp"
@@ -33,7 +34,7 @@ struct encoder {
 	 * because they cannot be cast to int64 without an undefined behaviour
 	 */
 	//! Analyze FFOR to obtain bitwidth and frame-of-reference value
-	static void analyze_ffor(const ST* input_vector, bw_t& bit_width, ST* base_for);
+	static FLS_API void analyze_ffor(const ST* input_vector, bw_t& bit_width, ST* base_for);
 	/*
 	 * Function to sort the best combinations from each vector sampled from the rowgroup
 	 * First criteria is number of times it appears
@@ -66,14 +67,14 @@ struct encoder {
 	                            state<PT>&     st,
 	                            const uint8_t* null_map);
 
-	static void encode(const PT*      input_vector,
+	static FLS_API void encode(const PT*      input_vector,
 	                   PT*            exceptions,
 	                   uint16_t*      exceptions_positions,
 	                   ST*            encoded_integers,
 	                   state<PT>&     stt,
 	                   const uint8_t* null_map);
 
-	static void init(const PT* rowgroup_data_p, uint64_t rowgroup_size, PT* sample_arr, state<PT>& stt);
+	static FLS_API void init(const PT* rowgroup_data_p, uint64_t rowgroup_size, PT* sample_arr, state<PT>& stt);
 };
 
 } // namespace alp

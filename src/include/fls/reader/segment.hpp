@@ -24,7 +24,7 @@ struct SegmentDescriptorT;
  * EntryPointView
 \*--------------------------------------------------------------------------------------------------------------------*/
 template <typename PT>
-class EntryPointView {
+class FLS_API EntryPointView {
 public:
 public:
 	explicit EntryPointView(span<PT>);

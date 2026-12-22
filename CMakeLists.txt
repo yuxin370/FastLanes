@@ -30,7 +30,7 @@ add_compile_definitions(NOMINMAX)
 
 
 # Project : ------------------------------------------------------------------------------------------------------------
-project(FastLanes)
+project(FastLanes VERSION 0.1.4)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
 
 
@@ -152,6 +152,7 @@ endif ()
 option(FLS_BUILD_TESTING "Build Test" OFF)
 option(FLS_BUILD_BENCHMARKING "Enable Benchmark Build" OFF)
 option(FLS_BUILD_EXAMPLES "Build Examples" OFF)
+option(FLS_BUILD_GPU "Build the shared FastLanes GPU decoder" OFF)
 option(FLS_BUILD_CUDA "Build FastLanes CUDA reader" OFF)
 option(FLS_BUILD_GTEST "Build GTEST" OFF)
 option(FLS_BUILD_PYTHON "Build FastLanes Python bindings" OFF)
@@ -297,6 +298,22 @@ if (FLS_BUILD_CUDA)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/cuda)
 endif ()
 
+
+if (FLS_BUILD_GPU)
+    enable_language(CUDA)
+    add_subdirectory(gpu)
+endif ()
+
+if (FLS_ENABLE_INSTALL)
+    include(CMakePackageConfigHelpers)
+    configure_package_config_file(cmake/FLSConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/FLSConfig.cmake"
+        INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/FLS)
+    write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/FLSConfigVersion.cmake"
+        VERSION "${PROJECT_VERSION}" COMPATIBILITY ExactVersion)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/FLSConfig.cmake"
+                  "${CMAKE_CURRENT_BINARY_DIR}/FLSConfigVersion.cmake"
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}/FLS)
+endif ()
 
 # DATA : ---------------------------------------------------------------------------------------------------------------
 if (FLS_BUILD_TESTING OR

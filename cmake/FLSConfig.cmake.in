@@ -1,0 +1,17 @@
+@PACKAGE_INIT@
+
+include("${CMAKE_CURRENT_LIST_DIR}/FLSTargets.cmake")
+if (NOT TARGET FLS::core)
+    add_library(FLS::core ALIAS FLS::FastLanes)
+endif ()
+set(FLS_core_FOUND TRUE)
+
+if ("gpu" IN_LIST FLS_FIND_COMPONENTS AND @FLS_BUILD_GPU@)
+    include(CMakeFindDependencyMacro)
+    find_dependency(CUDAToolkit)
+    find_path(FLS_THRUST_INCLUDE_DIR thrust/version.h HINTS ${CUDAToolkit_INCLUDE_DIRS} PATH_SUFFIXES cccl REQUIRED)
+    include("${CMAKE_CURRENT_LIST_DIR}/FLSGpuTargets.cmake")
+    set_property(TARGET FLS::gpu APPEND PROPERTY INTERFACE_INCLUDE_DIRECTORIES "${FLS_THRUST_INCLUDE_DIR}")
+    set(FLS_gpu_FOUND TRUE)
+endif ()
+check_required_components(FLS)
