@@ -4,7 +4,7 @@
 #include "direct_dct/native_batch_lifetime.hpp"
 #include "direct_dct/native_logical_batch_pipeline.hpp"
 #include "direct_dct_pls_torch.hpp"
-#include "cuda/memory/device_pool.cuh"
+#include "fls/gpu/memory.hpp"
 #include <ATen/cuda/CUDAEvent.h>
 #include <algorithm>
 #include <atomic>
@@ -1552,7 +1552,7 @@ public:
 private:
 	DeferredDirectDctBatchReleaseQueue() {
 		// Deferred batches must be destroyed before the pool that owns their storage.
-		static_cast<void>(fastlens::memory::DevicePool::instance());
+		static_cast<void>(fastlanes::gpu::memory::device_pool_stats());
 	}
 
 	struct PendingRelease {
@@ -1606,7 +1606,7 @@ py::dict direct_dct_lifetime_reclaim_stats() {
 	py::dict out;
 	out["legacy"] = DeferredDirectDctBatchReleaseQueue::instance().stats();
 	out["native"] = std::move(native_out);
-	const auto device = fastlens::memory::DevicePool::instance().stats();
+	const auto device = fastlanes::gpu::memory::device_pool_stats();
 	py::dict device_out;
 	device_out["in_use_bytes"] = device.in_use_bytes;
 	device_out["peak_in_use_bytes"] = device.peak_in_use_bytes;
@@ -1615,7 +1615,7 @@ py::dict direct_dct_lifetime_reclaim_stats() {
 	device_out["cuda_allocation_count"] = device.cuda_allocation_count;
 	device_out["cuda_allocation_bytes"] = device.cuda_allocation_bytes;
 	out["device_pool"] = std::move(device_out);
-	const auto pinned = fastlens::memory::DevicePool::instance().pinned_stats();
+	const auto pinned = fastlanes::gpu::memory::pinned_host_pool_stats();
 	py::dict pinned_out;
 	pinned_out["in_use_bytes"] = pinned.in_use_bytes;
 	pinned_out["peak_in_use_bytes"] = pinned.peak_in_use_bytes;
@@ -3564,9 +3564,9 @@ PYBIND11_MODULE(_fastlens_direct_dct, m) {
 		}
 		py::list pointers;
 		for (size_t index = 0U; index < attempts; ++index) {
-			void* pointer = fastlens::memory::DevicePool::instance().alloc(bytes);
+			void* pointer = fastlanes::gpu::memory::device_malloc(bytes);
 			pointers.append(reinterpret_cast<uintptr_t>(pointer));
-			fastlens::memory::DevicePool::instance().free(pointer);
+			fastlanes::gpu::memory::device_free(pointer);
 		}
 		return pointers;
 	}, py::arg("bytes"), py::arg("attempts"));

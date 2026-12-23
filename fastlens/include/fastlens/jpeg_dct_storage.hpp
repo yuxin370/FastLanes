@@ -17,6 +17,10 @@
 
 namespace fastlens::jpeg {
 
+namespace detail {
+class JpegDctDeviceHostBridge;
+}
+
 enum class JpegDctShardPreset {
 	kCropLatency,
 	kBalanced,
@@ -181,6 +185,10 @@ public:
 	JpegDctRowRef LocateRow(uint32_t global_image_index, uint32_t semantic_slot_id, uint32_t block_x, uint32_t block_y);
 
 private:
+	JpegDctDeviceBatchPreparedPlan prepare_host_plan(const std::vector<JpegDctImageCropRequest>& requests,
+	                                              const JpegDctDeviceBatchOptions& options);
+	detail::JpegDctDeviceHostBridge& device_bridge(const JpegDctDeviceBatchPreparedPlan& plan);
+
 	struct Impl;
 	std::unique_ptr<Impl> impl_;
 };

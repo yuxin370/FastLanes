@@ -5,7 +5,6 @@ build="${FASTLENS_BUILD_DIR:-$root/build}"
 cmake -S "$root" -B "$build" \
   -DCMAKE_BUILD_TYPE=Release \
   -DFASTLENS_BUILD_TESTS=ON \
-  -DFASTLENS_BUILD_BENCHMARKS=ON \
   -DFASTLENS_BUILD_TORCH=ON \
   -DPython3_EXECUTABLE="$(command -v python3)" \
   "$@"

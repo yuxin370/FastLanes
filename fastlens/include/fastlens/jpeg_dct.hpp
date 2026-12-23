@@ -9,6 +9,6 @@
 #include "fastlens/jpeg_dct_block_major_plan.hpp"
 #include "fastlens/jpeg_dct_format.hpp"
 #include "fastlens/jpeg_dct_storage.hpp"
-#include "fastlens/sparse_vector_bundle.hpp"
+#include "fls/gpu/sparse_vector_bundle.hpp"
 
 #endif // FASTLENS_JPEG_DCT_HPP

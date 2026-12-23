@@ -1,5 +1,5 @@
 #include "jpeg/jpeg_dct_expression_validation.hpp"
-#include "core/operator_capabilities.hpp"
+#include "fls/gpu/operator_capabilities.hpp"
 #include "fls/expression/rpn.hpp"
 #include "fls/file/file_footer.hpp"
 #include "fls/file/file_header.hpp"
@@ -61,7 +61,7 @@ void validate_jpeg_dct_fls_gpu_expressions(const std::filesystem::path& fls_path
 				fail(rowgroup_index, column_index, "<missing>", "expected exactly one root operator token");
 			}
 			const auto token = column->encoding_rpn()->operator_tokens()->Get(0);
-			if (!fastlens::expression::is_supported_token(token)) {
+			if (!fastlanes::gpu::expression::is_supported_token(token)) {
 				fail(rowgroup_index,
 				     column_index,
 				     fastlanes::token_to_string(token),

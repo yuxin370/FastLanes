@@ -10,7 +10,7 @@
 
 #if FASTLENS_WITH_JPEG_DCT
 
-#include "codecs/consts.cuh"
+#include "fls/gpu/codecs/consts.cuh"
 #include "fastlens/jpeg_dct.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -244,10 +244,10 @@ inline AutoPipelinePolicyDecision choose_auto_pipeline_policy_from_estimates(con
 	decision.estimated_pushdown_reuse_candidate_rowgroups = estimated_pushdown_reuse_candidate_rowgroups;
 	decision.estimated_full_reuse_candidate_rowgroups     = estimated_full_reuse_candidate_rowgroups;
 	decision.estimated_pushdown_decoded_bytes =
-	    selected_vectors * fastlens::codec::consts::VALUES_PER_VECTOR * normalized_active_physical_coefficients *
+	    selected_vectors * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR * normalized_active_physical_coefficients *
 	    sizeof(int16_t);
 	decision.estimated_full_decoded_bytes =
-	    full_vectors * fastlens::codec::consts::VALUES_PER_VECTOR * kAutoJpegDctCoefficientCount * sizeof(int16_t);
+	    full_vectors * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR * kAutoJpegDctCoefficientCount * sizeof(int16_t);
 	decision.estimated_output_bytes = selected_blocks * normalized_selected_coefficients * sizeof(int16_t);
 
 	if (full_blocks == 0 || selected_blocks == 0) {

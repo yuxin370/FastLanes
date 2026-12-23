@@ -11,10 +11,10 @@
 #include <utility>
 #include <vector>
 
-namespace fastlens::format {
+namespace fastlanes::gpu::format {
 class FlsReader;
 class SparseVectorReadPlan;
-} // namespace fastlens::format
+} // namespace fastlanes::gpu::format
 
 namespace fastlens::jpeg::detail {
 
@@ -366,8 +366,8 @@ struct JpegDctDeviceRowgroupPlan {
 	bool                                              automatic_sparse_storage_candidate = false;
 	JpegDctRuntimePolicyResult                        runtime_policy {};
 	JpegDctReadStrategy                               read_strategy = JpegDctReadStrategy::kFullRowgroup;
-	std::shared_ptr<fastlens::format::FlsReader>          prepared_reader;
-	std::shared_ptr<const fastlens::format::SparseVectorReadPlan> compiled_sparse_read_plan;
+	std::shared_ptr<fastlanes::gpu::format::FlsReader>          prepared_reader;
+	std::shared_ptr<const fastlanes::gpu::format::SparseVectorReadPlan> compiled_sparse_read_plan;
 	std::shared_ptr<JpegDctStagedRowgroupRead>        staged_read;
 	size_t                                            estimated_workset_resident_bytes = 0U;
 };

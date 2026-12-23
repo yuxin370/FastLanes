@@ -1227,17 +1227,17 @@ CompactV3ComponentInput CompactDescriptorV3::component(const size_t component_in
 	return result;
 }
 
-std::vector<EncodedColumnRange> CompactDescriptorV3::column_ranges(const size_t rowgroup_index) const {
+std::vector<fastlanes::EncodedColumnRange> CompactDescriptorV3::column_ranges(const size_t rowgroup_index) const {
 	if (rowgroup_index >= impl_->rowgroups) {
 		throw std::out_of_range("CompactDescriptorV3 coefficient rowgroup index out of range");
 	}
-	std::vector<EncodedColumnRange> ranges;
+	std::vector<fastlanes::EncodedColumnRange> ranges;
 	ranges.reserve(impl_->columns);
 	impl_->visit_ranges(rowgroup_index, [&](uint32_t offset, uint32_t size) { ranges.push_back({offset, size}); });
 	return ranges;
 }
 
-EncodedColumnRange CompactDescriptorV3::coefficient_range(const size_t rowgroup_index,
+fastlanes::EncodedColumnRange CompactDescriptorV3::coefficient_range(const size_t rowgroup_index,
                                                           const size_t coefficient_index) const {
 	if (rowgroup_index >= impl_->rowgroups || coefficient_index >= impl_->columns) {
 		throw std::out_of_range("CompactDescriptorV3 coefficient range index out of range");
@@ -1251,14 +1251,14 @@ EncodedColumnRange CompactDescriptorV3::coefficient_range(const size_t rowgroup_
 	        read_le<uint32_t>(record, kCoefficientRecordBytes, 4U, "coefficient size")};
 }
 
-std::shared_ptr<const EncodedVectorSource> open_compact_vector_source(const std::filesystem::path& path) {
+std::shared_ptr<const fastlanes::EncodedVectorSource> open_compact_vector_source(const std::filesystem::path& path) {
 	if (!is_compact_v3_fls(path)) {
 		return {};
 	}
 	return std::make_shared<CompactDescriptorV3>(CompactDescriptorV3::Open(path));
 }
 
-EncodedPayloadRange CompactDescriptorV3::payload(size_t index) const {
+fastlanes::EncodedPayloadRange CompactDescriptorV3::payload(size_t index) const {
 	const auto record = impl_->rowgroup_record(index);
 	return {record.payload_offset, record.payload_size, record.real_row_count};
 }
@@ -1278,13 +1278,13 @@ std::vector<size_t> CompactDescriptorV3::largest_image_backing_bytes(const size_
 			if (record.payload_size == 0U) {
 				continue;
 			}
-			bytes = align_batch_offset(bytes);
+			bytes = fastlanes::align_batch_offset(bytes);
 			if (record.payload_size > std::numeric_limits<size_t>::max() - bytes) {
 				throw std::overflow_error("Compact v3 image backing size overflow");
 			}
 			bytes += record.payload_size;
 		}
-		bytes = align_batch_offset(bytes);
+		bytes = fastlanes::align_batch_offset(bytes);
 		if (largest.size() < limit) {
 			largest.push_back(bytes);
 			std::push_heap(largest.begin(), largest.end(), std::greater<size_t> {});
@@ -1308,7 +1308,7 @@ bool CompactDescriptorV3::supports_direct_rowgroup_geometry() const noexcept {
 	       impl_->column_record_bytes != kCoefficientRecordBytes;
 }
 
-EncodedRowgroup CompactDescriptorV3::decode_direct_rowgroup(const size_t rowgroup_index) const {
+fastlanes::EncodedRowgroup CompactDescriptorV3::decode_direct_rowgroup(const size_t rowgroup_index) const {
 	if (!supports_direct_rowgroup_geometry()) {
 		fail("direct rowgroup geometry requires canonical compact flags");
 	}
@@ -1319,7 +1319,7 @@ EncodedRowgroup CompactDescriptorV3::decode_direct_rowgroup(const size_t rowgrou
 	const auto  page_size                        = decoded_page.size();
 	const auto  ranges                           = column_ranges(rowgroup_index);
 
-	EncodedRowgroup output;
+	fastlanes::EncodedRowgroup output;
 	output.payload = {record.payload_offset, record.payload_size, record.real_row_count};
 	output.columns.reserve(impl_->columns);
 	output.segments.reserve(impl_->columns * 4U);
@@ -1345,7 +1345,7 @@ EncodedRowgroup CompactDescriptorV3::decode_direct_rowgroup(const size_t rowgrou
 		}
 		(void)consume_uleb128(page, page_size, cursor, "null count");
 
-		EncodedColumn column;
+		fastlanes::EncodedColumn column;
 		column.schema         = schema;
 		column.segment_begin  = checked_u32(output.segments.size(), "direct segment begin");
 		column.maximum_offset = checked_u32(output.maximum_bytes.size(), "direct maximum offset");
@@ -1381,7 +1381,7 @@ EncodedRowgroup CompactDescriptorV3::decode_direct_rowgroup(const size_t rowgrou
 					fail("direct rowgroup segment data geometry overflows uint64");
 				}
 				output.segments.push_back(
-				    EncodedSegment {dense_offset, entrypoint_size, data_offset, data_size, segment->entry_point_t()});
+				    fastlanes::EncodedSegment {dense_offset, entrypoint_size, data_offset, data_size, segment->entry_point_t()});
 				dense_offset = data_offset + data_size;
 			}
 		}

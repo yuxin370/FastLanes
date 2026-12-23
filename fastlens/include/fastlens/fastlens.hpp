@@ -3,9 +3,6 @@
 
 #include "fastlens/config.hpp"
 #include "fastlens/direct_dct.hpp"
-#include "fastlens/errors.hpp"
-#include "fastlens/options.hpp"
-#include "fastlens/reader.hpp"
-#include "fastlens/table.hpp"
+#include "fastlens/stable.hpp"
 
 #endif // FASTLENS_FASTLENS_HPP

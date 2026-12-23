@@ -1,17 +1,9 @@
-#include "codecs/consts.cuh"
-#include "cuda/cuda_macros.cuh"
-#include "cuda/launch/launch.cuh"
-#include "cuda/memory/cuda_raii.cuh"
-#include "cuda/memory/device_pool.cuh"
-#include "cuda/memory/gpu_array.cuh"
-#include "engine/materialization/metadata.cuh"
-#include "engine/materialization/selected_vector_compactor.hpp"
-#include "engine/operators/rowgroup.cuh"
-#include "engine/pipeline/rowgroup_prefetch_queue.cuh"
-#include "engine/workset/append.cuh"
-#include "engine/workset/upload.cuh"
+#include "fls/gpu/codecs/consts.cuh"
+#include "fls/gpu/cuda/cuda_macros.cuh"
+#include "fls/gpu/decode.hpp"
+#include "fls/gpu/engine/pipeline/rowgroup_prefetch_queue.cuh"
+#include "fls/gpu/memory.hpp"
 #include "format/compact_descriptor_v3.hpp"
-#include "format/reader.cuh"
 #include "fls/cfg/cfg.hpp"
 #include "fastlens/jpeg_dct_diagnostics.hpp"
 #include "jpeg/jpeg_dct_active_output_schedule.hpp"
@@ -48,14 +40,14 @@ namespace fastlens::jpeg {
 
 struct JpegDctDeviceBatch::Impl {
 	size_t                                     output_batch_images = 0;
-	std::vector<fastlens::memory::CudaEvent>       output_ready_events;
+	std::vector<fastlanes::gpu::memory::CudaEvent>       output_ready_events;
 	JpegDctDeviceLayout                        layout = JpegDctDeviceLayout::kImageMajorComponentBlockCoeff;
 	int                                        cuda_device = -1;
-	std::optional<GPUArray<int16_t>>           coefficients;
-	std::optional<GPUArray<int16_t>>           y_coefficients;
-	std::optional<GPUArray<int16_t>>           cbcr_coefficients;
-	std::optional<GPUArray<float>>             y_accum;
-	std::optional<GPUArray<float>>             cbcr_accum;
+	std::optional<fastlanes::gpu::GPUArray<int16_t>>           coefficients;
+	std::optional<fastlanes::gpu::GPUArray<int16_t>>           y_coefficients;
+	std::optional<fastlanes::gpu::GPUArray<int16_t>>           cbcr_coefficients;
+	std::optional<fastlanes::gpu::GPUArray<float>>             y_accum;
+	std::optional<fastlanes::gpu::GPUArray<float>>             cbcr_accum;
 	size_t                                     coefficient_count      = 0;
 	size_t                                     y_coefficient_count    = 0;
 	size_t                                     cbcr_coefficient_count = 0;
@@ -69,12 +61,12 @@ struct JpegDctDeviceBatch::Impl {
 	std::vector<uint8_t>                       selected_coefficients;
 	JpegDctDeviceCacheStats                    cache_stats;
 	JpegDctDeviceExecutionStats                execution_stats;
-	fastlens::memory::CudaEvent                    decode_start_event;
-	fastlens::memory::CudaEvent                    decode_done_event;
-	fastlens::memory::CudaEvent                    planless_transform_start_event;
-	fastlens::memory::CudaEvent                    planless_transform_done_event;
-	fastlens::memory::CudaEvent                    fixed_grid_round_start_event;
-	fastlens::memory::CudaEvent                    completion_event;
+	fastlanes::gpu::memory::CudaEvent                    decode_start_event;
+	fastlanes::gpu::memory::CudaEvent                    decode_done_event;
+	fastlanes::gpu::memory::CudaEvent                    planless_transform_start_event;
+	fastlanes::gpu::memory::CudaEvent                    planless_transform_done_event;
+	fastlanes::gpu::memory::CudaEvent                    fixed_grid_round_start_event;
+	fastlanes::gpu::memory::CudaEvent                    completion_event;
 	bool                                       completion_synchronized           = false;
 	bool                                       decode_timing_finalized           = false;
 	bool                                       planless_transform_timing_finalized = false;
@@ -203,7 +195,7 @@ const int16_t* JpegDctDeviceBatch::device_coefficients() const {
 	if (impl_) {
 		impl_->synchronize_completion();
 	}
-	return impl_ && impl_->coefficients.has_value() ? const_cast<GPUArray<int16_t>&>(*impl_->coefficients).get()
+	return impl_ && impl_->coefficients.has_value() ? const_cast<fastlanes::gpu::GPUArray<int16_t>&>(*impl_->coefficients).get()
 	                                                : nullptr;
 }
 
@@ -211,7 +203,7 @@ const int16_t* JpegDctDeviceBatch::y_coefficients() const {
 	if (impl_) {
 		impl_->synchronize_completion();
 	}
-	return impl_ && impl_->y_coefficients.has_value() ? const_cast<GPUArray<int16_t>&>(*impl_->y_coefficients).get()
+	return impl_ && impl_->y_coefficients.has_value() ? const_cast<fastlanes::gpu::GPUArray<int16_t>&>(*impl_->y_coefficients).get()
 	                                                  : nullptr;
 }
 
@@ -220,12 +212,12 @@ const int16_t* JpegDctDeviceBatch::cbcr_coefficients() const {
 		impl_->synchronize_completion();
 	}
 	return impl_ && impl_->cbcr_coefficients.has_value()
-	           ? const_cast<GPUArray<int16_t>&>(*impl_->cbcr_coefficients).get()
+	           ? const_cast<fastlanes::gpu::GPUArray<int16_t>&>(*impl_->cbcr_coefficients).get()
 	                                                     : nullptr;
 }
 
 const int16_t* JpegDctDeviceBatch::device_coefficients_async() const noexcept {
-	return impl_ && impl_->coefficients.has_value() ? const_cast<GPUArray<int16_t>&>(*impl_->coefficients).get()
+	return impl_ && impl_->coefficients.has_value() ? const_cast<fastlanes::gpu::GPUArray<int16_t>&>(*impl_->coefficients).get()
 	                                                : nullptr;
 }
 
@@ -234,13 +226,13 @@ std::array<float*, 2> JpegDctDeviceBatch::transform_workspace_async() const noex
 }
 
 const int16_t* JpegDctDeviceBatch::y_coefficients_async() const noexcept {
-	return impl_ && impl_->y_coefficients.has_value() ? const_cast<GPUArray<int16_t>&>(*impl_->y_coefficients).get()
+	return impl_ && impl_->y_coefficients.has_value() ? const_cast<fastlanes::gpu::GPUArray<int16_t>&>(*impl_->y_coefficients).get()
 	                                                  : nullptr;
 }
 
 const int16_t* JpegDctDeviceBatch::cbcr_coefficients_async() const noexcept {
 	return impl_ && impl_->cbcr_coefficients.has_value()
-	           ? const_cast<GPUArray<int16_t>&>(*impl_->cbcr_coefficients).get()
+	           ? const_cast<fastlanes::gpu::GPUArray<int16_t>&>(*impl_->cbcr_coefficients).get()
 	                                                     : nullptr;
 }
 
@@ -249,7 +241,7 @@ const float* JpegDctDeviceBatch::y_float_coefficients() const {
 		impl_->synchronize_completion();
 	}
 	return impl_ && impl_->grid_output_data_type == JpegDctGridOutputDataType::kFloat32 && impl_->y_accum.has_value()
-	           ? const_cast<GPUArray<float>&>(*impl_->y_accum).get()
+	           ? const_cast<fastlanes::gpu::GPUArray<float>&>(*impl_->y_accum).get()
 	           : nullptr;
 }
 
@@ -258,19 +250,19 @@ const float* JpegDctDeviceBatch::cbcr_float_coefficients() const {
 		impl_->synchronize_completion();
 	}
 	return impl_ && impl_->grid_output_data_type == JpegDctGridOutputDataType::kFloat32 && impl_->cbcr_accum.has_value()
-	           ? const_cast<GPUArray<float>&>(*impl_->cbcr_accum).get()
+	           ? const_cast<fastlanes::gpu::GPUArray<float>&>(*impl_->cbcr_accum).get()
 	           : nullptr;
 }
 
 const float* JpegDctDeviceBatch::y_float_coefficients_async() const noexcept {
 	return impl_ && impl_->grid_output_data_type == JpegDctGridOutputDataType::kFloat32 && impl_->y_accum.has_value()
-	           ? const_cast<GPUArray<float>&>(*impl_->y_accum).get()
+	           ? const_cast<fastlanes::gpu::GPUArray<float>&>(*impl_->y_accum).get()
 	           : nullptr;
 }
 
 const float* JpegDctDeviceBatch::cbcr_float_coefficients_async() const noexcept {
 	return impl_ && impl_->grid_output_data_type == JpegDctGridOutputDataType::kFloat32 && impl_->cbcr_accum.has_value()
-	           ? const_cast<GPUArray<float>&>(*impl_->cbcr_accum).get()
+	           ? const_cast<fastlanes::gpu::GPUArray<float>&>(*impl_->cbcr_accum).get()
 	           : nullptr;
 }
 
@@ -404,9 +396,9 @@ JpegDctYcbcrDctGridShape JpegDctDeviceBatch::ycbcr_dct_grid_shape() const noexce
 namespace fastlens::jpeg::detail {
 
 struct JpegDctStagedRowgroupRead {
-	fastlens::format::Rowgroup          rowgroup;
-	fastlens::format::ZeroCopyReadTiming io_timing;
-	std::shared_ptr<fastlens::format::FlsReader> reader;
+	fastlanes::gpu::format::Rowgroup          rowgroup;
+	fastlanes::gpu::format::ZeroCopyReadTiming io_timing;
+	std::shared_ptr<fastlanes::gpu::format::FlsReader> reader;
 	std::atomic<bool>                consumed {false};
 };
 
@@ -568,18 +560,18 @@ struct JpegDctHostIoContext {
 		size_t compact_pool_capacity_contract_bytes    = 0U;
 	};
 	struct CachedReader {
-		std::shared_ptr<fastlens::format::FlsReader> reader;
+		std::shared_ptr<fastlanes::gpu::format::FlsReader> reader;
 		std::list<std::string>::iterator         lru_position;
 	};
 	struct StaticMetadataSlot {
 		std::condition_variable                                      ready;
-		std::shared_ptr<const fastlens::format::FlsReaderStaticMetadata> metadata;
+		std::shared_ptr<const fastlanes::gpu::format::FlsReaderStaticMetadata> metadata;
 		std::exception_ptr                                           error;
 		bool                                                         loading = true;
 	};
 	struct SparsePlanKey {
 		std::string           path;
-		const fastlens::format::FlsReader* reader_identity = nullptr;
+		const fastlanes::gpu::format::FlsReader* reader_identity = nullptr;
 		size_t                rowgroup_index = 0U;
 		bool                  packed_device_scatter = false;
 		bool                  envelope_policy = false;
@@ -597,7 +589,7 @@ struct JpegDctHostIoContext {
 			const auto combine = [&hash](const size_t value) {
 				hash ^= value + size_t {0x9e3779b9U} + (hash << 6U) + (hash >> 2U);
 			};
-			combine(std::hash<const fastlens::format::FlsReader*> {}(key.reader_identity));
+			combine(std::hash<const fastlanes::gpu::format::FlsReader*> {}(key.reader_identity));
 			combine(std::hash<size_t> {}(key.rowgroup_index));
 			combine(std::hash<bool> {}(key.packed_device_scatter));
 			combine(std::hash<bool> {}(key.envelope_policy));
@@ -608,18 +600,18 @@ struct JpegDctHostIoContext {
 		}
 	};
 	struct CachedSparsePlan {
-		std::shared_ptr<const fastlens::format::SparseVectorReadPlan> plan;
-		std::shared_ptr<fastlens::format::FlsReader>    reader;
+		std::shared_ptr<const fastlanes::gpu::format::SparseVectorReadPlan> plan;
+		std::shared_ptr<fastlanes::gpu::format::FlsReader>    reader;
 		std::list<SparsePlanKey>::iterator          lru_position;
 	};
-	std::shared_ptr<fastlens::format::FlsReader> reader(
+	std::shared_ptr<fastlanes::gpu::format::FlsReader> reader(
 	    const std::filesystem::path& path,
 	    const bool enable_sparse_vector_reads = true,
 	    ReaderLookupTelemetry* telemetry = nullptr) {
 		const auto lookup_begin = LookupClock::now();
 		const auto key =
 		    path.lexically_normal().string() + (enable_sparse_vector_reads ? "#sparse-vector" : "#rowgroup-only");
-		std::shared_ptr<const fastlens::format::FlsReaderStaticMetadata> static_metadata;
+		std::shared_ptr<const fastlanes::gpu::format::FlsReaderStaticMetadata> static_metadata;
 		std::shared_ptr<StaticMetadataSlot> metadata_slot;
 		bool load_static_metadata = false;
 		{
@@ -666,17 +658,17 @@ struct JpegDctHostIoContext {
 			}
 		}
 
-		fastlens::format::FlsReaderOptions reader_options;
+		fastlanes::gpu::format::FlsReaderOptions reader_options;
 		reader_options.open_vector_source = fastlens::format::open_compact_vector_source;
 		reader_options.load_column_names = false;
 		reader_options.enable_sparse_vector_reads = enable_sparse_vector_reads;
 		reader_options.build_shared_zero_copy_schema_plan = enable_sparse_vector_reads;
 		const auto descriptor_begin = LookupClock::now();
-		std::shared_ptr<fastlens::format::FlsReader> opened;
+		std::shared_ptr<fastlanes::gpu::format::FlsReader> opened;
 		try {
 			opened = load_static_metadata
-			             ? std::make_shared<fastlens::format::FlsReader>(path, reader_options)
-			             : std::make_shared<fastlens::format::FlsReader>(path, reader_options, static_metadata);
+			             ? std::make_shared<fastlanes::gpu::format::FlsReader>(path, reader_options)
+			             : std::make_shared<fastlanes::gpu::format::FlsReader>(path, reader_options, static_metadata);
 		} catch (...) {
 			if (load_static_metadata) {
 				std::lock_guard<std::mutex> lock(mutex);
@@ -903,13 +895,13 @@ struct JpegDctHostIoContext {
 		        compact_batch_pool_capacity_contract_bytes};
 	}
 
-	std::shared_ptr<const fastlens::format::SparseVectorReadPlan>
+	std::shared_ptr<const fastlanes::gpu::format::SparseVectorReadPlan>
 	sparse_plan(const std::filesystem::path&                    path,
-	    const std::shared_ptr<fastlens::format::FlsReader>& reader,
+	    const std::shared_ptr<fastlanes::gpu::format::FlsReader>& reader,
 	    const size_t rowgroup_index,
 	    std::vector<uint32_t> physical_vectors,
 	    const bool packed_device_scatter) {
-		const char* const policy = std::getenv("FASTLENS_VECTOR_BUNDLE_READ_POLICY");
+		const char* const policy = std::getenv("FLS_GPU_VECTOR_BUNDLE_READ_POLICY");
 		SparsePlanKey key {path.lexically_normal().string(),
 		                   reader.get(),
 		                   rowgroup_index,
@@ -924,7 +916,7 @@ struct JpegDctHostIoContext {
 			}
 		}
 
-		auto compiled = std::make_shared<const fastlens::format::SparseVectorReadPlan>(
+		auto compiled = std::make_shared<const fastlanes::gpu::format::SparseVectorReadPlan>(
 		    reader->compile_sparse_vector_read_plan(rowgroup_index, key.physical_vectors, packed_device_scatter));
 		std::lock_guard<std::mutex> lock(mutex);
 		if (const auto concurrent = sparse_plans.find(key); concurrent != sparse_plans.end()) {
@@ -971,8 +963,8 @@ struct JpegDctHostIoContext {
 	size_t static_metadata_peak_bytes = 0U;
 	std::list<SparsePlanKey> sparse_plan_lru;
 	std::unordered_map<SparsePlanKey, CachedSparsePlan, SparsePlanKeyHash> sparse_plans;
-	std::shared_ptr<fastlens::runtime::PinnedRowgroupBufferPool> compact_batch_pinned_pool =
-	    fastlens::runtime::PinnedRowgroupBufferPool::create(kCompactBatchPinnedPoolSlots);
+	std::shared_ptr<fastlanes::gpu::runtime::PinnedRowgroupBufferPool> compact_batch_pinned_pool =
+	    fastlanes::gpu::runtime::PinnedRowgroupBufferPool::create(kCompactBatchPinnedPoolSlots);
 	std::atomic<size_t> compact_batch_pinned_high_water_bytes {0U};
 	std::mutex              static_prewarm_mutex;
 	std::condition_variable static_prewarm_ready;
@@ -1009,7 +1001,7 @@ double elapsed_ms(const Clock::time_point start, const Clock::time_point end) {
 	return std::chrono::duration<double, std::milli>(end - start).count();
 }
 
-size_t resolve_physical_coefficient_column(const fastlens::execution::Rowgroup& rowgroup, const size_t logical_coeff_idx) {
+size_t resolve_physical_coefficient_column(const fastlanes::gpu::execution::Rowgroup& rowgroup, const size_t logical_coeff_idx) {
 	if (logical_coeff_idx >= kJpegDctCoefficientCount || logical_coeff_idx >= rowgroup.columns.size()) {
 		throw std::out_of_range("JPEG DCT selected coefficient is outside the rowgroup column range");
 	}
@@ -1037,7 +1029,7 @@ size_t resolve_physical_coefficient_column(const fastlens::execution::Rowgroup& 
 }
 
 JpegDctDeviceResolvedProjection
-resolve_projection_physical_columns(const fastlens::execution::Rowgroup&               rowgroup,
+resolve_projection_physical_columns(const fastlanes::gpu::execution::Rowgroup&               rowgroup,
                                     const std::vector<JpegDctDeviceProjectionItem>& projection_items) {
 	JpegDctDeviceResolvedProjection resolved;
 	resolved.items.reserve(projection_items.size());
@@ -1065,7 +1057,7 @@ resolve_projection_physical_columns(const fastlens::execution::Rowgroup&        
    struct DecodedRowgroupWork {
 	uint32_t                                                 shard_id       = 0;
 	uint32_t                                                 rowgroup_index = 0;
-	fastlens::execution::Rowgroup                                rowgroup {};
+	fastlanes::gpu::execution::Rowgroup                                rowgroup {};
 	std::vector<uint32_t>                                    owned_selected_vectors;
 	const std::vector<uint32_t>*                             selected_vectors = nullptr;
 	std::vector<uint32_t>                                    owned_decode_vectors;
@@ -1130,7 +1122,7 @@ resolve_projection_physical_columns(const fastlens::execution::Rowgroup&        
 
 	void reset() {
 		if (owns_rowgroup) {
-			fastlens::execution::free_rowgroup(rowgroup);
+			fastlanes::gpu::execution::free_rowgroup(rowgroup);
 			owns_rowgroup = false;
 		}
 	}
@@ -1156,7 +1148,7 @@ struct JpegDctDeviceScratchBuffer {
 			if (data != nullptr) {
 				auto* const released = std::exchange(data, nullptr);
 				capacity = 0;
-				fastlens::memory::device_free(released);
+				fastlanes::gpu::memory::device_free(released);
 			}
 		} catch (const std::exception& e) {
 			std::fprintf(stderr, "JpegDctDeviceScratchBuffer destructor: %s\n", e.what());
@@ -1165,7 +1157,7 @@ struct JpegDctDeviceScratchBuffer {
 			if (pinned_staging != nullptr) {
 				auto* const released      = std::exchange(pinned_staging, nullptr);
 				pinned_staging_capacity   = 0;
-				fastlens::memory::DevicePool::instance().release_pinned(released);
+				fastlanes::gpu::memory::release_pinned(released);
 			}
 		} catch (const std::exception& e) {
 			std::fprintf(stderr, "JpegDctDeviceScratchBuffer pinned destructor: %s\n", e.what());
@@ -1192,15 +1184,15 @@ struct JpegDctDeviceScratchBuffer {
 			if (data != nullptr) {
 				auto* const released = std::exchange(data, nullptr);
 				capacity = 0;
-				fastlens::memory::device_free(released);
+				fastlanes::gpu::memory::device_free(released);
 			}
 			const size_t alloc_count = growth_capacity(count);
 			if (alloc_count > std::numeric_limits<size_t>::max() / sizeof(T)) {
 				throw std::overflow_error("JPEG DCT scratch buffer allocation size overflow");
 			}
 			data     = stream != nullptr
-			               ? reinterpret_cast<T*>(fastlens::memory::device_malloc_on_stream(alloc_count * sizeof(T), stream))
-			               : reinterpret_cast<T*>(fastlens::memory::device_malloc(alloc_count * sizeof(T)));
+			               ? reinterpret_cast<T*>(fastlanes::gpu::memory::device_malloc_on_stream(alloc_count * sizeof(T), stream))
+			               : reinterpret_cast<T*>(fastlanes::gpu::memory::device_malloc(alloc_count * sizeof(T)));
 			capacity = alloc_count;
 			++stats.scratch_allocation_count;
 		}
@@ -1211,7 +1203,7 @@ struct JpegDctDeviceScratchBuffer {
 			return;
 		}
 		ensure_capacity(count, stream, stats);
-		fastlens::memory::device_memcpy_h2d_async(data, host, count * sizeof(T), stream);
+		fastlanes::gpu::memory::device_memcpy_h2d_async(data, host, count * sizeof(T), stream);
 		++stats.scratch_upload_count;
 	}
 
@@ -1232,14 +1224,14 @@ struct JpegDctDeviceScratchBuffer {
 			if (pinned_staging != nullptr) {
 				auto* const released    = std::exchange(pinned_staging, nullptr);
 				pinned_staging_capacity = 0;
-				fastlens::memory::DevicePool::instance().release_pinned(released);
+				fastlanes::gpu::memory::release_pinned(released);
 			}
 			const size_t alloc_count = growth_capacity(required_capacity);
 			if (alloc_count > std::numeric_limits<size_t>::max() / sizeof(T)) {
 				throw std::overflow_error("JPEG DCT pinned scratch buffer allocation size overflow");
 			}
 			pinned_staging = reinterpret_cast<T*>(
-			    fastlens::memory::DevicePool::instance().alloc_pinned(alloc_count * sizeof(T)));
+			    fastlanes::gpu::memory::alloc_pinned(alloc_count * sizeof(T)));
 			if (pinned_staging == nullptr) {
 				throw std::runtime_error("JPEG DCT persistent pinned scratch allocation returned null");
 			}
@@ -1247,7 +1239,7 @@ struct JpegDctDeviceScratchBuffer {
 		}
 		if (count != 0U) {
 			std::memcpy(pinned_staging, host, count * sizeof(T));
-			fastlens::memory::device_memcpy_pinned_h2d_async(data, pinned_staging, count * sizeof(T), stream);
+			fastlanes::gpu::memory::device_memcpy_pinned_h2d_async(data, pinned_staging, count * sizeof(T), stream);
 			++stats.scratch_upload_count;
 		}
 	}
@@ -1256,23 +1248,25 @@ struct JpegDctDeviceScratchBuffer {
 struct JpegDctDeviceScratch {
 	bool                                                                   finalize_projection_on_store = false;
 	JpegDctDeviceScratchBuffer<JpegDctOutputProjection>                    output_projection;
-	fastlens::memory::CudaStream                                               cache_hit_stream;
-	fastlens::memory::CudaEvent                                                cached_gather_start;
-	fastlens::memory::CudaEvent                                                cached_gather_done;
-	fastlens::memory::CudaEvent                                                decoded_batch_gather_done;
-	fastlens::memory::CudaStream                                               fixed_grid_round_stream;
-	fastlens::memory::CudaStream                                               transform_stream;
-	fastlens::memory::CudaEvent                                                decode_to_transform_event;
+	fastlanes::gpu::memory::CudaStream                                               cache_hit_stream;
+	fastlanes::gpu::memory::CudaEvent                                                cached_gather_start;
+	fastlanes::gpu::memory::CudaEvent                                                cached_gather_done;
+	fastlanes::gpu::memory::CudaEvent                                                decoded_batch_gather_done;
+	fastlanes::gpu::memory::CudaStream                                               fixed_grid_round_stream;
+	fastlanes::gpu::memory::CudaStream                                               transform_stream;
+	fastlanes::gpu::memory::CudaEvent                                                decode_to_transform_event;
 	// Batch-scoped dependency from output initialization to every stream that
 	// may write or finalize the grid.  The streams are non-blocking, so the
 	// legacy default-stream ordering rules cannot provide this dependency.
-	fastlens::memory::CudaEvent                                                output_initialized_event;
-	fastlens::memory::CudaEvent                                                fixed_constants_ready_event;
-	fastlens::memory::CudaEvent                                                async_decode_start_event;
-	fastlens::memory::CudaEvent                                                async_decode_done_event;
-	fastlens::memory::CudaEvent                                                planless_transform_start_event;
-	fastlens::memory::CudaEvent                                                planless_transform_done_event;
-	fastlens::runtime::ExecutionWorkset                                        decode_workset;
+	fastlanes::gpu::memory::CudaEvent                                                output_initialized_event;
+	fastlanes::gpu::memory::CudaEvent                                                fixed_constants_ready_event;
+	fastlanes::gpu::memory::CudaEvent                                                async_decode_start_event;
+	fastlanes::gpu::memory::CudaEvent                                                async_decode_done_event;
+	fastlanes::gpu::memory::CudaEvent                                                planless_transform_start_event;
+	fastlanes::gpu::memory::CudaEvent                                                planless_transform_done_event;
+	fastlanes::gpu::DecodeContext decode_context;
+	std::vector<fastlanes::gpu::RowgroupRequest> decode_requests;
+	std::optional<fastlanes::gpu::DecodedBatch> pending_decode;
 	size_t                                                                 decode_workset_capacity_plan_image_count = 0U;
 	size_t                                                                 decode_workset_output_arena_capacity_plan_bytes = 0U;
 	size_t                                                                 decode_workset_chunk_arena_capacity_plan_bytes = 0U;
@@ -1283,7 +1277,7 @@ struct JpegDctDeviceScratch {
 	JpegDctDeviceScratchBuffer<uint32_t>                                   planless_vector_remap;
 	JpegDctDeviceScratchBuffer<uint32_t>                                   planless_image_vector_bindings;
 	JpegDctDeviceScratchBuffer<uint32_t>                                   planless_active_output_blocks;
-	std::optional<GPUArray<uint8_t>>                                        rgb_samples;
+	std::optional<fastlanes::gpu::GPUArray<uint8_t>>                                        rgb_samples;
 	JpegDctDeviceScratchBuffer<JpegDctSplitDown2Block>                      split_down2_blocks;
 	JpegDctDeviceScratchBuffer<float>                                       split_down2_source;
 	JpegDctSplitDown2Plan                                                   host_split_down2;
@@ -1321,7 +1315,7 @@ struct JpegDctDeviceScratch {
 	size_t                                                                 host_planless_active_output_workset = 0U;
 	size_t                                                                 output_batch_images                 = 0;
 	size_t                                                                 output_image_count                  = 0;
-	std::vector<fastlens::memory::CudaEvent>*                                  output_ready_events = nullptr;
+	std::vector<fastlanes::gpu::memory::CudaEvent>*                                  output_ready_events = nullptr;
 	std::vector<bool>                                                      output_ready_recorded;
 	std::vector<std::vector<JpegDctOutputReadyPoint>>                      output_ready_points;
 	std::vector<std::vector<JpegDctTransformWorkRun>>                      transform_work_runs;
@@ -1346,9 +1340,9 @@ struct JpegDctDeviceScratch {
 	std::deque<std::vector<JpegDctDeviceCachedFixedTransformBatchItem>>    host_cached_fixed_transform_uploads;
 	std::vector<DecodedRowgroupWork>                                       host_pending_works;
 	JpegDctHostIoWorkerPool                                               bounded_read_workers;
-	std::shared_ptr<fastlens::runtime::PinnedRowgroupBufferPool>               rowgroup_prefetch_pinned_pool;
+	std::shared_ptr<fastlanes::gpu::runtime::PinnedRowgroupBufferPool>               rowgroup_prefetch_pinned_pool;
 	size_t                                                                 rowgroup_prefetch_pinned_pool_slots = 0;
-	std::shared_ptr<fastlens::runtime::PinnedRowgroupBufferPool>               compact_batch_pinned_pool;
+	std::shared_ptr<fastlanes::gpu::runtime::PinnedRowgroupBufferPool>               compact_batch_pinned_pool;
 	size_t                                                                 compact_batch_pinned_pool_slots = 0;
 	size_t                                                                 compact_batch_pinned_high_water_bytes = 0;
 	bool                                                                   cached_gather_in_flight             = false;
@@ -1358,7 +1352,6 @@ struct JpegDctDeviceScratch {
 	int                                                                    cuda_greatest_stream_priority       = 0;
 	bool                                                                   direct_dct_low_priority_streams     = false;
 	bool                                                                   output_initialization_pending       = false;
-	bool                                                                   decoded_batch_cleanup_pending       = false;
 	std::function<void()>                                                  decoded_batch_transient_cleanup;
 	std::shared_ptr<JpegDctDeviceTransformSubmissionGate>                  transform_submission_gate;
 	size_t                                                                 transform_blocks_per_launch         = 0;
@@ -1372,12 +1365,12 @@ struct JpegDctDeviceScratch {
 	size_t                                                                 cuda_warp_size                      = 0;
 	std::list<std::string>                                                 fls_reader_lru;
 	struct CachedFlsReaderEntry {
-		std::shared_ptr<fastlens::format::FlsReader> reader;
+		std::shared_ptr<fastlanes::gpu::format::FlsReader> reader;
 		std::list<std::string>::iterator         lru_position;
 	};
 	std::unordered_map<std::string, CachedFlsReaderEntry> fls_readers;
 
-	std::shared_ptr<fastlens::format::FlsReader> fls_reader(const std::filesystem::path& path,
+	std::shared_ptr<fastlanes::gpu::format::FlsReader> fls_reader(const std::filesystem::path& path,
 	                                                    const bool enable_sparse_vector_reads = true) {
 		const auto key =
 		    path.lexically_normal().string() + (enable_sparse_vector_reads ? "#sparse-vector" : "#rowgroup-only");
@@ -1387,12 +1380,12 @@ struct JpegDctDeviceScratch {
 			return found->second.reader;
 		}
 
-		fastlens::format::FlsReaderOptions reader_options;
+		fastlanes::gpu::format::FlsReaderOptions reader_options;
 		reader_options.open_vector_source = fastlens::format::open_compact_vector_source;
 		reader_options.load_column_names = false;
 		reader_options.enable_sparse_vector_reads = enable_sparse_vector_reads;
 		reader_options.build_shared_zero_copy_schema_plan = enable_sparse_vector_reads;
-		auto reader = std::make_shared<fastlens::format::FlsReader>(path, reader_options);
+		auto reader = std::make_shared<fastlanes::gpu::format::FlsReader>(path, reader_options);
 		constexpr size_t kFlsReaderCacheCapacity = 64U;
 		// Match the enclosing cache bound: a smaller Compact-v3-only cap makes
 		// random cross-shard batches repeatedly rebuild otherwise reusable readers.
@@ -1435,12 +1428,12 @@ struct JpegDctDeviceScratch {
 			// execution fence has joined the prior batch. Drain any exceptional
 			// tail before returning those buffers to the pinned pool.
 			if (transform_stream) {
-				fastlens::memory::sync_h2d(transform_stream.get());
+				fastlanes::gpu::memory::sync_h2d(transform_stream.get());
 			}
 			if (cached_gather_in_flight) {
 				cached_gather_done.synchronize();
 				if (cache_hit_stream) {
-					fastlens::memory::complete_h2d(cache_hit_stream.get());
+					fastlanes::gpu::memory::complete_h2d(cache_hit_stream.get());
 				}
 				cached_gather_in_flight = false;
 			}
@@ -1468,8 +1461,7 @@ struct JpegDctDeviceScratch {
 			cached_gather_items.release();
 			cached_fixed_transform_items.release();
 			decoded_gather_items.release();
-			fastlens::runtime::release_workset(
-			    decode_workset, /*preserve_resources=*/false, /*h2d_already_complete=*/false);
+			pending_decode.reset();
 		} catch (const std::exception& e) { std::fprintf(stderr, "JpegDctDeviceScratch cleanup: %s\n", e.what()); }
 		host_pending_works.clear();
 		host_bound_sources.clear();
@@ -1543,7 +1535,7 @@ struct JpegDctDeviceScratch {
 		direct_dct_stream_priority            = use_low_priority ? cuda_least_stream_priority : 0;
 		transform_blocks_per_launch           = blocks_per_launch;
 		transform_ctas_per_launch             = ctas_per_launch;
-		decode_workset.transfer.stream_priority = direct_dct_stream_priority;
+		decode_context.set_stream_priority(direct_dct_stream_priority);
 	}
 
 	int actual_stream_priority(const cudaStream_t stream) const {
@@ -1575,7 +1567,7 @@ struct JpegDctDeviceScratch {
 // can safely reuse the context even when the earlier batch remains alive and
 // the caller never invokes a synchronous accessor.
 struct JpegDctDeviceExecutionFence {
-	fastlens::memory::CudaEvent completion_event;
+	fastlanes::gpu::memory::CudaEvent completion_event;
 	std::exception_ptr      completion_error;
 	bool                    pending = false;
 
@@ -1620,22 +1612,18 @@ JpegDctDeviceScratchPtr make_jpeg_dct_device_scratch() {
 }
 
 void prepare_jpeg_dct_device_scratch_for_reuse(JpegDctDeviceScratch& scratch) {
-	if (!scratch.decoded_batch_cleanup_pending) {
+	if (!scratch.pending_decode) {
 		return;
 	}
-	if (scratch.decode_workset.transfer.compute_stream) {
-		fastlens::memory::complete_h2d(scratch.decode_workset.transfer.compute_stream.get());
-	}
 	if (scratch.transform_stream) {
-		fastlens::memory::complete_h2d(scratch.transform_stream.get());
+		fastlanes::gpu::memory::complete_h2d(scratch.transform_stream.get());
 	}
-	fastlens::runtime::release_workset(
-	    scratch.decode_workset, /*preserve_resources=*/true, /*h2d_already_complete=*/true);
+	scratch.pending_decode->release_after_wait();
+	scratch.pending_decode.reset();
 	scratch.host_pending_works.clear();
 	scratch.host_bound_sources.clear();
 	scratch.finish_decoded_batch_transient_tracking();
 	scratch.planless_transform_timing_in_flight = false;
-	scratch.decoded_batch_cleanup_pending = false;
 }
 
 void JpegDctHostIoContextDeleter::operator()(JpegDctHostIoContext* context) const noexcept {
@@ -1889,7 +1877,7 @@ void for_each_selected_coefficient(const std::vector<uint8_t>&             selec
 	}
 }
 
-void resolve_bound_coeff_columns(const fastlens::execution::Rowgroup&        rowgroup,
+void resolve_bound_coeff_columns(const fastlanes::gpu::execution::Rowgroup&        rowgroup,
                                  BoundCoeffColumns&                      bound,
                                  const std::vector<uint8_t>&             coefficients_to_bind,
                                  const JpegDctCoefficientSelectionShape& binding_selection_shape) {
@@ -1923,7 +1911,7 @@ void resolve_bound_coeff_columns(const fastlens::execution::Rowgroup&        row
 }
 
 void bind_coeff_columns_batch(const std::vector<DecodedRowgroupWork>&       works,
-                              const fastlens::runtime::ExecutionWorkset&        workset,
+                              const fastlanes::gpu::DecodedBatch&           batch,
                               const std::vector<uint8_t>&                   selected_coefficients,
                               const JpegDctCoefficientSelectionShape&       selection_shape,
                               const bool                                    use_dense_bindings,
@@ -1952,13 +1940,11 @@ void bind_coeff_columns_batch(const std::vector<DecodedRowgroupWork>&       work
 		sources[source_idx].column_sources[logical_idx] = DeviceCoeffSource::kI16;
 	};
 
-	const auto& i8_batch = workset.buffers.host_batches.template get<int8_t>();
-	for (size_t expr_idx = 0; expr_idx < i8_batch.device_exprs.size(); ++expr_idx) {
-		bind_i8(i8_batch.expr_indices[expr_idx], i8_batch.device_exprs[expr_idx].out);
+	for (const auto& column : batch.i8()) {
+		bind_i8(column.index, column.data);
 	}
-	const auto& i16_batch = workset.buffers.host_batches.template get<int16_t>();
-	for (size_t expr_idx = 0; expr_idx < i16_batch.device_exprs.size(); ++expr_idx) {
-		bind_i16(i16_batch.expr_indices[expr_idx], i16_batch.device_exprs[expr_idx].out);
+	for (const auto& column : batch.i16()) {
+		bind_i16(column.index, column.data);
 	}
 
 	for (size_t source_idx = 0; source_idx < works.size(); ++source_idx) {
@@ -1976,7 +1962,7 @@ void bind_coeff_columns_batch(const std::vector<DecodedRowgroupWork>&       work
 	}
 	execution_stats.column_binding_ms += elapsed_ms(binding_start, Clock::now());
 	execution_stats.column_binding_expression_scan_count +=
-	    i8_batch.device_exprs.size() + i16_batch.device_exprs.size();
+	    batch.i8().size() + batch.i16().size();
 	execution_stats.column_binding_rowgroup_count += works.size();
 }
 
@@ -2964,8 +2950,8 @@ void round_fixed_ycbcr_grid_outputs(float*                          y_accum,
                                     const size_t                    cbcr_count,
                                     JpegDctDeviceScratch&           scratch,
                                     JpegDctDeviceExecutionStats&    stats,
-                                    fastlens::memory::CudaEvent&        timing_start_event,
-                                    fastlens::memory::CudaEvent&        completion_event,
+                                    fastlanes::gpu::memory::CudaEvent&        timing_start_event,
+                                    fastlanes::gpu::memory::CudaEvent&        completion_event,
                                     const JpegDctGridTransformSpec& transform) {
 	constexpr unsigned kThreads     = 256;
 	const bool         float_output = transform.output_data_type == JpegDctGridOutputDataType::kFloat32;
@@ -2979,7 +2965,7 @@ void round_fixed_ycbcr_grid_outputs(float*                          y_accum,
 	const size_t       total_count       = active_y_count + active_cbcr_count;
 	const cudaStream_t stream            = scratch.stream_for_fixed_grid_rounding();
 	scratch.make_stream_wait_for_output_initialization(stream);
-	if (scratch.decoded_batch_cleanup_pending) {
+	if (scratch.pending_decode) {
 		CUDA_SAFE_CALL(cudaStreamWaitEvent(stream, scratch.decoded_batch_gather_done.get(), 0));
 	}
 	timing_start_event.create();
@@ -3084,7 +3070,7 @@ void record_runtime_policy(const JpegDctRuntimePolicyResult policy, JpegDctDevic
 }
 
 DecodedRowgroupWork
-prepare_decoded_rowgroup_work_from_materialized(fastlens::execution::Rowgroup               rowgroup,
+prepare_decoded_rowgroup_work_from_materialized(fastlanes::gpu::execution::Rowgroup               rowgroup,
                                                 uint32_t                                shard_id,
                                                 const JpegDctDeviceRowgroupPlan&        rowgroup_plan,
                                                 const std::vector<uint8_t>&             selected_coefficients,
@@ -3095,8 +3081,8 @@ prepare_decoded_rowgroup_work_from_materialized(fastlens::execution::Rowgroup   
                                                 JpegDctDeviceExecutionStats&            execution_stats);
 
 struct DecodedRowgroupReadResult {
-	fastlens::execution::Rowgroup         rowgroup {};
-	fastlens::format::ZeroCopyReadTiming io_timing {};
+	fastlanes::gpu::execution::Rowgroup         rowgroup {};
+	fastlanes::gpu::format::ZeroCopyReadTiming io_timing {};
 };
 
 class ActualTransientMemoryTracker final : public std::enable_shared_from_this<ActualTransientMemoryTracker> {
@@ -3307,17 +3293,17 @@ private:
 	size_t kernel_referenced_backing_bytes_ = 0U;
 };
 
-bool recoverable_pinned_allocation_error(const fastlens::memory::CudaError& error) noexcept {
+bool recoverable_pinned_allocation_error(const fastlanes::gpu::memory::CudaError& error) noexcept {
 	return error.code() == cudaErrorMemoryAllocation || error.code() == cudaErrorNotSupported ||
 	       error.code() == cudaErrorNoDevice || error.code() == cudaErrorInsufficientDriver ||
 	       error.code() == cudaErrorInitializationError || error.code() == cudaErrorSystemDriverMismatch;
 }
 
-fastlens::format::ZeroCopyRowgroup read_full_rowgroup_zero_copy(fastlens::format::FlsReader&          rdr,
+fastlanes::gpu::format::ZeroCopyRowgroup read_full_rowgroup_zero_copy(fastlanes::gpu::format::FlsReader&          rdr,
     const size_t             rowgroup_index,
     const bool               use_pinned_backing,
                                                             const std::vector<uint8_t>* const selected_coefficients,
-    fastlens::format::ZeroCopyReadTiming* const timing) {
+    fastlanes::gpu::format::ZeroCopyReadTiming* const timing) {
 	if (!use_pinned_backing) {
 		return selected_coefficients == nullptr
 		           ? rdr.read_rowgroup_zero_copy(rowgroup_index, timing)
@@ -3336,8 +3322,8 @@ fastlens::format::ZeroCopyRowgroup read_full_rowgroup_zero_copy(fastlens::format
 	}
 	void*        pinned_raw    = nullptr;
 	try {
-		pinned_raw = fastlens::memory::DevicePool::instance().alloc_pinned(storage_bytes);
-	} catch (const fastlens::memory::CudaError& error) {
+		pinned_raw = fastlanes::gpu::memory::alloc_pinned(storage_bytes);
+	} catch (const fastlanes::gpu::memory::CudaError& error) {
 		if (!recoverable_pinned_allocation_error(error)) {
 			throw;
 		}
@@ -3351,7 +3337,7 @@ fastlens::format::ZeroCopyRowgroup read_full_rowgroup_zero_copy(fastlens::format
 			return;
 		}
 		try {
-			fastlens::memory::DevicePool::instance().release_pinned(ptr);
+			fastlanes::gpu::memory::release_pinned(ptr);
 		} catch (const std::exception& e) {
 			std::fprintf(stderr, "JPEG DCT pinned rowgroup release failed: %s\n", e.what());
 		}
@@ -3372,14 +3358,14 @@ fastlens::format::ZeroCopyRowgroup read_full_rowgroup_zero_copy(fastlens::format
 	                                        timing);
 }
 
-DecodedRowgroupReadResult read_decoded_rowgroup(fastlens::format::FlsReader&         rdr,
+DecodedRowgroupReadResult read_decoded_rowgroup(fastlanes::gpu::format::FlsReader&         rdr,
                                                 const JpegDctDeviceRowgroupPlan& rowgroup_plan,
                                                 const std::vector<uint8_t>&               selected_coefficients,
 	                                            const unsigned                   decode_unpack_n_vectors,
 	                                            const bool                       use_pinned_backing,
-	                                            const fastlens::format::SparseVectorReadPlan* compiled_sparse_plan) {
+	                                            const fastlanes::gpu::format::SparseVectorReadPlan* compiled_sparse_plan) {
 	DecodedRowgroupReadResult result {};
-	fastlens::format::ZeroCopyRowgroup zero_copy {};
+	fastlanes::gpu::format::ZeroCopyRowgroup zero_copy {};
 	const bool can_issue_sparse_read =
 	    rowgroup_plan.has_vector_plan && rowgroup_plan.sparse_storage_read &&
 	    rowgroup_plan.runtime_policy.decision == JpegDctRuntimePolicyDecision::kSelectedVectors &&
@@ -3390,7 +3376,7 @@ DecodedRowgroupReadResult read_decoded_rowgroup(fastlens::format::FlsReader&    
 		} else {
 			auto physical_vectors = expand_selected_decode_chunks(
 			    rowgroup_plan.selected_vectors, rowgroup_plan.full_vector_count, decode_unpack_n_vectors);
-			const bool use_packed_device_scatter = std::getenv("FASTLENS_VECTOR_BUNDLE_DEVICE_SCATTER") != nullptr;
+			const bool use_packed_device_scatter = std::getenv("FLS_GPU_VECTOR_BUNDLE_DEVICE_SCATTER") != nullptr;
 			zero_copy = use_packed_device_scatter
 			                ? rdr.read_rowgroup_zero_copy_selected_vectors_packed(
 			                      rowgroup_plan.rowgroup_index, physical_vectors, &result.io_timing)
@@ -3410,7 +3396,7 @@ DecodedRowgroupReadResult read_decoded_rowgroup(fastlens::format::FlsReader&    
 	return result;
 }
 
-DecodedRowgroupReadResult take_staged_or_read_decoded_rowgroup(fastlens::format::FlsReader&         rdr,
+DecodedRowgroupReadResult take_staged_or_read_decoded_rowgroup(fastlanes::gpu::format::FlsReader&         rdr,
 	const JpegDctDeviceRowgroupPlan& rowgroup_plan,
                                                                const std::vector<uint8_t>&      selected_coefficients,
 	const unsigned                   decode_unpack_n_vectors) {
@@ -3487,7 +3473,7 @@ void compile_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDct
 	// process cache.  Rowgroup plans keep shared ownership through execution, so
 	// this remains O(touched shards + selected rowgroups) and retains nothing
 	// after the compact batch is released.
-	std::unordered_map<std::string, std::shared_ptr<fastlens::format::FlsReader>> block_major_batch_readers;
+	std::unordered_map<std::string, std::shared_ptr<fastlanes::gpu::format::FlsReader>> block_major_batch_readers;
 	const auto block_major_reader = [&](const std::filesystem::path& source_path,
 	                                    const bool                   enable_sparse_vector_reads,
 	                                    const uint32_t               source_shard_id,
@@ -3497,12 +3483,12 @@ void compile_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDct
 		if (const auto found = block_major_batch_readers.find(key); found != block_major_batch_readers.end()) {
 			return found->second;
 		}
-		fastlens::format::FlsReaderOptions reader_options;
+		fastlanes::gpu::format::FlsReaderOptions reader_options;
 		reader_options.load_column_names                  = false;
 		reader_options.enable_sparse_vector_reads         = enable_sparse_vector_reads;
 		reader_options.build_shared_zero_copy_schema_plan = enable_sparse_vector_reads;
 		if (enable_sparse_vector_reads && source_shard_id != std::numeric_limits<uint32_t>::max()) {
-			const auto recipe_path = fastlens::format::sparse_read_recipe_path(
+			const auto recipe_path = fastlanes::gpu::format::sparse_read_recipe_path(
 			    source_path.parent_path().parent_path(), source_shard_id);
 			if (std::filesystem::is_regular_file(recipe_path)) {
 				reader_options.sparse_read_recipe_path               = recipe_path;
@@ -3511,7 +3497,7 @@ void compile_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDct
 		}
 		reader_options.sparse_read_recipe_rehydrate_workers =
 		    std::max<size_t>(1U, plan.rowgroup_prefetch.workers);
-		auto opened = std::make_shared<fastlens::format::FlsReader>(source_path, reader_options);
+		auto opened = std::make_shared<fastlanes::gpu::format::FlsReader>(source_path, reader_options);
 		if (enable_sparse_vector_reads) {
 			const auto& initialization = opened->sparse_initialization_stats();
 			plan.sparse_recipe_reader_hit_count += initialization.sparse_recipe_loaded ? 1U : 0U;
@@ -3542,7 +3528,7 @@ void compile_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDct
 			batch_unpack_n_vectors = constrain_jpeg_dct_batch_unpack_n_vectors(batch_unpack_n_vectors, rowgroup);
 		}
 	}
-	const bool packed_device_scatter = std::getenv("FASTLENS_VECTOR_BUNDLE_DEVICE_SCATTER") != nullptr;
+	const bool packed_device_scatter = std::getenv("FLS_GPU_VECTOR_BUNDLE_DEVICE_SCATTER") != nullptr;
 	if (plan.bounded_io_uring_enabled != (plan.bounded_io_uring_queue_depth != 0U)) {
 		throw std::invalid_argument("bounded io_uring mode requires a positive queue depth only when enabled");
 	}
@@ -3597,7 +3583,7 @@ void compile_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDct
 	struct ReaderResolveTask {
 		const std::filesystem::path*              path = nullptr;
 		bool                                      sparse = false;
-		std::shared_ptr<fastlens::format::FlsReader> reader;
+		std::shared_ptr<fastlanes::gpu::format::FlsReader> reader;
 		JpegDctHostIoContext::ReaderLookupTelemetry telemetry;
 	};
 	std::vector<ReaderResolveTask> reader_resolve_tasks;
@@ -3792,9 +3778,9 @@ void compile_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDct
 			if (can_compile_sparse_read && !rowgroup.compiled_sparse_read_plan) {
 				auto physical_vectors = expand_selected_decode_chunks(
 				    rowgroup.selected_vectors, rowgroup.full_vector_count, batch_unpack_n_vectors);
-				std::shared_ptr<const fastlens::format::SparseVectorReadPlan> candidate;
+				std::shared_ptr<const fastlanes::gpu::format::SparseVectorReadPlan> candidate;
 				if (block_major_planless) {
-					candidate = std::make_shared<const fastlens::format::SparseVectorReadPlan>(
+					candidate = std::make_shared<const fastlanes::gpu::format::SparseVectorReadPlan>(
 					    selects_all_coefficients(plan.selected_coefficients)
 					        ? rowgroup.prepared_reader->compile_sparse_vector_read_plan(
 					              rowgroup.rowgroup_index, physical_vectors, packed_device_scatter)
@@ -3917,7 +3903,7 @@ void compile_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDct
 		JpegDctDeviceRowgroupPlan* rowgroup = nullptr;
 	};
 	std::vector<BoundedPlanRef> bounded_plan_refs;
-	std::vector<fastlens::format::SparseReadBoundedRowgroupInput> bounded_inputs;
+	std::vector<fastlanes::gpu::format::SparseReadBoundedRowgroupInput> bounded_inputs;
 	for (auto& shard : *plan.shards) {
 		for (auto& rowgroup : shard.rowgroups) {
 			if (rowgroup.read_strategy != JpegDctReadStrategy::kRunIntervalBounded) {
@@ -3925,7 +3911,7 @@ void compile_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDct
 			}
 			if (!rowgroup.compiled_sparse_read_plan ||
 			    rowgroup.compiled_sparse_read_plan->backend() !=
-			        fastlens::format::SparseVectorReadPlan::Backend::kSourceRanges) {
+			        fastlanes::gpu::format::SparseVectorReadPlan::Backend::kSourceRanges) {
 				throw std::runtime_error(
 				    "bounded selected decode requires an exact source-range sparse read plan");
 			}
@@ -3941,13 +3927,13 @@ void compile_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDct
 		}
 	}
 	if (!bounded_inputs.empty()) {
-		fastlens::format::SparseReadBoundedCoalesceOptions bounded_options;
+		fastlanes::gpu::format::SparseReadBoundedCoalesceOptions bounded_options;
 		bounded_options.whole_run_amplification_ppm    = plan.bounded_read_amplification_ppm;
 		bounded_options.per_shard_amplification_ppm    = plan.bounded_read_amplification_ppm;
 		bounded_options.per_rowgroup_amplification_ppm = plan.bounded_read_local_amplification_ppm;
 		bounded_options.max_physical_run_bytes         = plan.bounded_read_max_run_bytes;
 		const auto bounded_begin = Clock::now();
-		auto bounded = fastlens::format::coalesce_sparse_read_ranges_bounded(bounded_inputs, bounded_options);
+		auto bounded = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(bounded_inputs, bounded_options);
 		plan.sparse_bounded_coalesce_ms = elapsed_ms(bounded_begin, Clock::now());
 		if (bounded.rowgroups.size() != bounded_plan_refs.size()) {
 			throw std::logic_error("bounded selected decode result count mismatch");
@@ -3957,11 +3943,11 @@ void compile_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDct
 			    with_bounded_coalescing(
 			        bounded.rowgroups[index],
 			        plan.bounded_io_uring_enabled
-			            ? fastlens::format::SparseVectorReadPlan::SubmissionBackend::kIoUring
-			            : fastlens::format::SparseVectorReadPlan::SubmissionBackend::kSynchronousPread,
+			            ? fastlanes::gpu::format::SparseVectorReadPlan::SubmissionBackend::kIoUring
+			            : fastlanes::gpu::format::SparseVectorReadPlan::SubmissionBackend::kSynchronousPread,
 			        plan.bounded_io_uring_queue_depth);
 			bounded_plan_refs[index].rowgroup->compiled_sparse_read_plan =
-			    std::make_shared<const fastlens::format::SparseVectorReadPlan>(std::move(plan_value));
+			    std::make_shared<const fastlanes::gpu::format::SparseVectorReadPlan>(std::move(plan_value));
 		}
 		plan.bounded_exact_storage_bytes           = bounded.exact_storage_bytes;
 		plan.bounded_physical_storage_bytes        = bounded.physical_storage_bytes;
@@ -4029,10 +4015,10 @@ void stage_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDctHo
 		struct CompactReadTask {
 			JpegDctDeviceRowgroupPlan*                 rowgroup = nullptr;
 			uint32_t                                   shard_id = std::numeric_limits<uint32_t>::max();
-			std::shared_ptr<fastlens::format::FlsReader> reader;
+			std::shared_ptr<fastlanes::gpu::format::FlsReader> reader;
 		};
 		std::vector<CompactReadTask> tasks;
-		std::unordered_map<fastlens::format::FlsReader*, size_t> reader_group_indices;
+		std::unordered_map<fastlanes::gpu::format::FlsReader*, size_t> reader_group_indices;
 		std::vector<std::vector<size_t>>                     reader_groups;
 		for (auto& shard : *plan.shards) {
 			for (auto& rowgroup : shard.rowgroups) {
@@ -4082,7 +4068,7 @@ void stage_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDctHo
 		{
 			std::lock_guard<std::mutex> lock(context.compact_batch_pool_prewarm_mutex);
 			if (!context.compact_batch_pool_prewarmed) {
-				fastlens::runtime::PinnedRowgroupBufferPool::PrewarmStats prewarm;
+				fastlanes::gpu::runtime::PinnedRowgroupBufferPool::PrewarmStats prewarm;
 				if (!context.compact_batch_pool_capacity_contract_profile.empty()) {
 					// Install the CPU-derived profile at the host-I/O boundary. This keeps
 					// prepare-only planning CUDA-free while ensuring all cudaHostAlloc
@@ -4140,8 +4126,8 @@ void stage_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDctHo
 			const auto& rowgroup_indices = reader_group_rowgroup_indices[reader_group_index];
 			const auto& reader = tasks[group.front()].reader;
 			const size_t backing_bytes = reader_group_backing_bytes[reader_group_index];
-			fastlens::runtime::PinnedRowgroupBufferPool::Lease lease;
-			fastlens::runtime::PinnedRowgroupBufferPool::AcquireStats acquire_stats {};
+			fastlanes::gpu::runtime::PinnedRowgroupBufferPool::Lease lease;
+			fastlanes::gpu::runtime::PinnedRowgroupBufferPool::AcquireStats acquire_stats {};
 			if (backing_bytes != 0U &&
 			    reader_group_index < JpegDctHostIoContext::kCompactBatchPinnedPoolSlots) {
 				try {
@@ -4149,7 +4135,7 @@ void stage_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDctHo
 					    tasks[group.front()].shard_id, backing_bytes, &acquire_stats);
 					arena_stats[reader_group_index] = CompactBatchArenaStats {
 					    backing_bytes, lease.capacity, true, acquire_stats.allocated, false};
-				} catch (const fastlens::memory::CudaError& error) {
+				} catch (const fastlanes::gpu::memory::CudaError& error) {
 					if (!recoverable_pinned_allocation_error(error)) {
 						throw;
 					}
@@ -4161,8 +4147,8 @@ void stage_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDctHo
 				    CompactBatchArenaStats {backing_bytes, 0U, false, false, true};
 			}
 
-			std::vector<fastlens::format::ZeroCopyReadTiming> io_timings;
-			std::vector<fastlens::format::ZeroCopyRowgroup>   zero_copy_rowgroups;
+			std::vector<fastlanes::gpu::format::ZeroCopyReadTiming> io_timings;
+			std::vector<fastlanes::gpu::format::ZeroCopyRowgroup>   zero_copy_rowgroups;
 			const bool use_external_arena = backing_bytes == 0U || lease.data != nullptr;
 			if (selects_all_coefficients(plan.selected_coefficients) && use_external_arena) {
 				zero_copy_rowgroups = reader->read_vector_rowgroups_zero_copy_scatter_into(
@@ -4334,7 +4320,7 @@ void stage_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDctHo
 	for (const auto& task : tasks) {
 		batch_unpack_n_vectors = constrain_jpeg_dct_batch_unpack_n_vectors(batch_unpack_n_vectors, *task.rowgroup);
 	}
-	std::vector<std::shared_ptr<fastlens::format::FlsReader>> readers(tasks.size());
+	std::vector<std::shared_ptr<fastlanes::gpu::format::FlsReader>> readers(tasks.size());
 	std::vector<std::shared_ptr<JpegDctStagedRowgroupRead>> staged(tasks.size());
 	std::vector<std::exception_ptr> errors(tasks.size());
 	std::atomic<size_t> next_task {0U};
@@ -4358,7 +4344,7 @@ void stage_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDctHo
 					if (can_issue_sparse_read && !compiled_sparse_plan) {
 					auto physical_vectors = expand_selected_decode_chunks(
 					    rowgroup_plan.selected_vectors, rowgroup_plan.full_vector_count, batch_unpack_n_vectors);
-					const bool packed_device_scatter = std::getenv("FASTLENS_VECTOR_BUNDLE_DEVICE_SCATTER") != nullptr;
+					const bool packed_device_scatter = std::getenv("FLS_GPU_VECTOR_BUNDLE_DEVICE_SCATTER") != nullptr;
 						compiled_sparse_plan = context.sparse_plan(tasks[task_index].path,
 						                                                   readers[task_index],
 						                                                   rowgroup_plan.rowgroup_index,
@@ -4392,7 +4378,7 @@ void stage_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDctHo
 	plan.host_io_staging_ms       = elapsed_ms(staging_start, Clock::now());
 }
 
-void record_decoded_rowgroup_read(const fastlens::format::ZeroCopyReadTiming& io_timing,
+void record_decoded_rowgroup_read(const fastlanes::gpu::format::ZeroCopyReadTiming& io_timing,
 	                              JpegDctDeviceExecutionStats&             execution_stats,
 	                              const size_t selected_coefficient_count) {
 	if (selected_coefficient_count == 0U || selected_coefficient_count > kJpegDctCoefficientCount) {
@@ -4405,6 +4391,10 @@ void record_decoded_rowgroup_read(const fastlens::format::ZeroCopyReadTiming& io
 	execution_stats.full_compressed_payload_bytes += io_timing.full_storage_bytes;
 	execution_stats.pread_count += io_timing.pread_count;
 	execution_stats.preadv_count += io_timing.preadv_count;
+	if (execution_stats.bounded_io_uring_queue_depth != 0U && io_timing.used_bounded_gap_read &&
+	    !io_timing.used_io_uring) {
+		execution_stats.io_uring_fallback_count += io_timing.pread_count + io_timing.preadv_count;
+	}
 	execution_stats.io_uring_read_request_count += io_timing.io_uring_read_request_count;
 	execution_stats.io_uring_completion_count += io_timing.io_uring_completion_count;
 	execution_stats.io_uring_submit_syscall_count += io_timing.io_uring_submit_syscall_count;
@@ -4450,7 +4440,7 @@ void record_decoded_rowgroup_read(const fastlens::format::ZeroCopyReadTiming& io
 	}
 }
 
-DecodedRowgroupWork prepare_decoded_rowgroup_work(fastlens::format::FlsReader&                rdr,
+DecodedRowgroupWork prepare_decoded_rowgroup_work(fastlanes::gpu::format::FlsReader&                rdr,
                                                   const uint32_t                          shard_id,
                                                   const JpegDctDeviceRowgroupPlan&        rowgroup_plan,
                                                   const std::vector<uint8_t>&             selected_coefficients,
@@ -4478,7 +4468,7 @@ DecodedRowgroupWork prepare_decoded_rowgroup_work(fastlens::format::FlsReader&  
 }
 
 DecodedRowgroupWork
-prepare_decoded_rowgroup_work_from_materialized(fastlens::execution::Rowgroup               rowgroup,
+prepare_decoded_rowgroup_work_from_materialized(fastlanes::gpu::execution::Rowgroup               rowgroup,
                                                 const uint32_t                          shard_id,
                                                 const JpegDctDeviceRowgroupPlan&        rowgroup_plan,
                                                 const std::vector<uint8_t>&             selected_coefficients,
@@ -4495,56 +4485,34 @@ prepare_decoded_rowgroup_work_from_materialized(fastlens::execution::Rowgroup   
 	work.logical_rowgroup_n_vecs =
 	    work.rowgroup.source_n_vecs != 0 ? work.rowgroup.source_n_vecs : work.rowgroup.n_vecs;
 	work.owns_rowgroup  = true;
-	// JPEG's projection/selected-vector path appends columns directly instead
-	// of using append_expressions(), so resolve external dictionaries here.
-	// This keeps DICTREF strictly host-side and guarantees that cache misses,
-	// selected-vector decodes, and full-rowgroup decodes all upload local plans.
-	{
-		std::vector<fastlens::expression::Expression> expressions;
-		if (work.rowgroup.materialized_column_indices.empty()) {
-			expressions = fastlens::expression::assemble(work.rowgroup);
-		} else {
-			// A coefficient-range read deliberately leaves non-selected columns
-			// unmaterialized while preserving their physical indices. DICTREF
-			// resolution still needs an index-addressable expression vector, but
-			// must not validate or inspect those unmaterialized placeholders.
-			expressions.reserve(work.rowgroup.columns.size());
-			for (auto& column : work.rowgroup.columns) {
-				expressions.push_back(fastlens::expression::Expression {&column});
-			}
-		}
-		fastlens::execution::resolve_dict_refs(expressions);
-	}
+	fastlanes::gpu::resolve_dependencies(work.rowgroup);
 	if (work.rowgroup.columns.size() < 64) {
 		throw std::runtime_error("JPEG DCT FLS rowgroup has fewer than 64 coefficient columns");
 	}
 
-	fastlens::execution::ExecutionConfig cfg;
-	cfg.write_out                                    = true;
-	cfg.unpack_n_vectors                             = std::max(1U, decode_unpack_n_vectors);
-	work.decode_unpack_n_vectors                     = cfg.unpack_n_vectors;
+	work.decode_unpack_n_vectors = std::max(1U, decode_unpack_n_vectors);
 	size_t                     selected_vector_count = 0;
 	JpegDctRuntimePolicyResult policy {};
 	const bool                 can_reuse_vector_plan = rowgroup_plan.has_vector_plan &&
 	                                   rowgroup_plan.full_vector_count == work.logical_rowgroup_n_vecs &&
-	                                   cfg.unpack_n_vectors == kJpegDctDeviceUnpackNVectors;
+	                                   work.decode_unpack_n_vectors == kJpegDctDeviceUnpackNVectors;
 	if (can_reuse_vector_plan) {
 		work.selected_vectors = &rowgroup_plan.selected_vectors;
 		selected_vector_count = rowgroup_plan.selected_vector_count;
 		policy                = rowgroup_plan.runtime_policy;
 	} else {
 		work.owned_selected_vectors =
-		    selected_decode_vectors(rowgroup_plan.items, work.rowgroup.n_vecs, cfg.unpack_n_vectors);
+		    selected_decode_vectors(rowgroup_plan.items, work.rowgroup.n_vecs, work.decode_unpack_n_vectors);
 		work.selected_vectors = &work.owned_selected_vectors;
 		const bool selected_chunks_fit =
-		    selected_decode_chunks_fit(*work.selected_vectors, work.rowgroup.n_vecs, cfg.unpack_n_vectors);
+		    selected_decode_chunks_fit(*work.selected_vectors, work.rowgroup.n_vecs, work.decode_unpack_n_vectors);
 		selected_vector_count =
-		    selected_decode_vector_count(*work.selected_vectors, work.rowgroup.n_vecs, cfg.unpack_n_vectors);
+		    selected_decode_vector_count(*work.selected_vectors, work.rowgroup.n_vecs, work.decode_unpack_n_vectors);
 		policy = choose_jpeg_dct_runtime_policy(selected_vector_count, work.rowgroup.n_vecs, selected_chunks_fit);
 	}
 	record_runtime_policy(policy, execution_stats);
 	work.decodes_full_rowgroup = policy.decision == JpegDctRuntimePolicyDecision::kFullRowgroup;
-	if (work.decodes_full_rowgroup && work.rowgroup.n_vecs % cfg.unpack_n_vectors != 0U) {
+	if (work.decodes_full_rowgroup && work.rowgroup.n_vecs % work.decode_unpack_n_vectors != 0U) {
 		throw std::runtime_error("JPEG DCT batch unpack width is incompatible with a full rowgroup");
 	}
 	if (work.decodes_full_rowgroup) {
@@ -4553,7 +4521,7 @@ prepare_decoded_rowgroup_work_from_materialized(fastlens::execution::Rowgroup   
 		work.gather_items = &rowgroup_plan.selected_gather_items;
 	} else {
 		work.owned_gather_items =
-		    remap_items_to_selected_vectors(rowgroup_plan.items, *work.selected_vectors, cfg.unpack_n_vectors);
+		    remap_items_to_selected_vectors(rowgroup_plan.items, *work.selected_vectors, work.decode_unpack_n_vectors);
 		work.gather_items = &work.owned_gather_items;
 	}
 	if (rowgroup_plan.image_major_planless) {
@@ -4572,7 +4540,7 @@ prepare_decoded_rowgroup_work_from_materialized(fastlens::execution::Rowgroup   
 			work.fixed_transform_items = &rowgroup_plan.selected_fixed_transform_items;
 		} else {
 			work.owned_fixed_transform_items = remap_fixed_transform_items_to_selected_vectors(
-			    rowgroup_plan.fixed_transform_items, *work.selected_vectors, cfg.unpack_n_vectors);
+			    rowgroup_plan.fixed_transform_items, *work.selected_vectors, work.decode_unpack_n_vectors);
 			work.fixed_transform_items = &work.owned_fixed_transform_items;
 		}
 	} else if (!force_projection) {
@@ -4585,7 +4553,7 @@ prepare_decoded_rowgroup_work_from_materialized(fastlens::execution::Rowgroup   
 			logical_projection_items = &rowgroup_plan.selected_projection_items;
 		} else {
 			work.owned_projection_items = remap_projection_items_to_selected_vectors(
-			    rowgroup_plan.projection_items, *work.selected_vectors, cfg.unpack_n_vectors);
+			    rowgroup_plan.projection_items, *work.selected_vectors, work.decode_unpack_n_vectors);
 			logical_projection_items = &work.owned_projection_items;
 		}
 		if (logical_projection_items == nullptr || logical_projection_items->empty()) {
@@ -4601,13 +4569,13 @@ prepare_decoded_rowgroup_work_from_materialized(fastlens::execution::Rowgroup   
 	execution_stats.selected_vector_count += actual_selected_vector_count;
 	if (!work.decodes_full_rowgroup && work.rowgroup.packed_device_payload != nullptr &&
 	    std::getenv("FASTLENS_VECTOR_BUNDLE_COMPACT_SELECTED") != nullptr) {
-		fastlens::runtime::compact_selected_vectors(work.rowgroup, *work.selected_vectors);
+		fastlanes::gpu::runtime::compact_selected_vectors(work.rowgroup, *work.selected_vectors);
 		work.owned_decode_vectors.resize(work.rowgroup.n_vecs);
 		std::iota(work.owned_decode_vectors.begin(), work.owned_decode_vectors.end(), uint32_t {0});
 		work.decode_vectors = &work.owned_decode_vectors;
 	}
 	if (work.rowgroup.source_n_vecs != 0) {
-		if (!can_reuse_vector_plan || work.decodes_full_rowgroup || cfg.unpack_n_vectors != 1)
+		if (!can_reuse_vector_plan || work.decodes_full_rowgroup || work.decode_unpack_n_vectors != 1)
 			throw std::logic_error("compact read requires the selected-vector decode plan");
 		work.owned_decode_vectors.resize(work.rowgroup.n_vecs);
 		std::iota(work.owned_decode_vectors.begin(), work.owned_decode_vectors.end(), uint32_t {0});
@@ -4638,7 +4606,7 @@ void finish_cached_gather_after_wait(JpegDctDeviceScratch& scratch, JpegDctDevic
 		execution_stats.gather_ms += elapsed_ms;
 	}
 	if (scratch.cache_hit_stream) {
-		fastlens::memory::complete_h2d(scratch.cache_hit_stream.get());
+		fastlanes::gpu::memory::complete_h2d(scratch.cache_hit_stream.get());
 	}
 	scratch.host_cached_gather_uploads.clear();
 	scratch.host_cached_fixed_transform_uploads.clear();
@@ -4669,29 +4637,6 @@ void make_stream_wait_for_cached_gather(cudaStream_t                 stream,
 	}
 	CUDA_SAFE_CALL(cudaStreamWaitEvent(stream, scratch.cached_gather_done.get(), 0));
 	++execution_stats.cached_gather_event_handoff_count;
-}
-
-void finish_workset_run_after_stream_tail_wait(fastlens::runtime::AsyncWorksetRun& run) {
-	if (!run.active) {
-		return;
-	}
-	if (run.queued != nullptr && run.start != nullptr) {
-		run.pre_kernel_event_ms = static_cast<double>(run.start->elapsed_since(*run.queued));
-	}
-	if (run.start != nullptr && run.stop != nullptr) {
-		run.elapsed_ms = static_cast<double>(run.stop->elapsed_since(*run.start));
-	}
-	run.queued = nullptr;
-	run.start  = nullptr;
-	run.stop   = nullptr;
-	run.active = false;
-}
-
-void release_completed_workset(fastlens::runtime::ExecutionWorkset&      workset,
-                               fastlens::runtime::ExecutionWorksetGuard& guard,
-                               const bool                            preserve_resources) {
-	fastlens::runtime::release_workset(workset, preserve_resources, true);
-	guard.dismiss();
 }
 
 void execute_decoded_rowgroup_batch(std::vector<DecodedRowgroupWork>&       works,
@@ -4733,52 +4678,27 @@ void execute_decoded_rowgroup_batch(std::vector<DecodedRowgroupWork>&       work
 		transient_tracker->set_kernel_referenced_backing(kernel_referenced_backing_bytes);
 	}
 
-	fastlens::execution::ExecutionConfig cfg;
-	cfg.write_out        = true;
-	cfg.unpack_n_vectors = works.front().decode_unpack_n_vectors;
-	for (const auto& work : works) {
-		if (work.decode_unpack_n_vectors != cfg.unpack_n_vectors) {
+	const auto unpack_width = works.front().decode_unpack_n_vectors;
+	auto& requests = scratch.decode_requests;
+	requests.clear();
+	requests.reserve(works.size());
+	for (auto& work : works) {
+		if (work.decode_unpack_n_vectors != unpack_width) {
 			throw std::runtime_error("JPEG DCT decode batch mixed incompatible unpack widths");
 		}
+		work.expr_index_base = requests.size() * kJpegDctCoefficientCount;
+		const auto* vectors = work.decodes_full_rowgroup
+		    ? nullptr : (work.decode_vectors ? work.decode_vectors : work.selected_vectors);
+		requests.push_back({work.rowgroup, work.expr_index_base, work.active_physical_coefficients, vectors});
 	}
-	auto&                                workset = scratch.decode_workset;
-	fastlens::runtime::ExecutionWorksetGuard guard(workset);
-	workset.outputs.minimum_capacity_bytes = scratch.decode_workset_output_arena_capacity_plan_bytes;
-	const auto                           build_start = Clock::now();
-	fastlens::runtime::reserve_batch_expr_storage(workset, works.size() * kJpegDctCoefficientCount);
-	workset.buffers.pending_device_scatters.reserve(works.size());
-	size_t packed_scatter_range_count = 0U;
-	for (const auto& work : works) {
-		if (work.rowgroup.packed_device_payload) {
-			packed_scatter_range_count += work.rowgroup.packed_device_payload->ranges.size();
-		}
-	}
-	workset.buffers.device_scatter_copies.reserve(packed_scatter_range_count);
-	for (size_t idx = 0; idx < works.size(); ++idx) {
-		auto& work                          = works[idx];
-		work.expr_index_base                = idx * 64U;
-		const auto physical_selection_shape = classify_coefficient_selection(work.active_physical_coefficients);
-		append_jpeg_rowgroup_columns(
-		    workset,
-		                             work.rowgroup,
-		                             cfg,
-		                             work.expr_index_base,
-		                             work.active_physical_coefficients,
-		                             physical_selection_shape,
-		                             work.decodes_full_rowgroup
-		                                 ? nullptr
-		                                 : (work.decode_vectors != nullptr ? work.decode_vectors : work.selected_vectors));
-	}
-	if (workset.buffers.chunk_arena != nullptr) {
-		workset.buffers.chunk_arena->set_minimum_capacity_bytes(
-		    scratch.decode_workset_chunk_arena_capacity_plan_bytes);
-	}
-	const auto build_end = Clock::now();
-	execution_stats.workset_build_ms += elapsed_ms(build_start, build_end);
-	const auto upload_start     = Clock::now();
-	const auto upload_breakdown = fastlens::runtime::upload_workset(workset, cfg);
-	const auto upload_end       = Clock::now();
-	execution_stats.workset_upload_ms += elapsed_ms(upload_start, upload_end);
+	auto batch = scratch.decode_context.decode_async(requests, {
+	    unpack_width,
+	    scratch.decode_workset_output_arena_capacity_plan_bytes,
+	    scratch.decode_workset_chunk_arena_capacity_plan_bytes});
+	const auto& metrics = batch.metrics();
+	const auto& upload_breakdown = metrics.upload;
+	execution_stats.workset_build_ms += metrics.build_ms;
+	execution_stats.workset_upload_ms += metrics.upload_ms;
 	execution_stats.workset_upload_prep_ms += upload_breakdown.prep_ms;
 	execution_stats.workset_upload_arena_ms += upload_breakdown.arena_upload_ms;
 	execution_stats.workset_upload_arena_pack_ms += upload_breakdown.arena_pack_ms;
@@ -4824,13 +4744,11 @@ void execute_decoded_rowgroup_batch(std::vector<DecodedRowgroupWork>&       work
 	}
 	++execution_stats.workset_count;
 	++execution_stats.workset_upload_count;
-	size_t launches = 0;
-	auto   run      = fastlens::runtime::run_workset_async(workset, 1, cfg, nullptr, &launches);
-	execution_stats.decode_kernel_launch_count += launches;
-	if (fastlens::runtime::use_async_h2d() && workset.transfer.h2d_stream && workset.transfer.h2d_ready_event) {
+	execution_stats.decode_kernel_launch_count += metrics.launches;
+	if (metrics.async_upload) {
 		++execution_stats.copy_to_decode_event_handoff_count;
 	}
-	const cudaStream_t decode_stream = run.stream;
+	const cudaStream_t decode_stream = batch.stream();
 
 	auto& sources = scratch.host_bound_sources;
 	const bool materializes_dense_cache =
@@ -4850,15 +4768,11 @@ void execute_decoded_rowgroup_batch(std::vector<DecodedRowgroupWork>&       work
 	}
 	const bool batch_has_fixed_transform = batch_has_expanded_fixed_transform || batch_has_planless_fixed_transform;
 	if (async_completion && (!batch_has_planless_fixed_transform || cache != nullptr ||
-	                         scratch.decoded_batch_cleanup_pending)) {
+	                         scratch.pending_decode)) {
 		throw std::runtime_error("asynchronous JPEG DCT completion requires one uncached planless workset");
 	}
-	if (async_completion && run.start != nullptr && run.stop != nullptr) {
-		scratch.async_decode_start_event = std::move(*run.start);
-		scratch.async_decode_done_event  = std::move(*run.stop);
-		run.start  = nullptr;
-		run.stop   = nullptr;
-		run.active = false;
+	if (async_completion) {
+		batch.take_timing_events(scratch.async_decode_start_event, scratch.async_decode_done_event);
 	}
 	cudaStream_t materialize_stream = decode_stream;
 	if (batch_has_fixed_transform) {
@@ -4872,7 +4786,7 @@ void execute_decoded_rowgroup_batch(std::vector<DecodedRowgroupWork>&       work
 	make_stream_wait_for_cached_gather(materialize_stream, scratch, execution_stats);
 	const bool use_dense_bindings        = materializes_dense_cache || uses_decoded_gather || batch_has_fixed_transform;
 	bind_coeff_columns_batch(works,
-	                         workset,
+	                         batch,
 	                         selected_coefficients,
 	                         selection_shape,
 	                         use_dense_bindings,
@@ -4954,8 +4868,7 @@ void execute_decoded_rowgroup_batch(std::vector<DecodedRowgroupWork>&       work
 			// kernel-referenced backing accounted until its asynchronous tail is joined.
 			transient_scope.tracker.reset();
 		}
-		guard.dismiss();
-		scratch.decoded_batch_cleanup_pending = true;
+		scratch.pending_decode.emplace(std::move(batch));
 		return;
 	}
 
@@ -4969,15 +4882,12 @@ void execute_decoded_rowgroup_batch(std::vector<DecodedRowgroupWork>&       work
 		    scratch.planless_transform_done_event.elapsed_since(scratch.planless_transform_start_event));
 		scratch.planless_transform_timing_in_flight = false;
 	}
-	if (decode_stream != nullptr) {
-		fastlens::memory::complete_h2d(decode_stream);
-	}
 	if (materialize_stream != nullptr && materialize_stream != decode_stream) {
-		fastlens::memory::complete_h2d(materialize_stream);
+		fastlanes::gpu::memory::complete_h2d(materialize_stream);
 	}
 	finish_cached_gather_after_wait(scratch, execution_stats);
-	if (run.stop != nullptr) {
-		const auto elapsed_ms = static_cast<double>(scratch.decoded_batch_gather_done.elapsed_since(*run.stop));
+	if (const auto* ready = batch.ready_event()) {
+		const auto elapsed_ms = static_cast<double>(scratch.decoded_batch_gather_done.elapsed_since(*ready));
 		if (uses_decoded_gather) {
 			execution_stats.decoded_gather_ms += elapsed_ms;
 			execution_stats.gather_ms += elapsed_ms;
@@ -4988,8 +4898,7 @@ void execute_decoded_rowgroup_batch(std::vector<DecodedRowgroupWork>&       work
 			execution_stats.projection_ms += elapsed_ms;
 		}
 	}
-	finish_workset_run_after_stream_tail_wait(run);
-	execution_stats.decode_ms += run.elapsed_ms;
+	execution_stats.decode_ms += batch.elapsed_ms_after_wait();
 
 	if (cache != nullptr && cache->capacity > 0) {
 		for (auto& work : works) {
@@ -4997,7 +4906,7 @@ void execute_decoded_rowgroup_batch(std::vector<DecodedRowgroupWork>&       work
 		}
 	}
 	works.clear();
-	release_completed_workset(workset, guard, /*preserve_resources=*/true);
+	batch.release_after_wait();
 }
 
 void execute_cached_rowgroup_hits(const std::vector<JpegDctDeviceCachedGatherBatchItem>& items,
@@ -5642,7 +5551,7 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 		    return miss.rowgroup == nullptr || miss.fls_path == nullptr || miss.rowgroup->staged_read != nullptr;
 	    });
 	if (!bounded_read_chunks.empty()) {
-		std::vector<std::shared_ptr<fastlens::format::FlsReader>> readers;
+		std::vector<std::shared_ptr<fastlanes::gpu::format::FlsReader>> readers;
 		readers.reserve(misses.size());
 		for (const auto& miss : misses) {
 			if (miss.rowgroup == nullptr || miss.fls_path == nullptr ||
@@ -5664,8 +5573,8 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 				const auto& rowgroup   = *misses[miss_index].rowgroup;
 				const auto* plan       = rowgroup.compiled_sparse_read_plan.get();
 				size_t      end        = local + 1;
-				if (plan && plan->backend() == fastlens::format::SparseVectorReadPlan::Backend::kBoundedSourceRanges &&
-				    plan->submission_backend() == fastlens::format::SparseVectorReadPlan::SubmissionBackend::kIoUring) {
+				if (plan && plan->backend() == fastlanes::gpu::format::SparseVectorReadPlan::Backend::kBoundedSourceRanges &&
+				    plan->submission_backend() == fastlanes::gpu::format::SparseVectorReadPlan::SubmissionBackend::kIoUring) {
 					while (end < limit) {
 						const auto  next      = chunk.begin + end;
 						const auto* next_plan = misses[next].rowgroup->compiled_sparse_read_plan.get();
@@ -5681,12 +5590,12 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 					results[local] = take_staged_or_read_decoded_rowgroup(*readers[miss_index], rowgroup,
 					                                                     selected_coefficients, batch_unpack_n_vectors);
 				} else if (end - local > 1 ||
-				    (plan && plan->backend() == fastlens::format::SparseVectorReadPlan::Backend::kBoundedSourceRanges &&
-				     plan->submission_backend() == fastlens::format::SparseVectorReadPlan::SubmissionBackend::kIoUring)) {
-					std::vector<const fastlens::format::SparseVectorReadPlan*> plans;
+				    (plan && plan->backend() == fastlanes::gpu::format::SparseVectorReadPlan::Backend::kBoundedSourceRanges &&
+				     plan->submission_backend() == fastlanes::gpu::format::SparseVectorReadPlan::SubmissionBackend::kIoUring)) {
+					std::vector<const fastlanes::gpu::format::SparseVectorReadPlan*> plans;
 					for (size_t i = local; i < end; ++i)
 						plans.push_back(misses[chunk.begin + i].rowgroup->compiled_sparse_read_plan.get());
-					std::vector<fastlens::format::ZeroCopyReadTiming> timings;
+					std::vector<fastlanes::gpu::format::ZeroCopyReadTiming> timings;
 					auto views = batch_unpack_n_vectors == 1 && selects_all_coefficients(selected_coefficients)
 					                 ? readers[miss_index]->read_rowgroups_zero_copy_compact(plans, timings)
 					                 : readers[miss_index]->read_rowgroups_zero_copy_compiled(plans, timings);
@@ -5802,9 +5711,9 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 		}
 	} else if (use_compact_batch_read) {
 		const auto                                            compact_read_start = Clock::now();
-		std::vector<std::shared_ptr<fastlens::format::FlsReader>> readers;
+		std::vector<std::shared_ptr<fastlanes::gpu::format::FlsReader>> readers;
 		readers.reserve(misses.size());
-		std::unordered_map<fastlens::format::FlsReader*, size_t> reader_group_indices;
+		std::unordered_map<fastlanes::gpu::format::FlsReader*, size_t> reader_group_indices;
 		std::vector<std::vector<size_t>>                     reader_groups;
 		for (size_t miss_index = 0U; miss_index < misses.size(); ++miss_index) {
 			const auto miss = misses[miss_index];
@@ -5839,7 +5748,7 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 			if (!scratch.compact_batch_pinned_pool ||
 			    scratch.compact_batch_pinned_pool_slots < compact_pool_slots) {
 				scratch.compact_batch_pinned_pool =
-				    fastlens::runtime::PinnedRowgroupBufferPool::create(compact_pool_slots);
+				    fastlanes::gpu::runtime::PinnedRowgroupBufferPool::create(compact_pool_slots);
 				scratch.compact_batch_pinned_pool_slots = compact_pool_slots;
 			}
 			const auto read_group = [&](const size_t reader_group_index) {
@@ -5852,15 +5761,15 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 				}
 				const size_t backing_bytes =
 				    readers[group.front()]->batch_backing_bytes(rowgroup_indices);
-				fastlens::runtime::PinnedRowgroupBufferPool::Lease lease;
-				fastlens::runtime::PinnedRowgroupBufferPool::AcquireStats acquire_stats {};
+				fastlanes::gpu::runtime::PinnedRowgroupBufferPool::Lease lease;
+				fastlanes::gpu::runtime::PinnedRowgroupBufferPool::AcquireStats acquire_stats {};
 				if (backing_bytes != 0U) {
 					try {
 						lease = scratch.compact_batch_pinned_pool->acquire_for_owner(
 						    misses[group.front()].shard_id, backing_bytes, &acquire_stats);
 						arena_stats[reader_group_index] = CompactBatchArenaStats {
 						    backing_bytes, lease.capacity, true, acquire_stats.allocated, false};
-					} catch (const fastlens::memory::CudaError& error) {
+					} catch (const fastlanes::gpu::memory::CudaError& error) {
 						if (!recoverable_pinned_allocation_error(error)) {
 							throw;
 						}
@@ -5868,8 +5777,8 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 						    CompactBatchArenaStats {backing_bytes, 0U, false, false, true};
 					}
 				}
-				std::vector<fastlens::format::ZeroCopyReadTiming> io_timings;
-				std::vector<fastlens::format::ZeroCopyRowgroup>   zero_copy_rowgroups;
+				std::vector<fastlanes::gpu::format::ZeroCopyReadTiming> io_timings;
+				std::vector<fastlanes::gpu::format::ZeroCopyRowgroup>   zero_copy_rowgroups;
 				const bool use_external_arena = backing_bytes == 0U || lease.data != nullptr;
 				if (selects_all_coefficients(selected_coefficients) && use_external_arena) {
 					zero_copy_rowgroups = readers[group.front()]->read_vector_rowgroups_zero_copy_scatter_into(
@@ -6010,7 +5919,7 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 	} else if (read_worker_count <= 1U) {
 		uint32_t                                 current_shard_id            = std::numeric_limits<uint32_t>::max();
 		bool                                     current_sparse_vector_reads = false;
-		std::shared_ptr<fastlens::format::FlsReader> rdr;
+		std::shared_ptr<fastlanes::gpu::format::FlsReader> rdr;
 		for (const auto miss : misses) {
 			if (miss.rowgroup == nullptr || miss.fls_path == nullptr ||
 			    miss.shard_id == std::numeric_limits<uint32_t>::max()) {
@@ -6040,7 +5949,7 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 			append_pending(std::move(work), miss.rowgroup->estimated_workset_resident_bytes);
 		}
 	} else {
-		std::vector<std::shared_ptr<fastlens::format::FlsReader>> readers;
+		std::vector<std::shared_ptr<fastlanes::gpu::format::FlsReader>> readers;
 		readers.reserve(misses.size());
 		for (const auto miss : misses) {
 			if (miss.rowgroup == nullptr || miss.fls_path == nullptr ||
@@ -6165,7 +6074,7 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 	    actual_transient.total_allocated_high_water_bytes <= 512U * 1024U * 1024U;
 }
 
-void execute_shard_plan(const std::shared_ptr<fastlens::format::FlsReader>&  rdr,
+void execute_shard_plan(const std::shared_ptr<fastlanes::gpu::format::FlsReader>&  rdr,
                         const JpegDctDeviceShardPlan&                    shard,
 	                    const std::vector<uint32_t>*                     fixed_transform_item_order,
 	                    const std::vector<uint32_t>*                     fixed_transform_group_offsets,
@@ -6225,7 +6134,7 @@ void execute_shard_plan(const std::shared_ptr<fastlens::format::FlsReader>&  rdr
 			}
 		}
 	}
-	std::unique_ptr<fastlens::runtime::RowgroupPrefetchQueue> prefetch_queue;
+	std::unique_ptr<fastlanes::gpu::runtime::RowgroupPrefetchQueue> prefetch_queue;
 	if (prefetch_plan.enabled) {
 		const size_t scheduled_rowgroups  = prefetch_plan.rowgroup_indices.size();
 		const auto   prefetch_queue_start = Clock::now();
@@ -6235,11 +6144,11 @@ void execute_shard_plan(const std::shared_ptr<fastlens::format::FlsReader>&  rdr
 		const size_t pinned_pool_slots = effective_decode_batch_rowgroups + rowgroup_prefetch.depth +
 		                                 std::max<size_t>(1U, rowgroup_prefetch.workers);
 		if (!scratch.rowgroup_prefetch_pinned_pool || scratch.rowgroup_prefetch_pinned_pool_slots < pinned_pool_slots) {
-			scratch.rowgroup_prefetch_pinned_pool = fastlens::runtime::PinnedRowgroupBufferPool::create(pinned_pool_slots);
+			scratch.rowgroup_prefetch_pinned_pool = fastlanes::gpu::runtime::PinnedRowgroupBufferPool::create(pinned_pool_slots);
 			scratch.rowgroup_prefetch_pinned_pool_slots = pinned_pool_slots;
 		}
 		prefetch_queue =
-		    std::make_unique<fastlens::runtime::RowgroupPrefetchQueue>(rdr,
+		    std::make_unique<fastlanes::gpu::runtime::RowgroupPrefetchQueue>(rdr,
 		    std::move(prefetch_plan.rowgroup_indices),
 		    rowgroup_prefetch.depth,
 		    rowgroup_prefetch.workers,
@@ -6317,7 +6226,7 @@ void execute_shard_plan(const std::shared_ptr<fastlens::format::FlsReader>&  rdr
 	                                         const bool                       consumed_as_hit = false) {
 		auto result = prefetch_queue->pop();
 		if (result.rowgroup_index != rowgroup_plan.rowgroup_index) {
-			fastlens::execution::free_rowgroup(result.rowgroup);
+			fastlanes::gpu::execution::free_rowgroup(result.rowgroup);
 			throw std::runtime_error("JPEG DCT rowgroup prefetch queue returned an unexpected rowgroup");
 		}
 		execution_stats.prefetch_rowgroup_read_ms += result.timing.read_ms;
@@ -6411,7 +6320,7 @@ void execute_shard_plan(const std::shared_ptr<fastlens::format::FlsReader>&  rdr
 					}
 					if (prefetch_plan.use_prefetch_for_position[rowgroup_pos]) {
 						auto rowgroup = pop_prefetched_rowgroup(rowgroup_plan, /*consumed_as_hit=*/true);
-						fastlens::execution::free_rowgroup(rowgroup);
+						fastlanes::gpu::execution::free_rowgroup(rowgroup);
 						++execution_stats.prefetch_consumed_as_hit_count;
 					}
 					continue;
@@ -6467,94 +6376,6 @@ void stage_jpeg_dct_device_batch_io(JpegDctDeviceBatchPlan& plan, JpegDctHostIoC
 
 void compile_jpeg_dct_device_batch_io(JpegDctDeviceBatchPlan& plan, JpegDctHostIoContext& context) {
 	compile_jpeg_dct_device_batch_io_impl(plan, context);
-}
-
-void append_jpeg_rowgroup_columns(fastlens::runtime::ExecutionWorkset&        workset,
-                                  const fastlens::execution::Rowgroup&        rowgroup,
-                                  const fastlens::execution::ExecutionConfig& cfg,
-                                  const size_t                            expr_index_base,
-                                  const std::vector<uint8_t>&             selected_coefficients,
-                                  const std::vector<uint32_t>*            selected_vectors) {
-	append_jpeg_rowgroup_columns(workset,
-	                             rowgroup,
-	                             cfg,
-	                             expr_index_base,
-	                             selected_coefficients,
-	                             classify_coefficient_selection(selected_coefficients),
-	                             selected_vectors);
-}
-
-void append_jpeg_rowgroup_columns(fastlens::runtime::ExecutionWorkset&        workset,
-                                  const fastlens::execution::Rowgroup&        rowgroup,
-                                  const fastlens::execution::ExecutionConfig& cfg,
-                                  const size_t                            expr_index_base,
-                                  const std::vector<uint8_t>&             selected_coefficients,
-                                  const JpegDctCoefficientSelectionShape& selection_shape,
-                                  const std::vector<uint32_t>*            selected_vectors) {
-	workset.outputs.required = workset.outputs.required || cfg.write_out;
-	fastlens::runtime::begin_workset_chunk_arena(workset, rowgroup.columns.size());
-	auto* active_chunk_arena = workset.buffers.chunk_arena.get();
-	fastlens::runtime::append_packed_rowgroup_device_scatter(workset, rowgroup, *active_chunk_arena);
-
-	const void* last_backing_base  = nullptr;
-	size_t      last_backing_bytes = 0;
-	const auto append_coefficient = [&](const size_t coeff_idx) {
-		const auto& column = rowgroup.columns[coeff_idx];
-		if (column.skip_decompress) {
-			return;
-		}
-		if (fastlens::runtime::has_pinned_backing(column) &&
-		    (column.backing_base != last_backing_base || column.backing_bytes != last_backing_bytes)) {
-			active_chunk_arena->register_backing(column.backing_base, column.backing_bytes);
-			last_backing_base  = column.backing_base;
-			last_backing_bytes = column.backing_bytes;
-		}
-		const uint32_t selected_vector_width = std::max(1U, cfg.unpack_n_vectors);
-		fastlens::runtime::append_column_to_workset(workset,
-		                                        column,
-		                                        cfg,
-		                                        expr_index_base + coeff_idx,
-		                                        *active_chunk_arena,
-		                                        nullptr,
-		                                        /*emit_typed_work_items=*/
-		                                            cfg.launch_strategy != fastlens::execution::LaunchStrategy::MixedDispatch ||
-		                                                selected_vectors != nullptr,
-		                                        /*register_backing=*/false,
-		                                        selected_vectors,
-		                                        selected_vector_width);
-	};
-	if (selection_shape.kind == JpegDctCoefficientSelectionKind::kAll) {
-		for (size_t coeff_idx = 0; coeff_idx < kJpegDctCoefficientCount && coeff_idx < rowgroup.columns.size();
-		     ++coeff_idx) {
-			append_coefficient(coeff_idx);
-		}
-		return;
-	}
-
-	std::array<bool, kJpegDctCoefficientCount> decode_coefficients {};
-	const auto mark_decode_coefficient = [&](const auto& self, const size_t coeff_idx) -> void {
-		if (coeff_idx >= kJpegDctCoefficientCount || coeff_idx >= rowgroup.columns.size()) {
-			throw std::out_of_range("JPEG DCT selected coefficient is outside the rowgroup column range");
-		}
-		if (decode_coefficients[coeff_idx]) {
-			return;
-		}
-		decode_coefficients[coeff_idx] = true;
-		const auto& column             = rowgroup.columns[coeff_idx];
-		if (column.alias_of.has_value()) {
-			self(self, *column.alias_of);
-		}
-	};
-	for_each_selected_coefficient(selected_coefficients, selection_shape, [&](const size_t coeff_idx) {
-		mark_decode_coefficient(mark_decode_coefficient, coeff_idx);
-	});
-	for (size_t coeff_idx = 0; coeff_idx < kJpegDctCoefficientCount && coeff_idx < rowgroup.columns.size();
-	     ++coeff_idx) {
-		if (!decode_coefficients[coeff_idx]) {
-			continue;
-		}
-		append_coefficient(coeff_idx);
-	}
 }
 
 void JpegDctDeviceDecodedRowgroupCache::insert_ready_entry(
@@ -6817,8 +6638,6 @@ JpegDctDeviceBatch execute_jpeg_dct_device_batch_plan(JpegDctDeviceBatchPlan    
 	impl->execution_stats.bounded_read_local_amplification_ppm =
 	    plan.bounded_read_local_amplification_ppm;
 	impl->execution_stats.bounded_read_max_run_bytes = plan.bounded_read_max_run_bytes;
-	impl->execution_stats.bounded_io_backend =
-	    plan.bounded_io_uring_enabled ? "io-uring" : "sync-pread";
 	impl->execution_stats.bounded_io_uring_queue_depth = plan.bounded_io_uring_queue_depth;
 	impl->execution_stats.bounded_exact_storage_bytes = plan.bounded_exact_storage_bytes;
 	impl->execution_stats.bounded_physical_storage_bytes = plan.bounded_physical_storage_bytes;
@@ -7275,6 +7094,10 @@ JpegDctDeviceBatch execute_jpeg_dct_device_batch_plan(JpegDctDeviceBatchPlan    
 		    std::max(impl->cache_stats.peak_resident_rowgroups, impl->cache_stats.resident_rowgroups);
 	}
 	refresh_runtime_policy_summary(impl->execution_stats);
+	const bool used_sync_fallback = impl->execution_stats.io_uring_fallback_count != 0U &&
+	                                impl->execution_stats.io_uring_read_request_count == 0U;
+	impl->execution_stats.bounded_io_backend =
+	    plan.bounded_io_uring_enabled && !used_sync_fallback ? "io-uring" : "sync-pread";
 	impl->execution_stats.actual_saved_vector_count =
 	    impl->execution_stats.full_vector_count >= impl->execution_stats.selected_vector_count
 	        ? impl->execution_stats.full_vector_count - impl->execution_stats.selected_vector_count
@@ -7312,8 +7135,8 @@ JpegDctDeviceBatch execute_jpeg_dct_device_batch_plan(JpegDctDeviceBatchPlan    
 		        ? 0.0
 		        : static_cast<double>(impl->execution_stats.physical_page_bytes_covered) /
 		              static_cast<double>(impl->execution_stats.full_physical_page_bytes);
-	const auto native_device = fastlens::memory::device_pool_stats();
-	const auto native_pinned = fastlens::memory::pinned_host_pool_stats();
+	const auto native_device = fastlanes::gpu::memory::device_pool_stats();
+	const auto native_pinned = fastlanes::gpu::memory::pinned_host_pool_stats();
 	const auto descriptor_mappings = fastlens::format::compact_descriptor_v3_mapping_stats();
 #if defined(FASTLENS_HAVE_FD_STATS)
 	impl->execution_stats.payload_fd_stats_available = true;
@@ -7330,10 +7153,9 @@ JpegDctDeviceBatch execute_jpeg_dct_device_batch_plan(JpegDctDeviceBatchPlan    
 	impl->execution_stats.descriptor_mapped_current_bytes  = descriptor_mappings.current_mapped_bytes;
 	impl->execution_stats.descriptor_mapped_peak_bytes     = descriptor_mappings.peak_mapped_bytes;
 	impl->execution_stats.direct_dct_h2d_stream_priority = scratch.actual_stream_priority(
-	    scratch.decode_workset.transfer.h2d_stream ? scratch.decode_workset.transfer.h2d_stream.get() : nullptr);
+	    scratch.decode_context.upload_stream());
 	impl->execution_stats.direct_dct_decode_stream_priority = scratch.actual_stream_priority(
-	    scratch.decode_workset.transfer.compute_stream ? scratch.decode_workset.transfer.compute_stream.get()
-	                                                   : nullptr);
+	    scratch.decode_context.compute_stream());
 	impl->execution_stats.direct_dct_transform_stream_priority =
 	    scratch.actual_stream_priority(scratch.transform_stream ? scratch.transform_stream.get() : nullptr);
 	impl->execution_stats.direct_dct_round_stream_priority = scratch.actual_stream_priority(

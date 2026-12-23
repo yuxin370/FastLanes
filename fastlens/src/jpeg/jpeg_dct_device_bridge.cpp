@@ -1,7 +1,9 @@
 #include "jpeg/jpeg_dct_device_bridge.hpp"
+#include "fastlens/jpeg_dct_storage.hpp"
 #include "jpeg/jpeg_dct_device_runtime.hpp"
-#include "jpeg/jpeg_dct_plan_types.hpp"
 #include "jpeg/jpeg_dct_policy.hpp"
+#include "jpeg/jpeg_dct_prepared_plan.hpp"
+#include <chrono>
 #include <mutex>
 #include <utility>
 
@@ -42,13 +44,10 @@ struct JpegDctDeviceHostBridge::Impl {
 	std::mutex execution_mutex;
 };
 
-JpegDctDeviceHostBridge::JpegDctDeviceHostBridge()
-    : impl_(std::make_unique<Impl>()) {
-}
-
-JpegDctDeviceHostBridge::~JpegDctDeviceHostBridge() = default;
-
 void JpegDctDeviceHostBridge::CompileIoPlan(JpegDctDeviceBatchPlan& plan) {
+	// First use may come from concurrent prefetch workers. CPU readers never
+	// create a GPU bridge implementation or reference the CUDA library.
+	std::call_once(init_, [this] { impl_ = std::make_shared<Impl>(); });
 	compile_jpeg_dct_device_batch_io(plan, *impl_->host_io_context);
 }
 
@@ -72,3 +71,44 @@ JpegDctDeviceBatch JpegDctDeviceHostBridge::Execute(JpegDctDeviceBatchPlan      
 }
 
 } // namespace fastlens::jpeg::detail
+
+namespace fastlens::jpeg {
+
+JpegDctDeviceBatchPreparedPlan
+JpegDctShardDatasetReader::PrepareDeviceDctBatch(const std::vector<JpegDctImageCropRequest>& requests,
+                                                 const JpegDctDeviceBatchOptions&            options) {
+	const auto start         = std::chrono::steady_clock::now();
+	auto       prepared      = prepare_host_plan(requests, options);
+	const auto compile_start = std::chrono::steady_clock::now();
+	auto&      plan          = prepared.impl_->plan;
+	device_bridge(prepared).CompileIoPlan(plan);
+	const auto end          = std::chrono::steady_clock::now();
+	plan.compile_io_plan_ms = std::chrono::duration<double, std::milli>(end - compile_start).count();
+	plan.planning_ms        = std::chrono::duration<double, std::milli>(end - start).count();
+	return prepared;
+}
+
+void JpegDctShardDatasetReader::StagePreparedDeviceDctBatchIo(JpegDctDeviceBatchPreparedPlan& plan) {
+	device_bridge(plan).StageIo(plan.impl_->plan);
+}
+
+JpegDctDeviceBatch JpegDctShardDatasetReader::ReadPreparedDeviceDctBatch(JpegDctDeviceBatchPreparedPlan plan) {
+	auto& bridge = device_bridge(plan);
+	bridge.StageIo(plan.impl_->plan);
+	auto       detail_plan         = std::move(plan.impl_->plan);
+	const auto requested_selection = detail::normalize_coefficient_selection(plan.impl_->options.coefficient_selection);
+	if (requested_selection != detail_plan.selected_coefficients) {
+		throw std::runtime_error("JPEG DCT prepared device batch coefficient selection was modified");
+	}
+	auto options = plan.impl_->options;
+	plan.impl_.reset();
+	auto batch = bridge.Execute(std::move(detail_plan), options);
+	return batch;
+}
+
+JpegDctDeviceBatch JpegDctShardDatasetReader::ReadDeviceDctBatch(const std::vector<JpegDctImageCropRequest>& requests,
+                                                                 const JpegDctDeviceBatchOptions&            options) {
+	return ReadPreparedDeviceDctBatch(PrepareDeviceDctBatch(requests, options));
+}
+
+} // namespace fastlens::jpeg

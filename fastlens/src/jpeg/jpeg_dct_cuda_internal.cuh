@@ -1,7 +1,7 @@
 #ifndef FASTLENS_JPEG_DCT_CUDA_INTERNAL_CUH
 #define FASTLENS_JPEG_DCT_CUDA_INTERNAL_CUH
 
-#include "cuda/memory/gpu_array.cuh"
+#include "fls/gpu/cuda/memory/gpu_array.cuh"
 #include "jpeg/jpeg_dct_device_runtime.hpp"
 #include "jpeg/jpeg_dct_kernel_types.cuh"
 #include "jpeg/jpeg_dct_policy.hpp"
@@ -12,40 +12,20 @@
 #include <unordered_map>
 #include <vector>
 
-namespace fastlens::execution {
-struct ExecutionConfig;
+namespace fastlanes::gpu::execution {
 struct Rowgroup;
-} // namespace fastlens::execution
-
-namespace fastlens::runtime {
-struct ExecutionWorkset;
-} // namespace fastlens::runtime
+}
 
 namespace fastlens::jpeg::detail {
-
-void append_jpeg_rowgroup_columns(fastlens::runtime::ExecutionWorkset&        workset,
-                                  const fastlens::execution::Rowgroup&        rowgroup,
-                                  const fastlens::execution::ExecutionConfig& cfg,
-                                  size_t                                  expr_index_base,
-                                  const std::vector<uint8_t>&             selected_coefficients,
-                                  const std::vector<uint32_t>*            selected_vectors = nullptr);
-
-void append_jpeg_rowgroup_columns(fastlens::runtime::ExecutionWorkset&        workset,
-                                  const fastlens::execution::Rowgroup&        rowgroup,
-                                  const fastlens::execution::ExecutionConfig& cfg,
-                                  size_t                                  expr_index_base,
-                                  const std::vector<uint8_t>&             selected_coefficients,
-                                  const JpegDctCoefficientSelectionShape& selection_shape,
-                                  const std::vector<uint32_t>*            selected_vectors = nullptr);
 
 struct JpegDctDeviceResolvedProjection {
 	std::vector<JpegDctDeviceProjectionItem> items;
 	std::vector<uint8_t>                     active_physical_coefficients;
 };
 
-size_t resolve_physical_coefficient_column(const fastlens::execution::Rowgroup& rowgroup, size_t logical_coeff_idx);
+size_t resolve_physical_coefficient_column(const fastlanes::gpu::execution::Rowgroup& rowgroup, size_t logical_coeff_idx);
 JpegDctDeviceResolvedProjection
-resolve_projection_physical_columns(const fastlens::execution::Rowgroup&                rowgroup,
+resolve_projection_physical_columns(const fastlanes::gpu::execution::Rowgroup&                rowgroup,
                                     const std::vector<JpegDctDeviceProjectionItem>& projection_items);
 
 struct JpegDctDeviceDecodedRowgroupCacheKey {
@@ -69,7 +49,7 @@ struct JpegDctDeviceDecodedRowgroupCacheEntry {
 	uint32_t                         rows        = 0;
 	size_t                           bytes       = 0;
 	uint64_t                         last_access = 0;
-	std::optional<GPUArray<int16_t>> blocks;
+	std::optional<fastlanes::gpu::GPUArray<int16_t>> blocks;
 };
 
 struct JpegDctDeviceDecodedRowgroupCache {

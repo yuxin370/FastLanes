@@ -2,8 +2,8 @@
 
 #if FASTLENS_WITH_JPEG_DCT
 
-#include "cuda/memory/cuda_raii.cuh"
-#include "cuda/memory/gpu_array.cuh"
+#include "fls/gpu/cuda/memory/cuda_raii.cuh"
+#include "fls/gpu/cuda/memory/gpu_array.cuh"
 #include <algorithm>
 #include <cuda_runtime_api.h>
 #include <optional>
@@ -52,10 +52,10 @@ struct DirectDctBatch::LogicalImpl final {
 	// Stream-ordered allocations remember this stream for cudaFreeAsync.
 	// Declare the stream first so reverse member destruction releases both
 	// outputs before destroying their allocation stream.
-	fastlens::memory::CudaStream               assembly_stream;
-	std::optional<GPUArray<float>>         y_output;
-	std::optional<GPUArray<float>>         cbcr_output;
-	fastlens::memory::CudaEvent                completion_event;
+	fastlanes::gpu::memory::CudaStream               assembly_stream;
+	std::optional<fastlanes::gpu::GPUArray<float>>         y_output;
+	std::optional<fastlanes::gpu::GPUArray<float>>         cbcr_output;
+	fastlanes::gpu::memory::CudaEvent                completion_event;
 	std::shared_ptr<DirectDctBatch>         stats_source;
 	std::vector<JpegDctDeviceImageLayout>  image_layouts;
 	std::vector<JpegDctDeviceBlockMetadata> block_metadata;

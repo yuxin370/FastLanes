@@ -1,5 +1,5 @@
 #include "fastlens/jpeg_dct_format.hpp"
-#include "codecs/consts.cuh"
+#include "fls/gpu/codecs/consts.cuh"
 #include "jpeg/jpeg_dct_kernel_launch.cuh"
 
 namespace fastlens::jpeg::detail {
@@ -148,13 +148,13 @@ __device__ __forceinline__ uint64_t remap_planless_row_base(
 	if (logical_to_compact_vectors == nullptr) {
 		return std::numeric_limits<uint64_t>::max();
 	}
-	const uint64_t logical_vector = logical_row / fastlens::codec::consts::VALUES_PER_VECTOR;
-	const uint64_t row_in_vector  = logical_row % fastlens::codec::consts::VALUES_PER_VECTOR;
+	const uint64_t logical_vector = logical_row / fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
+	const uint64_t row_in_vector  = logical_row % fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
 	const uint32_t compact_vector = logical_to_compact_vectors[remap_base + logical_vector];
 	if (compact_vector == std::numeric_limits<uint32_t>::max()) {
 		return std::numeric_limits<uint64_t>::max();
 	}
-	return static_cast<uint64_t>(compact_vector) * fastlens::codec::consts::VALUES_PER_VECTOR + row_in_vector;
+	return static_cast<uint64_t>(compact_vector) * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + row_in_vector;
 }
 
 __device__ __forceinline__ uint64_t remap_planless_row(
@@ -328,7 +328,7 @@ __device__ __forceinline__ PlanlessLocatedRow locate_planless_row(
 		const auto logical_row =
 		    static_cast<uint64_t>(image.row_start_in_rowgroup) + component.component_row_offset + rank;
 		if (image.vector_binding_count != 0U) {
-			const auto logical_vector = logical_row / fastlens::codec::consts::VALUES_PER_VECTOR;
+			const auto logical_vector = logical_row / fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
 			if (image_vector_bindings == nullptr || logical_vector >= image.vector_binding_count) {
 				return {};
 			}
@@ -336,7 +336,7 @@ __device__ __forceinline__ PlanlessLocatedRow locate_planless_row(
 			if (binding_base == std::numeric_limits<uint32_t>::max()) {
 				return {};
 			}
-			return {logical_row % fastlens::codec::consts::VALUES_PER_VECTOR, binding_base};
+			return {logical_row % fastlanes::gpu::codec::consts::VALUES_PER_VECTOR, binding_base};
 		}
 		return {remap_planless_row(image, logical_to_compact_vectors, logical_row), image.binding_base};
 	}

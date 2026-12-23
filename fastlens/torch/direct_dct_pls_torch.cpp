@@ -1,6 +1,6 @@
 #include "direct_dct_pls_torch.hpp"
 #include "api/direct_dct_pls_postprocess.hpp"
-#include "cuda/memory/cuda_raii.cuh"
+#include "fls/gpu/cuda/memory/cuda_raii.cuh"
 #include "direct_dct/native_batch_lifetime.hpp"
 #include "fastlens/advanced/direct_dct_pls.hpp"
 #include "fastlens/jpeg_dct_diagnostics.hpp"
@@ -451,7 +451,7 @@ public:
 		                                                      fastlens::jpeg::DirectDctTensorDataType::kFloat32,
 		                                                      fastlens::jpeg::DirectDctTensorDevice::kCuda,
 		                                                      device_};
-		fastlens::memory::CudaEvent                   ready;
+		fastlanes::gpu::memory::CudaEvent                   ready;
 		ready.create_with_flags(cudaEventDisableTiming);
 		ready.record(c10::cuda::getCurrentCUDAStream(static_cast<c10::DeviceIndex>(device_)).stream());
 		// Both returned tensors use PyTorch-owned storage, so autograd and stream lifetimes

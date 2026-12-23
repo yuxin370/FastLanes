@@ -1,5 +1,5 @@
 #include "direct_dct/native_batch_lifetime.hpp"
-#include "cuda/memory/device_pool.cuh"
+#include "fls/gpu/memory.hpp"
 #include "fastlens/direct_dct.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -144,7 +144,7 @@ public:
 private:
 	NativeBatchReclaimQueue() {
 		// Deferred batches must be destroyed before the pool that owns their storage.
-		static_cast<void>(fastlens::memory::DevicePool::instance());
+		static_cast<void>(fastlanes::gpu::memory::device_pool_stats());
 	}
 
 	std::mutex                                  mutex_;

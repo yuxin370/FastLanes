@@ -2,9 +2,10 @@
 
 FastLens is a GPU image-input system. The build consumes an installed
 FastLanes SDK through `FLS::core` and `FLS::gpu`. FastLens owns JPEG ingestion,
-image layout planning, model transforms, scheduling and tensor construction.
-The SDK provides columnar encoding, range reads, worksets, CUDA resources
-and mixed-codec GPU decoding.
+both image layouts, the FLXDIR01 container, CompactV3 metadata, model transforms,
+scheduling and tensor construction. FastLens maps image requests to physical
+columns and vectors. The SDK provides columnar encoding, range reads, worksets,
+CUDA resources and mixed-codec GPU decoding.
 See the [documentation index](docs/README.md) for user guides and
 [Development](docs/DEVELOPMENT.md) for builds and tests.
 
@@ -32,6 +33,7 @@ Paths are relative to the FastLens repository root.
 | `CMakeLists.txt`, `scripts/` | Standalone build, installation and smoke checks |
 | `fastlens/include/fastlens/` | Public C++ headers |
 | `fastlens/src/api/` | Direct-DCT and PLS entry points |
+| `fastlens/src/format/` | CompactV3 reader, writer and physical vector source |
 | `fastlens/src/jpeg/` | JPEG-DCT metadata, planning, decoding and transforms |
 | `fastlens/src/direct_dct/` | Logical batches, physical layouts, lifetime and metrics |
 | `fastlens/torch/`, `fastlens/profiles/` | PyTorch bindings and model input profiles |

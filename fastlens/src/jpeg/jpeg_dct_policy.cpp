@@ -1,5 +1,5 @@
 #include "jpeg/jpeg_dct_policy.hpp"
-#include "codecs/consts.cuh"
+#include "fls/cfg/cfg.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -25,7 +25,7 @@ std::vector<Item> remap_to_selected_vectors(const std::vector<Item>&     items,
 	remapped.reserve(items.size());
 	for (const auto& item : items) {
 		const uint32_t source_vector =
-		    item.row_in_rowgroup / static_cast<uint32_t>(fastlens::codec::consts::VALUES_PER_VECTOR);
+		    item.row_in_rowgroup / static_cast<uint32_t>(fastlanes::CFG::VEC_SZ);
 		const uint32_t source_chunk = (source_vector / unpack_n_vectors) * unpack_n_vectors;
 		const auto     it           = std::lower_bound(selected_vectors.begin(), selected_vectors.end(), source_chunk);
 		if (it == selected_vectors.end() || *it != source_chunk) {
@@ -34,9 +34,9 @@ std::vector<Item> remap_to_selected_vectors(const std::vector<Item>&     items,
 		auto       mapped               = item;
 		const auto selected_chunk_index = static_cast<uint32_t>(std::distance(selected_vectors.begin(), it));
 		const auto chunk_vector_offset  = source_vector - source_chunk;
-		const auto row_offset  = item.row_in_rowgroup % static_cast<uint32_t>(fastlens::codec::consts::VALUES_PER_VECTOR);
+		const auto row_offset  = item.row_in_rowgroup % static_cast<uint32_t>(fastlanes::CFG::VEC_SZ);
 		mapped.row_in_rowgroup = (selected_chunk_index * unpack_n_vectors + chunk_vector_offset) *
-		                             static_cast<uint32_t>(fastlens::codec::consts::VALUES_PER_VECTOR) +
+		                             static_cast<uint32_t>(fastlanes::CFG::VEC_SZ) +
 		                         row_offset;
 		remapped.push_back(mapped);
 	}
@@ -253,7 +253,7 @@ std::vector<uint32_t> selected_decode_vectors(const std::vector<JpegDctDeviceGat
 	vectors.reserve(items.size());
 	for (const auto& item : items) {
 		const uint32_t vector_index =
-		    item.row_in_rowgroup / static_cast<uint32_t>(fastlens::codec::consts::VALUES_PER_VECTOR);
+		    item.row_in_rowgroup / static_cast<uint32_t>(fastlanes::CFG::VEC_SZ);
 		if (vector_index >= rowgroup_n_vecs) {
 			throw std::out_of_range("JPEG DCT crop row is outside the decoded rowgroup");
 		}
@@ -406,7 +406,7 @@ plan_jpeg_dct_rowgroup_prefetch_from_hits(const JpegDctDeviceShardPlan&         
 			plan.selected_vectors.push_back(rowgroup_plan.sparse_storage_read ? rowgroup_plan.selected_vectors
 			                                                               : std::vector<uint32_t> {});
 		}
-		const auto dense_bytes = rowgroup_plan.full_vector_count * fastlens::codec::consts::VALUES_PER_VECTOR *
+		const auto dense_bytes = rowgroup_plan.full_vector_count * fastlanes::CFG::VEC_SZ *
 		                         kJpegDctCoefficientCount * sizeof(int16_t);
 		if (decoded_cache_capacity_bytes != 0 && full_rowgroup && dense_bytes <= decoded_cache_capacity_bytes) {
 			earlier_full_decode_miss_ordinal.emplace(rowgroup_plan.rowgroup_index, miss_ordinal);

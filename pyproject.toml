@@ -1,18 +1,17 @@
 [build-system]
 requires = [
     "scikit-build-core>=0.11.3,<0.12",
-    "pyfastlanes==0.1.4.dev0+cu131",
-    "torch==2.11.0+cu128",
+    "pyfastlanes-gpu==0.1.4.dev1",
+    "torch==2.11.0",
 ]
 build-backend = "scikit_build_core.build"
 
 [project]
 name = "pyfastlanes-fastlens"
-version = "0.1.0.dev0+cu131"
+dynamic = ["version", "dependencies"]
 description = "FastLens JPEG conversion and Direct-DCT PyTorch pipelines"
-readme = "README.md"
+readme = { text = "FastLens converts JPEG datasets and reads DCT and RGB tensors with the FastLanes GPU SDK. Use matching CUDA builds of the SDK and PyTorch.", content-type = "text/plain" }
 requires-python = ">=3.10"
-dependencies = ["pyfastlanes==0.1.4.dev0+cu131", "torch==2.11.0+cu128"]
 
 [project.scripts]
 fastlens = "fastlens.cli:main"
@@ -28,3 +27,33 @@ cmake.args = [
     "-DFASTLENS_ENABLE_INSTALL=OFF",
 ]
 build.targets = ["_fastlens_direct_dct", "fastlens_jpeg_dct_tool", "fastlens_block_major_access_tool"]
+cmake.define.CMAKE_CUDA_ARCHITECTURES = "80;89-real;90-real;120-real"
+cmake.define.CMAKE_CXX_FLAGS = "-march=x86-64-v3"
+sdist.exclude = ["**/*"]
+sdist.include = [
+    "/pyproject.toml", "/CMakeLists.txt", "/LICENSE",
+    "fastlens/CMakeLists.txt", "fastlens/cmake/config.hpp.in",
+    "fastlens/cmake/FastLensConfig.cmake.in",
+    "fastlens/include/**", "fastlens/src/CMakeLists.txt",
+    "fastlens/src/**/*.cpp", "fastlens/src/**/*.cu", "fastlens/src/**/*.cuh",
+    "fastlens/src/**/*.hpp", "fastlens/src/**/*.inc",
+    "fastlens/tools/jpeg_dct/CMakeLists.txt",
+    "fastlens/tools/jpeg_dct/jpeg_dct_tool.cpp",
+    "fastlens/tools/jpeg_dct/block_major_access_tool.cpp",
+    "fastlens/*.py", "fastlens/profiles/*.py", "fastlens/diagnostics/*.py",
+    "fastlens/torch/CMakeLists.txt", "fastlens/torch/__init__.py",
+    "fastlens/torch/direct_dct.py", "fastlens/torch/experimental.py",
+    "fastlens/torch/direct_dct_torch.cpp", "fastlens/torch/direct_dct_pls_torch.cpp",
+    "fastlens/torch/direct_dct_pls_torch.hpp",
+]
+metadata.version = { provider = "scikit_build_core.metadata.template", result = "0.1.0.dev1+cu128" }
+metadata.dependencies = { provider = "scikit_build_core.metadata.template", result = [
+    "pyfastlanes-gpu==0.1.4.dev1+cu128", "torch==2.11.0+cu128", "numpy"
+] }
+
+[[tool.scikit-build.overrides]]
+if.env.FLS_CUDA_VARIANT = "^cu130$"
+metadata.version = { provider = "scikit_build_core.metadata.template", result = "0.1.0.dev1+cu130" }
+metadata.dependencies = { provider = "scikit_build_core.metadata.template", result = [
+    "pyfastlanes-gpu==0.1.4.dev1+cu130", "torch==2.11.0+cu130", "numpy"
+] }

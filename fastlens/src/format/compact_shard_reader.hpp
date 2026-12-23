@@ -2,8 +2,8 @@
 #define FASTLENS_FORMAT_COMPACT_SHARD_READER_HPP
 
 #include "format/compact_descriptor_v3.hpp"
-#include "format/range_reader.hpp"
-#include "format/vector_read_plan.hpp"
+#include "fls/reader/range_reader.hpp"
+#include "fls/reader/vector_read_plan.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -18,7 +18,7 @@ struct CompactRowgroupBacking {
 
 struct CompactShardReadResult {
 	std::vector<CompactRowgroupBacking> rowgroups;
-	RangeReaderStats                    io;
+	fastlanes::RangeReaderStats                    io;
 };
 
 class CompactShardReader {
@@ -27,14 +27,14 @@ public:
 	[[nodiscard]] const CompactDescriptorV3& descriptor() const noexcept {
 		return descriptor_;
 	}
-	[[nodiscard]] VectorReadPlan Plan(const std::vector<uint32_t>& rowgroups,
+	[[nodiscard]] fastlanes::VectorReadPlan Plan(const std::vector<uint32_t>& rowgroups,
 	                                  const std::vector<uint8_t>&  coefficients,
-	                                  const VectorReadPlanOptions& options = {}) const;
-	CompactShardReadResult       Read(const VectorReadPlan& plan);
+	                                  const fastlanes::VectorReadPlanOptions& options = {}) const;
+	CompactShardReadResult       Read(const fastlanes::VectorReadPlan& plan);
 
 private:
 	CompactDescriptorV3 descriptor_;
-	RangeReader         range_reader_;
+	fastlanes::RangeReader         range_reader_;
 };
 
 } // namespace fastlens::format

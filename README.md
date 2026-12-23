@@ -47,24 +47,36 @@ and [format specification](fastlens/docs/spec/README.md).
 
 ## Requirements and installation
 
-The local preview uses two wheels. The `pyfastlanes` wheel supplies the
-FastLanes SDK, including the shared CPU and GPU libraries. The
-`pyfastlanes-fastlens` wheel supplies the `fastlens` Python package, CLI,
-native tools and PyTorch extension.
+The local Linux preview has three packages. Choose one CUDA directory for
+each environment. Both directories use the same CPU wheel.
 
-For the Linux x86-64 H100 build, use Python 3.11, PyTorch 2.11.0+cu128,
-the CUDA 13 runtime and libjpeg.so.8. With PyTorch already installed and
-both development wheels in `WHEELS`, run outside the source checkout.
+| Install | What it provides |
+| --- | --- |
+| `pyfastlanes` | Python bindings, CPU library, headers and `FLS::core` |
+| `pyfastlanes[gpu]` | Adds `pyfastlanes-gpu` with `FLS::gpu` and the matching CUDA runtime |
+| `pyfastlanes[fastlens]` | Adds `pyfastlanes-fastlens` with the GPU SDK, PyTorch, NumPy, converter, reader and training pipeline |
+
+For the local wheels use CPython 3.11 on Linux x86-64-v3 (AVX2 and FMA),
+`libjpeg.so.8` and a driver compatible with the selected CUDA release.
+The GPU packages target SM 80, 89, 90 and 120, with compute 80 PTX. Use
+`cu128` with PyTorch 2.11.0+cu128 or `cu130` with PyTorch 2.11.0+cu130.
+The driver must support the selected device and, for PTX, its JIT compiler.
+
+Set `WHEELS` to the directory containing the CPU wheel and the CUDA
+subdirectories with all dependencies. Run outside the source checkout.
 
 ```bash
-python -m pip install --no-index --find-links "$WHEELS" "pyfastlanes[fastlens]==0.1.4.dev0+cu131"
+export FLS_CUDA_VARIANT=cu128
+python -m pip install --no-index --only-binary=:all: --find-links "$WHEELS" \
+  --find-links "$WHEELS/$FLS_CUDA_VARIANT" "pyfastlanes[fastlens]"
 fastlens --help
 ```
 
-Conversion and inspection run without a CUDA device or a PyTorch import.
-Reading GPU tensors requires the PyTorch extension and a working GPU.
-See [Development](fastlens/docs/DEVELOPMENT.md) for the separate FastLanes
-SDK build, FastLens build and tests.
+Conversion and inspection need no GPU. To compile the two tools with just
+the CPU SDK and libjpeg, see [Development](fastlens/docs/DEVELOPMENT.md).
+On Linux the reader uses `io_uring` for batched reads when available.
+If the kernel lacks it or the container denies setup, positioned reads
+preserve the result and can affect throughput.
 
 ## Quick start
 
@@ -102,10 +114,7 @@ all FLS payload bytes. Details are in [Store format](fastlens/docs/spec/STORE.md
 from fastlens.profiles.rgbnomore import VALIDATION
 from fastlens.torch import DirectDctReader
 
-reader = DirectDctReader(
-    "fastlens/data/example-fastlens/manifest.bin",
-    module_path="./build/fastlens/torch",
-)
+reader = DirectDctReader("fastlens/data/example-fastlens/manifest.bin")
 with reader.iter_batches([[0, 1]], profile=VALIDATION) as batches:
     for batch in batches:
         print(batch.sample_ids, batch.y.shape, batch.cbcr.shape)

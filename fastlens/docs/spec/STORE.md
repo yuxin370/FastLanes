@@ -71,7 +71,7 @@ Each row has 64 signed 16-bit coefficients. Present components follow semantic
 slot order. Each component uses 32×32-block tiles in row-major order, with
 Morton order inside each tile. Edge tiles omit coordinates outside the grid.
 
-The DCT section uses the SDK compact descriptor in `fls/gpu/format/compact_descriptor_v3.hpp`
+The DCT section uses the FastLens [CompactV3 descriptor](../../src/format/compact_descriptor_v3.hpp)
 (`GALPCV3\0`, version 3). The image directory records the first rowgroup,
 rowgroup count, real row count and component range. A component's row offset
 plus the tiled Morton rank gives its block index within the image. Dividing by

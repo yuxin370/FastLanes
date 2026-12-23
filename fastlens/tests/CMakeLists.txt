@@ -1,8 +1,5 @@
 add_executable(fastlens_tests
-        fastlens_test.cu
-		delta_test.cu
         reader_test.cu
-        device_arena_test.cu
         workset_selected_vectors_test.cu
 )
 
@@ -171,15 +168,9 @@ if (FASTLENS_WITH_JPEG_DCT)
                 jpeg_dct_diagnostics_header_smoke.cpp)
 endif ()
 
-set(FASTLENS_TEST_DATA_DIR "${CMAKE_CURRENT_BINARY_DIR}/data")
-file(MAKE_DIRECTORY
-        "${FASTLENS_TEST_DATA_DIR}/floats"
-        "${FASTLENS_TEST_DATA_DIR}/doubles")
-
 target_link_libraries(fastlens_tests PRIVATE
         fastlens_compact_format
         fastlens_core
-        fastlens_alp_support
         GTest::gtest_main
         FLS::core
 )
@@ -188,15 +179,9 @@ target_include_directories(fastlens_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../tools/benchmark_support/include
         ${CMAKE_CURRENT_SOURCE_DIR}/../tools/data/include)
 
-target_compile_definitions(fastlens_tests PRIVATE
-        FLS_CMAKE_SOURCE_DIR="${FASTLENS_DATA_ROOT}"
-        FLS_FASTLENS_SOURCE_DIR="${FASTLENS_DATA_ROOT}"
-        FASTLENS_TEST_DATA_DIR="${FASTLENS_TEST_DATA_DIR}"
-)
 if (FASTLENS_WITH_JPEG_DCT)
-        target_link_libraries(fastlens_tests PRIVATE
-                fastlens_benchmark_support
-                JPEG::JPEG)
+        target_sources(fastlens_tests PRIVATE ../tools/benchmark_support/pipeline.cu)
+        target_link_libraries(fastlens_tests PRIVATE JPEG::JPEG)
 endif ()
 
 apply_warnings(fastlens_tests)
@@ -278,27 +263,14 @@ if (FASTLENS_ENABLE_INSTALL)
 endif ()
 
 gtest_discover_tests(fastlens_tests
-        TEST_FILTER "DeviceArenaBackingRegions.*:WorksetSelectedVectors.*"
+        TEST_FILTER "WorksetSelectedVectors.*"
         DISCOVERY_TIMEOUT 60
-        PROPERTIES LABELS "fastlens-workset-cpu"
-)
+        PROPERTIES LABELS "fastlens-workset-cpu")
 gtest_discover_tests(fastlens_tests
-	TEST_FILTER "CompactSegment.*:GPUArray.*"
-	DISCOVERY_TIMEOUT 60
-	PROPERTIES LABELS "fastlens-cpu"
-)
-gtest_discover_tests(fastlens_tests
-		TEST_FILTER "DeviceUtils.*:DevicePool.*:DeltaUnsumer.*:DeltaDecode.*:JpegDct.*:JpegDctMixedExpressions.*:JpegDctOrder.*"
+        TEST_FILTER "JpegDct.*:JpegDctMixedExpressions.*:JpegDctOrder.*"
         DISCOVERY_TIMEOUT 60
-        PROPERTIES LABELS "fastlens-gpu-cuda"
-)
+        PROPERTIES LABELS "fastlens-gpu-cuda")
 gtest_discover_tests(fastlens_tests
-	        TEST_FILTER "Materialize.*:Reader.*:ExternalDictionaryI16.*"
+        TEST_FILTER "Reader.*"
         DISCOVERY_TIMEOUT 60
-        PROPERTIES LABELS "fastlens-gpu-reader"
-)
-gtest_discover_tests(fastlens_tests
-        TEST_FILTER "ALP.*:FASTLENS.*"
-        DISCOVERY_TIMEOUT 60
-        PROPERTIES LABELS "fastlens-gpu-integration"
-)
+        PROPERTIES LABELS "fastlens-gpu-reader")

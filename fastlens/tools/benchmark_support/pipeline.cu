@@ -7,7 +7,7 @@
 
 #if FASTLENS_WITH_JPEG_DCT
 
-#include "cuda/cuda_macros.cuh"
+#include "fls/gpu/cuda/cuda_macros.cuh"
 #include "jpeg/jpeg_dct_policy.hpp"
 #include <algorithm>
 #include <chrono>

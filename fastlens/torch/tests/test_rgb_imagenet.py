@@ -6,11 +6,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from fastlens import cli
 from fastlens.profiles.rgb import IMAGENET_224, IMAGENET_224_BICUBIC, RGBNOMORE_224, RGBNOMORE_256
 from fastlens.torch import DirectDctPipeline, DirectDctReader
 
 
-@unittest.skipUnless(os.environ.get("FASTLENS_BUILD_DIR"), "set FASTLENS_BUILD_DIR for the CUDA test")
+@unittest.skipUnless(
+    os.environ.get("FASTLENS_BUILD_DIR") or (cli.PACKAGE_DIR / "bin").is_dir(),
+    "install the FastLens wheel or set FASTLENS_BUILD_DIR",
+)
 class ImageNetRgbTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -23,9 +27,9 @@ class ImageNetRgbTest(unittest.TestCase):
                 raise RuntimeError("CUDA device/driver unavailable but FASTLENS_REQUIRE_CUDA_SMOKE=1")
             raise unittest.SkipTest("CUDA device/driver unavailable")
 
-        build = Path(os.environ["FASTLENS_BUILD_DIR"]).resolve() / "fastlens"
-        cls.module = build / "torch"
-        tools = build / "tools/jpeg_dct"
+        build = os.environ.get("FASTLENS_BUILD_DIR")
+        cls.module = Path(build).resolve() / "fastlens/torch" if build else None
+        tools = cli.find_tools(None)
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -42,7 +46,7 @@ class ImageNetRgbTest(unittest.TestCase):
         listing = root / "paths.txt"
         listing.write_text("".join(f"{path}\n" for path in cls.paths))
         subprocess.run([
-            tools / "fastlens_jpeg_dct_tool", "--shard", "--out-dir", store,
+            tools["fastlens_jpeg_dct_tool"], "--shard", "--out-dir", store,
             "--physical-layout", "spatial-major", "--shard-images", "2",
             "--metadata-profile", "reconstruct", "--threads", "4", "--input-list", listing,
         ], check=True)

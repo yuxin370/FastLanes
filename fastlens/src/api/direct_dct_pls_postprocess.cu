@@ -1,7 +1,7 @@
 #include "api/direct_dct_pls_postprocess.hpp"
-#include "cuda/memory/cuda_raii.cuh"
-#include "cuda/memory/device_pool.cuh"
-#include "cuda/memory/gpu_array.cuh"
+#include "fls/gpu/cuda/memory/cuda_raii.cuh"
+#include "fls/gpu/memory.hpp"
+#include "fls/gpu/cuda/memory/gpu_array.cuh"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -411,7 +411,7 @@ size_t launch_blocks(const size_t count) {
 
 struct DirectDctPlsCudaPostprocess::Stream::Impl {
 	int                      device = -1;
-	fastlens::memory::CudaStream stream;
+	fastlanes::gpu::memory::CudaStream stream;
 
 	explicit Impl(const int cuda_device)
 	    : device(cuda_device) {
@@ -434,8 +434,8 @@ DirectDctPlsCudaPostprocess::Stream::~Stream() = default;
 struct DirectDctPlsCudaPostprocess::Impl {
 	int                                      device = -1;
 	std::shared_ptr<Stream>                  stream;
-	fastlens::memory::CudaEvent                  completion;
-	std::vector<fastlens::memory::CudaEvent>     microbatch_ready;
+	fastlanes::gpu::memory::CudaEvent                  completion;
+	std::vector<fastlanes::gpu::memory::CudaEvent>     microbatch_ready;
 	// Keep asynchronous upload sources alive until the producer finishes.
 	std::vector<int64_t>                                     host_labels;
 	std::vector<DirectDctPlsRandAugmentDecision>             host_decisions;
@@ -443,23 +443,23 @@ struct DirectDctPlsCudaPostprocess::Impl {
 	std::vector<ProjectedChannel>                            host_input_channels, host_output_channels;
 	bool                                                     work_submitted      = false;
 	bool                                                     completion_recorded = false;
-	std::optional<GPUArray<int16_t>>                         y_a;
-	std::optional<GPUArray<int16_t>>         y_b;
-	std::optional<GPUArray<int16_t>>         c_a;
-	std::optional<GPUArray<int16_t>>         c_b;
-	std::optional<GPUArray<float>>           targets_output;
+	std::optional<fastlanes::gpu::GPUArray<int16_t>>                         y_a;
+	std::optional<fastlanes::gpu::GPUArray<int16_t>>         y_b;
+	std::optional<fastlanes::gpu::GPUArray<int16_t>>         c_a;
+	std::optional<fastlanes::gpu::GPUArray<int16_t>>         c_b;
+	std::optional<fastlanes::gpu::GPUArray<float>>           targets_output;
 	float*                                  external_targets = nullptr;
-	std::optional<GPUArray<int64_t>>         labels_device;
-	std::optional<GPUArray<DirectDctPlsRandAugmentDecision>> decisions_device;
-	std::optional<GPUArray<DirectDctPlsMixupDecision>>       mixup_device;
-	std::optional<GPUArray<DeviceStats>>                     stats_device;
+	std::optional<fastlanes::gpu::GPUArray<int64_t>>         labels_device;
+	std::optional<fastlanes::gpu::GPUArray<DirectDctPlsRandAugmentDecision>> decisions_device;
+	std::optional<fastlanes::gpu::GPUArray<DirectDctPlsMixupDecision>>       mixup_device;
+	std::optional<fastlanes::gpu::GPUArray<DeviceStats>>                     stats_device;
 	size_t                                                   images  = 0U;
 	uint32_t                                                 classes = 0U;
 	DirectDctGridTensorDescriptor                            y_descriptor;
 	DirectDctGridTensorDescriptor                            c_descriptor;
 	DirectDctGridTensorDescriptor                            projected_descriptor;
-	std::optional<GPUArray<ProjectedChannel>>                input_channels_device;
-	std::optional<GPUArray<ProjectedChannel>>                output_channels_device;
+	std::optional<fastlanes::gpu::GPUArray<ProjectedChannel>>                input_channels_device;
+	std::optional<fastlanes::gpu::GPUArray<ProjectedChannel>>                output_channels_device;
 
 	void project(DirectDctGridTensorDescriptor                    input,
 	             std::span<const int64_t>                         labels,

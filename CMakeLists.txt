@@ -14,10 +14,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 add_compile_definitions(NOMINMAX)
 
+option(FASTLENS_CONVERTER_ONLY "Build just the JPEG conversion tools with the CPU SDK" OFF)
 include(CTest)
 option(FASTLENS_BUILD_TESTS "Build FastLens tests" ${BUILD_TESTING})
 
-if (FASTLENS_BUILD_TESTS)
+if (FASTLENS_BUILD_TESTS AND NOT FASTLENS_CONVERTER_ONLY)
     if (NOT TARGET GTest::gtest_main)
         find_package(GTest QUIET)
         if (NOT TARGET GTest::gtest_main)

@@ -4116,7 +4116,7 @@ JpegDctShardDatasetReader::EstimateDeviceDctBatch(const std::vector<JpegDctImage
 }
 
 JpegDctDeviceBatchPreparedPlan
-JpegDctShardDatasetReader::PrepareDeviceDctBatch(const std::vector<JpegDctImageCropRequest>& requests,
+JpegDctShardDatasetReader::prepare_host_plan(const std::vector<JpegDctImageCropRequest>& requests,
                                                  const JpegDctDeviceBatchOptions&            options) {
 	if (impl_ == nullptr) {
 		throw std::runtime_error("JPEG DCT shard dataset reader is not initialized");
@@ -4126,16 +4126,12 @@ JpegDctShardDatasetReader::PrepareDeviceDctBatch(const std::vector<JpegDctImageC
 	const auto compile_start = std::chrono::steady_clock::now();
 	plan.plan_device_batch_ms =
 	    std::chrono::duration<double, std::milli>(compile_start - plan_start).count();
-	impl_->device_bridge.CompileIoPlan(plan);
-	const auto plan_end   = std::chrono::steady_clock::now();
-	plan.compile_io_plan_ms =
-	    std::chrono::duration<double, std::milli>(plan_end - compile_start).count();
-	plan.planning_ms      = std::chrono::duration<double, std::milli>(plan_end - plan_start).count();
 	return JpegDctDeviceBatchPreparedPlan(
 	    std::make_unique<JpegDctDeviceBatchPreparedPlan::Impl>(std::move(plan), options, impl_->plan_owner_token));
 }
 
-void JpegDctShardDatasetReader::StagePreparedDeviceDctBatchIo(JpegDctDeviceBatchPreparedPlan& plan) {
+detail::JpegDctDeviceHostBridge&
+JpegDctShardDatasetReader::device_bridge(const JpegDctDeviceBatchPreparedPlan& plan) {
 	if (impl_ == nullptr) {
 		throw std::runtime_error("JPEG DCT shard dataset reader is not initialized");
 	}
@@ -4145,34 +4141,7 @@ void JpegDctShardDatasetReader::StagePreparedDeviceDctBatchIo(JpegDctDeviceBatch
 	if (plan.impl_->owner_token != impl_->plan_owner_token) {
 		throw std::runtime_error("JPEG DCT prepared device batch plan belongs to a different reader");
 	}
-	impl_->device_bridge.StageIo(plan.impl_->plan);
-}
-
-JpegDctDeviceBatch JpegDctShardDatasetReader::ReadPreparedDeviceDctBatch(JpegDctDeviceBatchPreparedPlan plan) {
-	if (impl_ == nullptr) {
-		throw std::runtime_error("JPEG DCT shard dataset reader is not initialized");
-	}
-	if (plan.impl_ == nullptr) {
-		throw std::runtime_error("JPEG DCT prepared device batch plan is empty");
-	}
-	if (plan.impl_->owner_token != impl_->plan_owner_token) {
-		throw std::runtime_error("JPEG DCT prepared device batch plan belongs to a different reader");
-	}
-	StagePreparedDeviceDctBatchIo(plan);
-	auto       detail_plan         = std::move(plan.impl_->plan);
-	const auto requested_selection = detail::normalize_coefficient_selection(plan.impl_->options.coefficient_selection);
-	if (requested_selection != detail_plan.selected_coefficients) {
-		throw std::runtime_error("JPEG DCT prepared device batch coefficient selection was modified");
-	}
-	auto options = plan.impl_->options;
-	plan.impl_.reset();
-	auto batch = impl_->device_bridge.Execute(std::move(detail_plan), options);
-	return batch;
-}
-
-JpegDctDeviceBatch JpegDctShardDatasetReader::ReadDeviceDctBatch(const std::vector<JpegDctImageCropRequest>& requests,
-                                                                 const JpegDctDeviceBatchOptions&            options) {
-	return ReadPreparedDeviceDctBatch(PrepareDeviceDctBatch(requests, options));
+	return impl_->device_bridge;
 }
 
 JpegDctRowRef JpegDctShardDatasetReader::LocateRow(const uint32_t global_image_index,

@@ -9,13 +9,13 @@ CompactShardReader::CompactShardReader(const std::filesystem::path& shard_path)
     , range_reader_(shard_path) {
 }
 
-VectorReadPlan CompactShardReader::Plan(const std::vector<uint32_t>& rowgroups,
+fastlanes::VectorReadPlan CompactShardReader::Plan(const std::vector<uint32_t>& rowgroups,
                                         const std::vector<uint8_t>&  coefficients,
-                                        const VectorReadPlanOptions& options) const {
-	return compile_vector_read_plan(descriptor_, rowgroups, coefficients, options);
+                                        const fastlanes::VectorReadPlanOptions& options) const {
+	return fastlanes::compile_vector_read_plan(descriptor_, rowgroups, coefficients, options);
 }
 
-CompactShardReadResult CompactShardReader::Read(const VectorReadPlan& plan) {
+CompactShardReadResult CompactShardReader::Read(const fastlanes::VectorReadPlan& plan) {
 	CompactShardReadResult result;
 	result.rowgroups.reserve(plan.rowgroups().size());
 	for (const auto rowgroup_index : plan.rowgroups()) {

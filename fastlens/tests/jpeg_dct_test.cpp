@@ -1,7 +1,7 @@
 #include "api/direct_dct_pls_postprocess.hpp"
-#include "core/operator_capabilities.hpp"
-#include "cuda/memory/cuda_raii.cuh"
-#include "cuda/memory/gpu_array.cuh"
+#include "fls/gpu/operator_capabilities.hpp"
+#include "fls/gpu/cuda/memory/cuda_raii.cuh"
+#include "fls/gpu/cuda/memory/gpu_array.cuh"
 #include "fastlens/direct_dct.hpp"
 #include "fastlens/jpeg_dct.hpp"
 #include "fastlens/jpeg_dct_block_major_access.hpp"
@@ -276,9 +276,9 @@ TEST(JpegDct, ProjectedAugmentationPreservesSequentialStatistics) {
 			const auto partner = i < per_image ? i + per_image : i - per_image;
 			expected[i]        = augmented[i] * mixup[0].original + augmented[partner] * mixup[0].rolled;
 		}
-		GPUArray<float>         device_input(input.size(), input.data());
-		GPUArray<float>         targets(9);
-		fastlens::memory::CudaEvent ready;
+		fastlanes::gpu::GPUArray<float>         device_input(input.size(), input.data());
+		fastlanes::gpu::GPUArray<float>         targets(9);
+		fastlanes::gpu::memory::CudaEvent ready;
 		ready.create_with_flags(cudaEventDisableTiming);
 		ready.record(nullptr);
 		DirectDctGridTensorDescriptor descriptor {nullptr,
@@ -1994,12 +1994,10 @@ TEST(JpegDct, BlockMajorProductionProfileOutputInitializationIsSelectorStable) {
 	fastlens::jpeg::JpegDctShardOptions shard_options;
 	shard_options.shard_images                  = image_count;
 	shard_options.shard_images_specified        = true;
-	shard_options.rowgroup_vectors              = 1U;
+	// The center crop skips the first 16 luma vectors. Use 12 per rowgroup
+	// so the crop cuts through a rowgroup and exercises bounded reads.
+	shard_options.rowgroup_vectors              = 12U;
 	shard_options.rowgroup_vectors_specified    = true;
-	// 512x512 4:2:0 contributes 6144 spatial component groups.  With
-	// 64 image rows per group and 1024 rows per rowgroup, the fixture needs
-	// 384 rowgroups to remain one physical shard and exercise the scheduled
-	// block-major sidecar path.
 	shard_options.rowgroups_per_shard           = 512U;
 	shard_options.rowgroups_per_shard_specified = true;
 	shard_options.physical_layout               = fastlens::jpeg::JpegDctPhysicalLayout::kSpatialMajorImageMinor;
@@ -2066,7 +2064,14 @@ TEST(JpegDct, BlockMajorProductionProfileOutputInitializationIsSelectorStable) {
 	EXPECT_TRUE(all_stats.fixed_grid_output_float32);
 	EXPECT_TRUE(all_stats.direct_dct_low_priority_streams);
 	EXPECT_EQ(all_stats.scheduling_policy, "limited-overlap");
-	EXPECT_EQ(all_stats.bounded_io_backend, "io-uring");
+	fastlanes::File probe(input_path);
+	std::byte first;
+	const fastlanes::FileRangeReadTarget target[] {{&first, 0U, 1U}};
+	const bool available = probe.ReadRangesUnchecked(target);
+	EXPECT_GT(all_stats.bounded_physical_run_count, 0U);
+	EXPECT_EQ(all_stats.bounded_io_backend, available ? "io-uring" : "sync-pread");
+	EXPECT_EQ(all_stats.io_uring_read_request_count, available ? all_stats.bounded_physical_run_count : 0U);
+	EXPECT_EQ(all_stats.io_uring_fallback_count, available ? 0U : all_stats.bounded_physical_run_count);
 	EXPECT_GT(all_stats.full_coefficient_count, 0U);
 	EXPECT_EQ(all_stats.selected_coefficient_count, all_stats.full_coefficient_count);
 	EXPECT_DOUBLE_EQ(all_stats.selected_coefficient_ratio, 1.0);
@@ -2111,8 +2116,8 @@ TEST(JpegDct, BlockMajorProductionProfileOutputInitializationIsSelectorStable) {
 	// ordering.
 	auto gated_prepared = reader.PrepareDeviceDctBatch(requests, omitted_options);
 	reader.StagePreparedDeviceDctBatchIo(gated_prepared);
-	fastlens::memory::CudaEvent  default_stream_gate(cudaEventDisableTiming);
-	fastlens::memory::CudaStream gate_release_stream(cudaStreamNonBlocking);
+	fastlanes::gpu::memory::CudaEvent  default_stream_gate(cudaEventDisableTiming);
+	fastlanes::gpu::memory::CudaStream gate_release_stream(cudaStreamNonBlocking);
 	ASSERT_EQ(cudaLaunchHostFunc(
 	              gate_release_stream.get(),
 	              [](void*) { std::this_thread::sleep_for(std::chrono::milliseconds(500)); },
@@ -2729,7 +2734,7 @@ TEST(JpegDct, AutoPipelinePolicyAvoidsTinyRowgroupOverhead) {
 		EXPECT_EQ(policy.selected_coefficient_count, 8U);
 		EXPECT_EQ(policy.active_physical_coefficient_count, 8U);
 		EXPECT_EQ(policy.estimated_pushdown_decoded_bytes,
-		          2809U * fastlens::codec::consts::VALUES_PER_VECTOR * 8U * sizeof(int16_t));
+		          2809U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR * 8U * sizeof(int16_t));
 		EXPECT_EQ(policy.estimated_output_bytes, 360000U * 8U * sizeof(int16_t));
 		EXPECT_NE(policy.reason.find("active_physical_coefficients=8"), std::string::npos);
 		EXPECT_NE(policy.reason.find("estimated_pushdown_decoded_bytes="), std::string::npos);
@@ -2861,9 +2866,9 @@ TEST(JpegDct, AutoPipelinePolicyAvoidsTinyRowgroupOverhead) {
 		EXPECT_EQ(policy.selected_coefficient_count, 8U);
 		EXPECT_EQ(policy.active_physical_coefficient_count, 6U);
 		EXPECT_EQ(policy.estimated_pushdown_decoded_bytes,
-		          52333U * fastlens::codec::consts::VALUES_PER_VECTOR * 6U * sizeof(int16_t));
+		          52333U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR * 6U * sizeof(int16_t));
 		EXPECT_EQ(policy.estimated_full_decoded_bytes,
-		          71999U * fastlens::codec::consts::VALUES_PER_VECTOR *
+		          71999U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR *
 		              fastlens::execution::detail::kAutoJpegDctCoefficientCount * sizeof(int16_t));
 		EXPECT_EQ(policy.estimated_output_bytes, 14237789U * 8U * sizeof(int16_t));
 		EXPECT_NE(policy.reason.find("coefficient_selection_pushdown"), std::string::npos);
@@ -3198,7 +3203,7 @@ TEST(JpegDct, SelectedVectorPlanningCompactsAndRemapsMultiVectorChunks) {
 	using fastlens::jpeg::detail::selected_decode_chunks_fit;
 	using fastlens::jpeg::detail::selected_decode_vectors;
 
-	const auto     vec_values       = static_cast<uint32_t>(fastlens::codec::consts::VALUES_PER_VECTOR);
+	const auto     vec_values       = static_cast<uint32_t>(fastlanes::gpu::codec::consts::VALUES_PER_VECTOR);
 	const unsigned unpack_n_vectors = 4;
 	const std::vector<JpegDctDeviceGatherItem> items {
 	    JpegDctDeviceGatherItem {0, 5U * vec_values + 7U, 0},
@@ -3255,7 +3260,7 @@ TEST(JpegDct, SelectedVectorPlanningRejectsTailChunkOverrun) {
 	using fastlens::jpeg::detail::selected_decode_chunks_fit;
 	using fastlens::jpeg::detail::selected_decode_vectors;
 
-	const auto     vec_values       = static_cast<uint32_t>(fastlens::codec::consts::VALUES_PER_VECTOR);
+	const auto     vec_values       = static_cast<uint32_t>(fastlanes::gpu::codec::consts::VALUES_PER_VECTOR);
 	const unsigned unpack_n_vectors = 4;
 	const std::vector<JpegDctDeviceGatherItem> tail_items {
 	    JpegDctDeviceGatherItem {0, 9U * vec_values + 5U, 0},
@@ -3460,7 +3465,7 @@ protected:
 			const auto tokens = read_first_rowgroup_root_tokens(fls_path);
 			ASSERT_EQ(tokens.size(), 64U);
 			for (const auto token : tokens) {
-				EXPECT_TRUE(fastlens::expression::is_supported_token(token)) << fastlanes::token_to_string(token);
+				EXPECT_TRUE(fastlanes::gpu::expression::is_supported_token(token)) << fastlanes::token_to_string(token);
 				if (specs()[shard_id].force) {
 					EXPECT_EQ(token, specs()[shard_id].token);
 				} else if (specs()[shard_id].token == fastlanes::OperatorToken::EXP_CONSTANT_I16) {

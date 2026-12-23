@@ -23,54 +23,67 @@ jobs:
         run: |
           mkdir -p "$HOME/tmp"
           export TMPDIR="$HOME/tmp"
-          python -B -m unittest fastlens.tests.test_documentation fastlens.tests.test_binary_spec fastlens.tests.test_cli fastlens.tests.test_annotations fastlens.benchmarks.paper.tests.test_compression_control.CompressionControlTests -v
+          python -B -m unittest fastlens.tests.test_documentation fastlens.tests.test_binary_spec fastlens.tests.test_cli fastlens.tests.test_annotations -v
   native:
+    if: vars.FLS_SDK_REPOSITORY != '' && vars.FLS_SDK_REVISION != ''
     runs-on: ubuntu-24.04
-    container: nvidia/cuda:12.8.1-devel-ubuntu24.04
     steps:
-      - name: Install build prerequisites
-        run: apt-get update && apt-get install -y git cmake clang g++ make libjpeg-dev python3 python3-pil
       - uses: actions/checkout@v4
-      - name: Trust the checked-out workspace in the CUDA container
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Configure and build native checks
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.FLS_SDK_REPOSITORY }}
+          ref: ${{ vars.FLS_SDK_REVISION }}
+          path: sdk-source
+      - name: Build converters against an installed CPU SDK
         run: |
-          mkdir -p "$HOME/tmp"
-          export TMPDIR="$HOME/tmp"
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CUDA_HOST_COMPILER=g++ -DCMAKE_CUDA_ARCHITECTURES=89 -DFASTLENS_BUILD_TORCH=OFF -DFASTLENS_BUILD_TESTS=ON -DFASTLENS_BUILD_BENCHMARKS=ON -DFASTLENS_BUILD_TOOLS=ON -DFASTLENS_WITH_JPEG_DCT=ON -DFLS_ENABLE_DATA=OFF
-          cmake --build build --target fastlens_jpeg_dct_tool fastlens_block_major_access_tool fastlens_raw_dct_control fastlens_dct_storage fastlens_compact_format_tests fastlens_block_major_access_tests --parallel 2
-      - name: Convert bundled JPEGs, inspect, verify coefficients and prepare controls
-        run: |
-          export TMPDIR="$HOME/tmp"
-          export FASTLENS_BUILD_DIR="$PWD/build"
-          export FASTLENS_REQUIRE_NATIVE_TESTS=1 FASTLENS_REQUIRE_PREPARATION_TESTS=1
-          python3 -B -m unittest fastlens.tests.test_cli_native.NativeCliTests fastlens.benchmarks.paper.tests.test_compression_control -v
-          build/fastlens/tests/fastlens_compact_format_tests
-          build/fastlens/tests/fastlens_block_major_access_tests
+          sudo apt-get update
+          sudo apt-get install -y clang libjpeg-dev python3-pil
+          cmake -S sdk-source -B build-sdk -DCMAKE_BUILD_TYPE=Release \
+            -DFLS_BUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdk"
+          cmake --build build-sdk --parallel 2
+          cmake --install build-sdk
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/sdk" -DFASTLENS_CONVERTER_ONLY=ON
+          cmake --build build --parallel 2
+          FASTLENS_BUILD_DIR="$PWD/build" FASTLENS_REQUIRE_NATIVE_TESTS=1 \
+            python3 -B -m unittest fastlens.tests.test_cli_native.NativeCliTests -v
   gpu:
     if: github.event_name == 'workflow_dispatch' && inputs.run_gpu
     runs-on: [self-hosted, linux, x64, president]
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - {variant: cu128, toolkit: '12.8'}
+          - {variant: cu130, toolkit: '13.0'}
     env:
-      CUDA_VISIBLE_DEVICES: GPU-40c637bd-acf5-ea1a-0df8-617138228467
+      FLS_CUDA_VARIANT: ${{ matrix.variant }}
+      CUDA_HOME: /usr/local/cuda-${{ matrix.toolkit }}
+      WHEELS: ${{ vars.FLS_WHEELS }}
       CMAKE_BUILD_PARALLEL_LEVEL: '8'
+      FASTLENS_REQUIRE_CUDA_SMOKE: '1'
     steps:
       - uses: actions/checkout@v4
-      - name: Select the runner's installed FastLens CUDA environment
+      - name: Build from the installed CPU and GPU wheels
         run: |
-          echo "$HOME/miniconda3/envs/fastlanes-cuda/bin" >> "$GITHUB_PATH"
-          echo "CUDA_HOME=$HOME/miniconda3/envs/fastlanes-cuda" >> "$GITHUB_ENV"
-      - name: Build with the runner's installed CUDA and PyTorch environment
+          test -d "$WHEELS/$FLS_CUDA_VARIANT"
+          export CUDACXX="$CUDA_HOME/bin/nvcc" CUDAHOSTCXX=/usr/bin/g++
+          export CMAKE_ARGS="-DCUDAToolkit_ROOT=$CUDA_HOME"
+          python3.11 -m venv "$RUNNER_TEMP/build-env"
+          "$RUNNER_TEMP/build-env/bin/python" -m pip wheel --no-index --no-deps \
+            --find-links "$WHEELS" --find-links "$WHEELS/$FLS_CUDA_VARIANT" \
+            --wheel-dir "$RUNNER_TEMP/dist" .
+      - name: Install into a clean environment and test both layouts, training and RGB
         run: |
-          ./scripts/build.sh -DCMAKE_C_COMPILER=/usr/bin/gcc -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
-            -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc" \
-            -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++ -DCUDA_HOST_COMPILER=/usr/bin/g++ \
-            -DCMAKE_CUDA_ARCHITECTURES=89 \
-            -DJPEG_INCLUDE_DIR="$CUDA_HOME/include" -DJPEG_LIBRARY_RELEASE="$CUDA_HOME/lib/libjpeg.so" \
-            -DFLS_ENABLE_DATA=OFF
-      - name: Execute documented tensor examples and numerical checks
-        run: |
-          mkdir -p "$HOME/tmp"
-          export TMPDIR="$HOME/tmp" FASTLENS_REQUIRE_CUDA_SMOKE=1 FASTLENS_REQUIRE_NATIVE_TESTS=1
-          export FASTLENS_BUILD_DIR="$PWD/build"
-          export PYTHONPATH="$PWD:$PWD/build/fastlens/torch"
-          python3 -B -m unittest fastlens.torch.tests.test_converted_store -v
+          python3.11 -m venv "$RUNNER_TEMP/check"
+          source "$RUNNER_TEMP/check/bin/activate"
+          cd "$RUNNER_TEMP"
+          python -m pip install --no-index --only-binary=:all: --find-links "$WHEELS" \
+            --find-links "$WHEELS/$FLS_CUDA_VARIANT" "pyfastlanes[fastlens]" \
+            dist/pyfastlanes_fastlens-*.whl "torchvision==0.26.0+$FLS_CUDA_VARIANT" numpy pillow
+          python -m pip check
+          fastlens --help
+          for test in test_image_major.py test_rgb_imagenet.py; do
+            python -I -m unittest discover -s "$GITHUB_WORKSPACE/fastlens/torch/tests" -p "$test" -v
+          done

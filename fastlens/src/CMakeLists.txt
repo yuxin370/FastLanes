@@ -11,8 +11,7 @@ function(fastlens_configure_library target)
                 $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../include>
                 $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
         target_include_directories(${target} PRIVATE
-                ${CMAKE_CURRENT_SOURCE_DIR}
-                ${CUDAToolkit_INCLUDE_DIRS})
+                ${CMAKE_CURRENT_SOURCE_DIR})
         apply_warnings(${target})
 endfunction()
 
@@ -20,7 +19,7 @@ add_library(fastlens_compact_format STATIC
         format/compact_descriptor_v3.cpp
         format/compact_shard_reader.cpp)
 fastlens_configure_library(fastlens_compact_format)
-target_link_libraries(fastlens_compact_format PUBLIC FLS::gpu)
+target_link_libraries(fastlens_compact_format PUBLIC FLS::core)
 
 if (FASTLENS_WITH_JPEG_DCT)
         add_library(fastlens_jpeg_dct_storage STATIC
@@ -29,6 +28,9 @@ if (FASTLENS_WITH_JPEG_DCT)
 				jpeg/jpeg_dct_block_major_plan.cpp
 				jpeg/jpeg_dct_decode.cpp
 				jpeg/jpeg_dct_expression_validation.cpp
+                jpeg/jpeg_dct_exact_verifier.cpp
+                jpeg/jpeg_dct_prepared_plan.cpp
+                jpeg/jpeg_dct_planner.cpp
                 jpeg/jpeg_dct_metadata.cpp
                 jpeg/jpeg_dct_container.cpp
                 jpeg/jpeg_dct_order.cpp
@@ -42,8 +44,14 @@ if (FASTLENS_WITH_JPEG_DCT)
         target_link_libraries(fastlens_jpeg_dct_storage PUBLIC
                 fastlens_compact_format
                 FLS::core
-                FLS::gpu
                 JPEG::JPEG)
+        # Preserve the fused crop arithmetic used to produce the revision training inputs.
+        if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$" AND NOT MSVC)
+                set_source_files_properties(jpeg/jpeg_dct_planner.cpp PROPERTIES COMPILE_OPTIONS -mfma)
+        endif ()
+        if (FASTLENS_CONVERTER_ONLY)
+                return()
+        endif ()
 
         add_library(fastlens_jpeg_dct_device STATIC
                 api/direct_dct.cpp
@@ -51,9 +59,6 @@ if (FASTLENS_WITH_JPEG_DCT)
                 api/direct_dct_pls_postprocess.cu
                 jpeg/jpeg_dct_device_bridge.cpp
 				jpeg/jpeg_dct_active_output_schedule.cpp
-                jpeg/jpeg_dct_exact_verifier.cpp
-                jpeg/jpeg_dct_prepared_plan.cpp
-                jpeg/jpeg_dct_planner.cpp
                 jpeg/jpeg_dct_device.cu
                 jpeg/jpeg_dct_gather_kernels.cu
                 jpeg/jpeg_dct_transform_kernels.cu)

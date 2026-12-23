@@ -7,11 +7,15 @@ import subprocess
 import tempfile
 import unittest
 
+from fastlens import cli
 from fastlens.profiles.rgbnomore import TRAINING_PLS, VALIDATION
 from fastlens.torch import DirectDctPipeline, DirectDctReader, TrainingPolicy
 
 
-@unittest.skipUnless(os.environ.get("FASTLENS_BUILD_DIR"), "set FASTLENS_BUILD_DIR for the CUDA test")
+@unittest.skipUnless(
+    os.environ.get("FASTLENS_BUILD_DIR") or (cli.PACKAGE_DIR / "bin").is_dir(),
+    "install the FastLens wheel or set FASTLENS_BUILD_DIR",
+)
 class ImageMajorTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -24,9 +28,9 @@ class ImageMajorTest(unittest.TestCase):
                 raise RuntimeError("CUDA device/driver unavailable but FASTLENS_REQUIRE_CUDA_SMOKE=1")
             raise unittest.SkipTest("CUDA device/driver unavailable")
 
-        build = Path(os.environ["FASTLENS_BUILD_DIR"]).resolve() / "fastlens"
-        cls.module = build / "torch"
-        tools = build / "tools/jpeg_dct"
+        build = os.environ.get("FASTLENS_BUILD_DIR")
+        cls.module = Path(build).resolve() / "fastlens/torch" if build else None
+        tools = cli.find_tools(None)
         temporary = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -47,7 +51,7 @@ class ImageMajorTest(unittest.TestCase):
         for layout in ("spatial-major", "image-major"):
             store = root / layout
             subprocess.run([
-                tools / "fastlens_jpeg_dct_tool", "--shard", "--out-dir", store,
+                tools["fastlens_jpeg_dct_tool"], "--shard", "--out-dir", store,
                 "--physical-layout", layout, "--shard-images", "2",
                 "--metadata-profile", "reconstruct", "--threads", "4", "--input-list", listing,
             ], check=True, stdout=subprocess.DEVNULL)

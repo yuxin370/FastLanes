@@ -1,7 +1,7 @@
 #ifndef FASTLENS_FORMAT_COMPACT_DESCRIPTOR_V3_HPP
 #define FASTLENS_FORMAT_COMPACT_DESCRIPTOR_V3_HPP
 
-#include "format/encoded_rowgroup.hpp"
+#include "fls/reader/encoded_rowgroup.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -91,7 +91,7 @@ struct CompactDescriptorV3MappingStats {
 
 [[nodiscard]] CompactDescriptorV3MappingStats compact_descriptor_v3_mapping_stats() noexcept;
 
-class CompactDescriptorV3 final : public EncodedVectorSource {
+class CompactDescriptorV3 final : public fastlanes::EncodedVectorSource {
 public:
 	static CompactDescriptorV3 Open(const std::filesystem::path& shard_path);
 
@@ -116,15 +116,15 @@ public:
 	// by a later rowgroup fault back in from the verified file.
 	void release_resident_pages() const noexcept override;
 
-	[[nodiscard]] EncodedPayloadRange             payload(size_t index) const override;
+	[[nodiscard]] fastlanes::EncodedPayloadRange             payload(size_t index) const override;
 	[[nodiscard]] std::vector<size_t>             largest_image_backing_bytes(size_t limit) const;
 	[[nodiscard]] CompactV3RowgroupRecord         rowgroup(size_t rowgroup_index) const;
 	[[nodiscard]] CompactV3ImageRecord            image(size_t image_index) const;
 	[[nodiscard]] CompactV3ComponentInput         component(size_t component_index) const;
-	[[nodiscard]] std::vector<EncodedColumnRange> column_ranges(size_t rowgroup_index) const override;
-	[[nodiscard]] EncodedColumnRange coefficient_range(size_t rowgroup_index, size_t coefficient_index) const;
+	[[nodiscard]] std::vector<fastlanes::EncodedColumnRange> column_ranges(size_t rowgroup_index) const override;
+	[[nodiscard]] fastlanes::EncodedColumnRange coefficient_range(size_t rowgroup_index, size_t coefficient_index) const;
 	[[nodiscard]] bool               supports_direct_rowgroup_geometry() const noexcept override;
-	[[nodiscard]] EncodedRowgroup    decode_direct_rowgroup(size_t rowgroup_index) const override;
+	[[nodiscard]] fastlanes::EncodedRowgroup    decode_direct_rowgroup(size_t rowgroup_index) const override;
 	[[nodiscard]] std::unique_ptr<fastlanes::RowgroupDescriptorT> unpack_rowgroup(size_t rowgroup_index) const override;
 
 private:
@@ -133,7 +133,7 @@ private:
 	std::unique_ptr<Impl> impl_;
 };
 
-[[nodiscard]] std::shared_ptr<const EncodedVectorSource> open_compact_vector_source(const std::filesystem::path& path);
+[[nodiscard]] std::shared_ptr<const fastlanes::EncodedVectorSource> open_compact_vector_source(const std::filesystem::path& path);
 [[nodiscard]] bool                                       is_compact_v3_fls(const std::filesystem::path& shard_path);
 
 CompactV3Report compact_standard_fls_to_v3(const std::filesystem::path& input_path,

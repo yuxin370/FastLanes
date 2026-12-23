@@ -1,4 +1,5 @@
-#include "fastlens/jpeg_dct.hpp"
+#include "fastlens/jpeg_dct_storage.hpp"
+#include "fastlens/jpeg_dct_diagnostics.hpp"
 #include "fastlens/profiles/rgbnomore.hpp"
 #include "jpeg/jpeg_dct_expression_validation.hpp"
 #include "jpeg/jpeg_dct_exact_verifier.hpp"

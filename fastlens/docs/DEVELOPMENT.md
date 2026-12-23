@@ -50,34 +50,69 @@ cmake --build ../build-sdk --parallel
 cmake --install ../build-sdk
 ```
 
-The development `pyfastlanes` wheel also contains the SDK. A FastLens wheel
-build discovers it in the build environment through Python package metadata.
-For a native build using that wheel, set `FLS_PREFIX` to the installed
-`pyfastlanes` package directory.
+The CPU and GPU wheels also install these CMake targets in a shared
+`pyfastlanes` prefix. Only the GPU wheel supplies `libFlsGpu.so`. Both
+repositories link to that library for their device and pinned memory pools.
+When using the installed wheels for a native build, set the prefix with
 
-## Build the two preview wheels
+```bash
+export FLS_PREFIX="$(python -c 'from importlib.metadata import distribution; print(distribution("pyfastlanes").locate_file("pyfastlanes"))')"
+```
 
-Use sibling FastLanes and FastLens checkouts and run from the FastLens root.
-This local build targets Linux x86-64 with AVX-512DQ and H100 (SM 90). It
-uses a separate Python 3.11 environment with PyTorch 2.11.0+cu128, CUDA
-toolkit 13.1, CMake, Ninja, scikit-build-core 0.11 and pybind11 2.12.
-Set `CUDA_HOME` to the CUDA 13.1 toolkit prefix.
+### Build just the CPU converter
+
+With `pyfastlanes` installed and libjpeg development headers available, run
+
+```bash
+cmake -S . -B build-converter -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="$FLS_PREFIX" -DFASTLENS_CONVERTER_ONLY=ON
+cmake --build build-converter --parallel
+FASTLENS_BUILD_DIR="$PWD/build-converter" python -m fastlens convert --help
+```
+
+The two native tools require neither CUDA nor Torch. The complete FastLens
+Python distribution includes Torch and uses the GPU SDK for tensor reads.
+
+## Build the three preview wheels
+
+Use the pinned FastLanes integration checkout as a sibling of FastLens.
+Build on Linux x86-64-v3 with Python 3.11, Clang, g++, CMake, Ninja,
+`scikit-build-core>=0.11.3,<0.12` and `pybind11>=2.12,<2.13`. Build the CPU
+wheel once. For each GPU build select a separate environment with the matching
+toolkit in `CUDA_HOME`, CUDA runtime and official PyTorch 2.11.0 wheel.
+Use `FLS_CUDA_VARIANT=cu128` for CUDA 12.8 or `cu130` for 13.0.
+The toolkit, GPU SDK and Torch CUDA versions must agree.
 
 ```bash
 export WHEELS="$(cd .. && pwd)/wheels"
 export CC=/usr/bin/clang CXX=/usr/bin/clang++ CMAKE_GENERATOR=Ninja
-export CUDACXX="$CUDA_HOME/bin/nvcc" CUDAHOSTCXX=/usr/bin/g++ CUDAARCHS=90
 export CMAKE_BUILD_PARALLEL_LEVEL=8
-mkdir -p "$WHEELS"
-CMAKE_ARGS="-Dpybind11_DIR=$(python -m pybind11 --cmakedir) -DCUDAToolkit_ROOT=$CUDA_HOME" \
-  python -m pip wheel --no-index --no-deps --no-build-isolation -w "$WHEELS" ../FastLanes
-python -m pip install --no-index --find-links "$WHEELS" 'pyfastlanes==0.1.4.dev0+cu131'
-CMAKE_ARGS="-DCUDAToolkit_ROOT=$CUDA_HOME -DPython3_EXECUTABLE=$(command -v python)" \
-  python -m pip wheel --no-index --no-deps --no-build-isolation -w "$WHEELS" .
+export FLS_CUDA_VARIANT=cu128
+export CUDACXX="$CUDA_HOME/bin/nvcc" CUDAHOSTCXX=/usr/bin/g++
+variant="$WHEELS/$FLS_CUDA_VARIANT"
+mkdir -p "$variant"
+python -m pip wheel --no-deps --no-build-isolation -w "$WHEELS" ../FastLanes
+python -m pip install --no-index --find-links "$WHEELS" pyfastlanes==0.1.4.dev1
+export CMAKE_ARGS="-DCUDAToolkit_ROOT=$CUDA_HOME"
+python -m pip wheel --no-deps --no-build-isolation -w "$variant" ../FastLanes/gpu
+python -m pip install --no-index --find-links "$WHEELS" --find-links "$variant" \
+  "pyfastlanes-gpu==0.1.4.dev1+$FLS_CUDA_VARIANT"
+python -m pip wheel --no-deps --no-build-isolation -w "$variant" .
 ```
 
-The second build reads the SDK from the first wheel. Test the [install command](../../README.md#requirements-and-installation)
-outside both source directories, in a fresh environment with matching PyTorch.
+For offline installation, place NumPy, the matching Torch, CUDA runtime and their
+dependencies in the selected directory. Test the [installation](../../README.md#requirements-and-installation)
+in a clean environment outside both checkouts. Mixing both CUDA directories
+can cause pip to pick a different local version. Pip cannot detect the driver
+from the wheel tag.
+
+The native CI job takes the integration repository and its pinned commit
+from `FLS_SDK_REPOSITORY` and `FLS_SDK_REVISION`. The manual GPU job runs
+on a trusted runner with CUDA toolkits under `/usr/local/cuda-12.8` and
+`/usr/local/cuda-13.0`. Set `FLS_WHEELS` to the local wheel directory with
+the pinned SDK, build dependencies, PyTorch and the matching torchvision,
+NumPy and Pillow test dependencies. The job builds FastLens locally, then
+installs and tests the wheel outside the checkout.
 
 ## Build and smoke test
 
@@ -85,7 +120,7 @@ With the `fastlens` environment active, build and run the smoke tests:
 
 ```bash
 ./scripts/build.sh \
-  -DCMAKE_PREFIX_PATH="$FLS_PREFIX" -DFASTLENS_BUILD_BENCHMARKS=OFF \
+  -DCMAKE_PREFIX_PATH="$FLS_PREFIX" \
   -DCMAKE_CUDA_COMPILER="$CONDA_PREFIX/bin/nvcc" \
   -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++ \
   -DCMAKE_CUDA_ARCHITECTURES=90
@@ -108,7 +143,6 @@ Additional build options:
 
 - `FASTLENS_BUILD_DIR` selects a different build directory used by `build.sh`; documentation examples use `build/`.
 - `CMAKE_BUILD_PARALLEL_LEVEL` controls parallel build jobs.
-- `FASTLENS_WITH_NVCOMP=ON` enables optional nvCOMP comparisons; the FastLens input pipeline does not depend on nvCOMP.
 - CMake looks for GoogleTest locally and otherwise downloads v1.18.0 for tests. For an offline build, pass `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=/path/to/googletest`.
 
 DALI, FFCV, CoorDL, L3 and the RGB-no-more `dct_manip` extension have additional setup steps in the [benchmark guides](../benchmarks/README.md).
@@ -153,8 +187,6 @@ FASTLENS_REQUIRE_CUDA_SMOKE=1 ctest --test-dir build --output-on-failure \
   -R 'FastLensPipelineFacadePython|FastLensDirectDctLifetimeTorchPython'
 ```
 
-Benchmark tests retain the `benchmark` label; use `-LE 'benchmark|nightly'` for
-regular functional checks, or `-L benchmark` for experiment tooling checks.
 The optional native scheduler comparison probe can be built with
 `cmake --build build --target _fastlens_phase2_native_ab`.
 The runtime no-D2H check also enforces asynchronous submission; it scans native
@@ -172,7 +204,7 @@ ctest --test-dir build -L fastlens-gpu --output-on-failure
 
 GPU tests require a working CUDA device. Some integration tests also require local datasets, as documented in the corresponding test setup.
 
-The CUDA toolkit is required to configure the project, including when only CPU tests are run.
+The native tensor tests require the CUDA toolkit. The converter-only build works with the CPU SDK.
 
 ## Documentation checks
 

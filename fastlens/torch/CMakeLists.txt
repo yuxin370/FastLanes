@@ -1,5 +1,13 @@
 find_package(Python3 COMPONENTS Interpreter Development.Module REQUIRED)
 
+execute_process(
+        COMMAND "${Python3_EXECUTABLE}" -c "import torch; print(torch.version.cuda)"
+        OUTPUT_VARIABLE FASTLENS_TORCH_CUDA OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND_ERROR_IS_FATAL ANY)
+if (NOT FASTLENS_TORCH_CUDA STREQUAL "${CUDAToolkit_VERSION_MAJOR}.${CUDAToolkit_VERSION_MINOR}")
+        message(FATAL_ERROR "Torch CUDA ${FASTLENS_TORCH_CUDA} does not match toolkit ${CUDAToolkit_VERSION}")
+endif ()
+
 if (NOT Torch_DIR)
         execute_process(
                 COMMAND ${Python3_EXECUTABLE} -c "import torch; print(torch.utils.cmake_prefix_path)"
@@ -20,7 +28,7 @@ endif ()
 if (CMAKE_CUDA_ARCHITECTURES AND NOT TORCH_CUDA_ARCH_LIST AND NOT DEFINED ENV{TORCH_CUDA_ARCH_LIST})
         set(FASTLENS_TORCH_CUDA_ARCH_LIST)
         foreach (FASTLENS_CUDA_ARCH IN LISTS CMAKE_CUDA_ARCHITECTURES)
-                if (FASTLENS_CUDA_ARCH MATCHES "^([0-9]+)([a-z]?)$")
+                if (FASTLENS_CUDA_ARCH MATCHES "^([0-9]+)([a-z]?)(-real|-virtual)?$")
                         set(FASTLENS_CUDA_ARCH_NUM "${CMAKE_MATCH_1}")
                         set(FASTLENS_CUDA_ARCH_SUFFIX "${CMAKE_MATCH_2}")
                         string(LENGTH "${FASTLENS_CUDA_ARCH_NUM}" FASTLENS_CUDA_ARCH_NUM_LENGTH)
@@ -88,11 +96,16 @@ set_target_properties(_fastlens_direct_dct PROPERTIES
 if (FASTLENS_INSTALL_TORCH_PACKAGE)
 	if (SKBUILD)
 		set(FASTLENS_SDK_LIBDIR "$ORIGIN/../../pyfastlanes/lib")
+		if (CUDAToolkit_VERSION_MAJOR EQUAL 12)
+			set(FASTLENS_CUDA_LIBDIR "$ORIGIN/../../nvidia/cuda_runtime/lib")
+		else ()
+			set(FASTLENS_CUDA_LIBDIR "$ORIGIN/../../nvidia/cu13/lib")
+		endif ()
 	else ()
 		set(FASTLENS_SDK_LIBDIR "$<TARGET_FILE_DIR:FLS::gpu>")
 	endif ()
 	set_target_properties(_fastlens_direct_dct PROPERTIES
-		INSTALL_RPATH "${FASTLENS_SDK_LIBDIR};$ORIGIN/../../torch/lib")
+		INSTALL_RPATH "${FASTLENS_SDK_LIBDIR};$ORIGIN/../../torch/lib;${FASTLENS_CUDA_LIBDIR}")
 	install(TARGETS _fastlens_direct_dct
 		LIBRARY DESTINATION fastlens/torch
 		RUNTIME DESTINATION fastlens/torch)
