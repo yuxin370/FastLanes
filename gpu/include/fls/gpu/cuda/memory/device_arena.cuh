@@ -80,7 +80,7 @@ public:
 			// The aggregate staged slab retains a 256-byte-aligned device
 			// base, but individual values only require their C++ type
 			// alignment. Padding every scalar/operand to 256 bytes inflated
-			// JPEG workset H2D traffic by several megabytes per batch.
+			// workset H2D traffic by several megabytes per batch.
 			staged_bytes_   = align_staged_offset(staged_bytes_, alignof(T));
 			e.staged_offset = staged_bytes_;
 			staged_bytes_   = checked_add(staged_bytes_, alloc_bytes, "DeviceArena staged area overflow");
@@ -195,7 +195,7 @@ private:
 	std::vector<Entry>                 entries_;
 	std::vector<size_t>                staged_entry_indices_;
 	std::vector<BackingRegion>         regions_;
-	// Stable region indices sorted by host address. Compact-v3 contributes
+	// Stable region indices sorted by host address. A batched read contributes
 	// disjoint pinned shard arenas, while small codec operands often live
 	// outside every arena; indexed negative lookups avoid a full shard scan.
 	std::vector<size_t>                region_order_;

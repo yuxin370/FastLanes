@@ -39,12 +39,6 @@ struct SparseReaderInitializationStats {
 	bool   sparse_recipe_loaded        = false;
 };
 
-// DeviceArena places independently registered backing regions on 256-byte
-// boundaries. Compact batch reads preserve the same boundary between
-// rowgroups so coalescing adjacent host regions cannot turn a later rowgroup
-// into a misaligned device subspan.
-inline constexpr size_t kCompactBatchRowgroupAlignment = 256U;
-
 class SparseVectorReadPlan {
 public:
 	enum class SubmissionBackend {
@@ -110,12 +104,14 @@ struct SparseVectorBundleIndex;
 
 } // namespace detail
 
-class CompactDescriptorV3;
+class EncodedVectorSource;
 
 struct FlsReaderOptions {
-	bool load_column_names                 = true;
-	bool enable_sparse_vector_reads         = true;
-	bool build_shared_zero_copy_schema_plan = true;
+	// Return null for a standard FLS table. Called only on initial open.
+	std::shared_ptr<const EncodedVectorSource> (*open_vector_source)(const std::filesystem::path&) = nullptr;
+	bool load_column_names                                                                         = true;
+	bool enable_sparse_vector_reads                                                                = true;
+	bool build_shared_zero_copy_schema_plan                                                        = true;
 	// A recipe sidecar is read-only at runtime. Missing, invalid, or non-matching
 	// records fall back to the synchronous source-index path; readers never grow
 	// or rewrite this file while serving reads.
@@ -128,7 +124,7 @@ struct FlsReaderOptions {
 
 // Immutable descriptor/schema/index state shared by short-lived payload
 // readers.  Keeping this state separate lets the training reader bound open
-// payload readers without repeatedly mmap'ing and validating compact-v3
+// payload readers without repeatedly mmap'ing and validating single-vector
 // descriptors when random sampling revisits an evicted shard.
 class FlsReaderStaticMetadata {
 public:
@@ -160,18 +156,11 @@ public:
 	size_t                            rowgroup_count() const;
 	size_t                            rowgroup_storage_bytes(size_t rowgroup_idx) const;
 	bool                              has_sparse_vector_bundle() const noexcept;
-	bool                              is_compact_v3() const noexcept;
-	[[nodiscard]] const SparseReaderInitializationStats& sparse_initialization_stats() const noexcept;
+	const EncodedVectorSource*                                   vector_source() const noexcept;
+	[[nodiscard]] const SparseReaderInitializationStats&         sparse_initialization_stats() const noexcept;
 	[[nodiscard]] std::shared_ptr<const FlsReaderStaticMetadata> share_static_metadata() const noexcept;
-	[[nodiscard]] size_t static_metadata_bytes() const noexcept;
-	size_t                            compact_batch_backing_bytes(
-	                               const std::vector<size_t>& rowgroup_indices) const;
-	// Return the largest whole-image Compact-v3 backing requirements. Each
-	// value includes rowgroup alignment and is padded at the image boundary, so
-	// sums remain a safe upper bound when several images share one shard arena.
-	// Descriptor pages faulted by the full scan are released before returning;
-	// the validated mmap and pointer identities remain intact.
-	[[nodiscard]] std::vector<size_t> compact_largest_image_backing_bytes(size_t limit) const;
+	[[nodiscard]] size_t                                         static_metadata_bytes() const noexcept;
+	size_t                            batch_backing_bytes(const std::vector<size_t>& rowgroup_indices) const;
 	bool                              sparse_vector_read_supported(size_t rowgroup_idx,
 	                                                              std::string* reason = nullptr) const;
 	SparseVectorReadPlan compile_sparse_vector_read_plan(size_t                       rowgroup_idx,
@@ -204,7 +193,6 @@ public:
 	                                     size_t                backing_capacity,
 	                                     bool                  backing_is_pinned                       = false,
 	                                     ZeroCopyReadTiming*   timing                                  = nullptr,
-	                                     bool                  prefer_compact_direct_geometry          = false,
 	                                     std::shared_ptr<const SelectedSegmentViews> selected_segments = {},
 	                                     size_t                                      selected_n_vecs   = 0);
 
@@ -245,14 +233,14 @@ public:
 	ZeroCopyRowgroup read_rowgroup_zero_copy_selected_columns(size_t                      rowgroup_idx,
 	                                                          const std::vector<uint8_t>& selected_columns,
 	                                                          ZeroCopyReadTiming*         timing = nullptr);
-	// Compact-v3 payloads are physically ordered by rowgroup. Sort the requested
+	// Single-vector payloads are physically ordered by rowgroup. Sort the requested
 	// rowgroups by payload offset, join adjacent payloads into preadv runs, and
 	// preserve the caller's rowgroup order in the returned views.
 	std::vector<ZeroCopyRowgroup>
-	read_compact_rowgroups_zero_copy_scatter(const std::vector<size_t>&       rowgroup_indices,
+	read_vector_rowgroups_zero_copy_scatter(const std::vector<size_t>&       rowgroup_indices,
 	                                         std::vector<ZeroCopyReadTiming>* timings = nullptr,
 	                                         size_t                           view_workers = 1U);
-	std::vector<ZeroCopyRowgroup> read_compact_rowgroups_zero_copy_scatter_into(
+	std::vector<ZeroCopyRowgroup> read_vector_rowgroups_zero_copy_scatter_into(
 	    const std::vector<size_t>&       rowgroup_indices,
 	    std::shared_ptr<void>            backing_owner,
 	    std::byte*                       backing_data,
@@ -261,11 +249,11 @@ public:
 	    std::vector<ZeroCopyReadTiming>* timings           = nullptr,
 	    size_t                           view_workers      = 1U);
 	std::vector<ZeroCopyRowgroup>
-	read_compact_rowgroups_zero_copy_selected_columns(const std::vector<size_t>&       rowgroup_indices,
+	read_vector_rowgroups_zero_copy_selected_columns(const std::vector<size_t>&       rowgroup_indices,
 	                                                  const std::vector<uint8_t>&      selected_columns,
 	                                                  std::vector<ZeroCopyReadTiming>* timings = nullptr,
 	                                                  size_t                           view_workers = 1U);
-	std::vector<ZeroCopyRowgroup> read_compact_rowgroups_zero_copy_selected_columns_into(
+	std::vector<ZeroCopyRowgroup> read_vector_rowgroups_zero_copy_selected_columns_into(
 	    const std::vector<size_t>&       rowgroup_indices,
 	    const std::vector<uint8_t>&      selected_columns,
 	    std::shared_ptr<void>            backing_owner,
@@ -296,7 +284,7 @@ private:
 
 	std::shared_ptr<fastlanes::File>                        m_file;
 	std::shared_ptr<const fastlanes::TableDescriptorHandle> m_table_descriptor;
-	std::shared_ptr<CompactDescriptorV3>                    m_compact_descriptor;
+	std::shared_ptr<const EncodedVectorSource>               m_vector_source;
 	std::shared_ptr<const detail::SparseVectorBundleIndex>  m_sparse_vector_bundle;
 	std::shared_ptr<const detail::SparseDatasetAccessIndex> m_sparse_access_index;
 	bool                                                    m_load_column_names = true;

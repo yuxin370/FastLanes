@@ -117,7 +117,7 @@ struct Rowgroup {
 	size_t                backing_storage_capacity_bytes = 0;
 	std::shared_ptr<void> transient_memory_accounting;
 	// Empty means every column is materialized. A non-empty list identifies
-	// the logical columns materialized by a coefficient-range read; the
+	// the logical columns materialized by a column-range read; the
 	// columns vector retains its original indexing for aliases/dictionaries.
 	std::vector<uint8_t> materialized_column_indices;
 	std::shared_ptr<const PackedRowgroupDevicePayload> packed_device_payload;

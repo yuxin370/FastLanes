@@ -23,9 +23,9 @@
 
 namespace fastlens::format {
 
-class CompactDescriptorV3;
-struct CompactV3DirectColumn;
-struct CompactV3DirectRowgroup;
+class EncodedVectorSource;
+struct EncodedColumn;
+struct EncodedRowgroup;
 
 using HostColumnVariant = fastlens::execution::EncodedPayload;
 using Column            = fastlens::execution::Column;
@@ -43,8 +43,8 @@ struct ZeroCopyColumn {
 	const flatbuffers::Vector<uint64_t>* operand_tokens    = nullptr;
 	const std::vector<uint32_t>*         operand_ids       = nullptr;
 	const fastlanes::ColumnView*         column_view       = nullptr;
-	const CompactV3DirectRowgroup*       compact_rowgroup  = nullptr;
-	const CompactV3DirectColumn*         compact_column    = nullptr;
+	const EncodedRowgroup*               encoded_rowgroup  = nullptr;
+	const EncodedColumn*                 encoded_column    = nullptr;
 	fastlanes::span<std::byte>           column_span;
 	bool                                 skip_decompress = false;
 	std::optional<size_t>                alias_of;
@@ -56,17 +56,16 @@ struct ZeroCopyRowgroup {
 	size_t                                                  n_vecs         = 0;
 	size_t                                                  n_tuples       = 0;
 	std::shared_ptr<const fastlanes::TableDescriptorHandle> table_descriptor_owner;
-	// Compact v3 reconstructs one bounded RowgroupDescriptor FlatBuffer on
-	// demand and owns those bytes without ever materializing a TableDescriptor.
-	std::shared_ptr<const std::vector<uint8_t>>             rowgroup_descriptor_owner;
-	std::shared_ptr<const CompactDescriptorV3>              compact_descriptor_owner;
-	std::shared_ptr<const CompactV3DirectRowgroup>           compact_direct_owner;
-	std::shared_ptr<const ZeroCopySchemaPlan>               schema_plan_owner;
+	// Non-direct sources own the serialized descriptor for this rowgroup.
+	std::shared_ptr<const std::vector<uint8_t>>                         rowgroup_descriptor_owner;
+	std::shared_ptr<const EncodedVectorSource>                          vector_source_owner;
+	std::shared_ptr<const EncodedRowgroup>                              direct_owner;
+	std::shared_ptr<const ZeroCopySchemaPlan>                           schema_plan_owner;
 	const fastlanes::RowgroupDescriptor*                    rowgroup_descriptor = nullptr;
 	const ZeroCopySchemaPlan*                                           schema_plan         = nullptr;
 	std::shared_ptr<void>                                               backing_owner;
 	fastlanes::span<std::byte>                                          backing_span;
-	// A batched compact-v3 read can place multiple aligned rowgroup spans in
+	// A batched single-vector read can place multiple aligned rowgroup spans in
 	// one pinned allocation. Register the complete allocation with DeviceArena
 	// so every encoded pointer resolves at its aligned relative offset while
 	// the arena still issues one aggregate H2D copy (including alignment gaps).
@@ -75,8 +74,8 @@ struct ZeroCopyRowgroup {
 	bool                                                                backing_is_pinned = false;
 	std::shared_ptr<fastlanes::RowgroupView>                            rowgroup_view;
 	std::vector<ZeroCopyColumn>                                         columns;
-	// Empty means that the complete rowgroup backing is present. Compact-v3
-	// coefficient-range reads set this to the logical columns that may be
+	// Empty means that the complete rowgroup backing is present. Single-vector
+	// column-range reads set this to the logical columns that may be
 	// materialized; dependency columns are discovered recursively.
 	std::vector<uint8_t>                                                materialized_column_indices;
 	std::shared_ptr<const fastlens::execution::PackedRowgroupDevicePayload> packed_device_payload;
@@ -105,13 +104,13 @@ struct ZeroCopyReadTiming {
 	size_t                                merged_gap_bytes                 = 0;
 	size_t                                hole_clear_bytes                 = 0;
 	size_t                                static_prefix_restore_bytes       = 0;
-	size_t                                selected_coefficient_count       = 0;
-	size_t                                full_coefficient_count           = 0;
+	size_t                                selected_column_count       = 0;
+	size_t                                full_column_count           = 0;
 	bool                                  sparse_read_supported            = false;
 	bool                                  used_sparse_read        = false;
 	bool                                  used_bounded_gap_read   = false;
 	bool                                  used_io_uring           = false;
-	bool                                  used_coefficient_range_read = false;
+	bool                                  used_column_range_read = false;
 	bool                                  used_pinned_backing     = false;
 	bool                                  used_vector_bundle_read = false;
 	bool                                  used_vector_bundle_envelope_read = false;

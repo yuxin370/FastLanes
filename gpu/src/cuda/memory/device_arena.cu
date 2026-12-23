@@ -113,7 +113,7 @@ void DeviceArena::coalesce_backing_regions() {
 		return;
 	}
 
-	// The Compact-v3 reader normally registers one already-disjoint pinned
+	// The scatter reader normally registers one already-disjoint pinned
 	// buffer per source shard. Sorting those regions cannot coalesce anything,
 	// but it invalidates every entry's region index and forces a full re-scan of
 	// the (much larger) codec-entry list. Detect that common case while the

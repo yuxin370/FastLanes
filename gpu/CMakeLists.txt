@@ -18,9 +18,7 @@ add_library(FlsGpu SHARED
         src/engine/table/table.cu
         src/engine/workset/streams.cu
         src/engine/workset/upload.cu
-        src/format/compact_descriptor_v3.cpp
-        src/format/compact_read_plan.cpp
-        src/format/compact_shard_reader.cpp
+        src/format/vector_read_plan.cpp
         src/format/range_reader.cpp
         src/format/reader.cu
         src/format/rowgroup_io.cu

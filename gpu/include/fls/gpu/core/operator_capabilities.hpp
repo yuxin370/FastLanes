@@ -95,8 +95,6 @@ inline constexpr std::array<OperatorCapability, 29> kOperatorCapabilities {{
     {fastlanes::OperatorToken::EXP_EQUAL, true, true, false, execution::TypeTag::I8, false,
      execution::PlanKind::UNCOMPRESSED},
     // Nullable I16 columns can select this before expression competition.
-    // JPEG-DCT columns are non-null, but it is still part of the I16 wizard
-    // outcome space and must be represented explicitly in the capability map.
     {fastlanes::OperatorToken::EXP_NULL_I16, false, true, true, execution::TypeTag::I16, false,
      execution::PlanKind::UNCOMPRESSED},
     {fastlanes::OperatorToken::EXP_DICT_I08_FFOR_SLPATCH_U08, true, true, true, execution::TypeTag::I8, true,

@@ -94,8 +94,7 @@ struct WorksetTransfer {
 	fastlens::memory::CudaEvent  timing_start_event;
 	fastlens::memory::CudaEvent  timing_stop_event;
 	// CUDA stream priorities are device-defined: numerically smaller values are
-	// higher priority. JPEG Direct-DCT sets this to the device's least-priority
-	// value before any persistent workset stream is created.
+	// higher priority. Set before creating persistent workset streams.
 	int stream_priority = 0;
 };
 

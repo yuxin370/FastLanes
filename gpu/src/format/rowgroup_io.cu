@@ -4,7 +4,7 @@
 // fastlens/src/format/rowgroup_io.cu
 // ────────────────────────────────────────────────────────
 #include "fls/expression/rpn.hpp"
-#include "format/compact_descriptor_v3.hpp"
+#include "format/encoded_rowgroup.hpp"
 #include "format/rowgroup_io.cuh"
 #include "fastlens/errors.hpp"
 #include <algorithm>
@@ -65,20 +65,20 @@ fastlanes::SegmentView zero_copy_segment(const ZeroCopyColumn& col, const uint32
 	if (col.column_view != nullptr) {
 		return col.column_view->GetSegment(segment_idx);
 	}
-	if (col.compact_rowgroup != nullptr && col.compact_column != nullptr) {
-		const auto& direct_column = *col.compact_column;
-		const size_t total         = col.compact_rowgroup->segments.size();
+	if (col.encoded_rowgroup != nullptr && col.encoded_column != nullptr) {
+		const auto& direct_column = *col.encoded_column;
+		const size_t total         = col.encoded_rowgroup->segments.size();
 		const size_t begin         = direct_column.segment_begin;
 		const size_t count         = direct_column.segment_count;
 		if (begin > total || count > total - begin || segment_idx >= count) {
-			throw std::out_of_range("compact zero-copy segment index out of range");
+			throw std::out_of_range("encoded zero-copy segment index out of range");
 		}
-		const auto& segment = col.compact_rowgroup->segments[begin + segment_idx];
+		const auto& segment = col.encoded_rowgroup->segments[begin + segment_idx];
 		if (segment.entrypoint_offset > col.column_span.size() || segment.entrypoint_size >
 		        col.column_span.size() - static_cast<size_t>(segment.entrypoint_offset) ||
 		    segment.data_offset > col.column_span.size() ||
 		    segment.data_size > col.column_span.size() - static_cast<size_t>(segment.data_offset)) {
-			throw std::out_of_range("compact zero-copy segment geometry exceeds rowgroup backing");
+			throw std::out_of_range("encoded zero-copy segment geometry exceeds rowgroup backing");
 		}
 		auto entrypoint_span = col.column_span.subspan(static_cast<size_t>(segment.entrypoint_offset),
 		                                                static_cast<size_t>(segment.entrypoint_size));
@@ -92,7 +92,7 @@ fastlanes::SegmentView zero_copy_segment(const ZeroCopyColumn& col, const uint32
 			    data_span};
 		case fastlanes::EntryPointType::UINT16:
 			if (entrypoint_span.size() % sizeof(uint16_t) != 0U) {
-				throw std::runtime_error("compact UINT16 entry-point segment has invalid size");
+				throw std::runtime_error("encoded UINT16 entry-point segment has invalid size");
 			}
 			return fastlanes::SegmentView {
 			    fastlanes::EntryPointView<uint16_t>(std::span<uint16_t>(
@@ -100,7 +100,7 @@ fastlanes::SegmentView zero_copy_segment(const ZeroCopyColumn& col, const uint32
 			    data_span};
 		case fastlanes::EntryPointType::UINT32:
 			if (entrypoint_span.size() % sizeof(uint32_t) != 0U) {
-				throw std::runtime_error("compact UINT32 entry-point segment has invalid size");
+				throw std::runtime_error("encoded UINT32 entry-point segment has invalid size");
 			}
 			return fastlanes::SegmentView {
 			    fastlanes::EntryPointView<uint32_t>(std::span<uint32_t>(
@@ -108,7 +108,7 @@ fastlanes::SegmentView zero_copy_segment(const ZeroCopyColumn& col, const uint32
 			    data_span};
 		case fastlanes::EntryPointType::UINT64:
 		default:
-			throw std::runtime_error("compact zero-copy segment uses an unsupported entry-point type");
+			throw std::runtime_error("encoded zero-copy segment uses an unsupported entry-point type");
 		}
 	}
 	if (col.column_descriptor == nullptr) {
@@ -123,16 +123,16 @@ fastlanes::SegmentView zero_copy_segment(const ZeroCopyColumn& col, const uint32
 }
 
 const uint8_t* zero_copy_maximum_data(const ZeroCopyColumn& col) {
-	if (col.compact_rowgroup != nullptr && col.compact_column != nullptr) {
-		const auto& direct_column = *col.compact_column;
-		if (direct_column.maximum_offset > col.compact_rowgroup->maximum_bytes.size() ||
+	if (col.encoded_rowgroup != nullptr && col.encoded_column != nullptr) {
+		const auto& direct_column = *col.encoded_column;
+		if (direct_column.maximum_offset > col.encoded_rowgroup->maximum_bytes.size() ||
 		    direct_column.maximum_size >
-		        col.compact_rowgroup->maximum_bytes.size() - direct_column.maximum_offset) {
-			throw std::out_of_range("compact zero-copy maximum exceeds decoded scalar bytes");
+		        col.encoded_rowgroup->maximum_bytes.size() - direct_column.maximum_offset) {
+			throw std::out_of_range("encoded zero-copy maximum exceeds decoded scalar bytes");
 		}
 		return direct_column.maximum_size == 0U
 		           ? nullptr
-		           : col.compact_rowgroup->maximum_bytes.data() + direct_column.maximum_offset;
+		           : col.encoded_rowgroup->maximum_bytes.data() + direct_column.maximum_offset;
 	}
 	if (col.column_descriptor == nullptr || col.column_descriptor->max() == nullptr ||
 	    col.column_descriptor->max()->binary_data() == nullptr) {
@@ -142,8 +142,8 @@ const uint8_t* zero_copy_maximum_data(const ZeroCopyColumn& col) {
 }
 
 size_t zero_copy_maximum_size(const ZeroCopyColumn& col) {
-	if (col.compact_rowgroup != nullptr && col.compact_column != nullptr) {
-		return col.compact_column->maximum_size;
+	if (col.encoded_rowgroup != nullptr && col.encoded_column != nullptr) {
+		return col.encoded_column->maximum_size;
 	}
 	if (col.column_descriptor == nullptr || col.column_descriptor->max() == nullptr ||
 	    col.column_descriptor->max()->binary_data() == nullptr) {
@@ -153,7 +153,7 @@ size_t zero_copy_maximum_size(const ZeroCopyColumn& col) {
 }
 
 ZeroCopyColumn make_zero_copy_column_from_plan(const ZeroCopyRowgroup& rowgroup, const ZeroCopyColumnPlan& plan_col) {
-	if (rowgroup.rowgroup_descriptor == nullptr && rowgroup.compact_direct_owner == nullptr) {
+	if (rowgroup.rowgroup_descriptor == nullptr && rowgroup.direct_owner == nullptr) {
 		throw std::runtime_error("zero-copy rowgroup plan metadata missing");
 	}
 
@@ -161,13 +161,13 @@ ZeroCopyColumn make_zero_copy_column_from_plan(const ZeroCopyRowgroup& rowgroup,
 	col.column_index      = plan_col.column_index;
 	col.name_ref          = &plan_col.name;
 	col.token             = plan_col.token;
-	if (rowgroup.compact_direct_owner != nullptr) {
-		if (plan_col.column_index >= rowgroup.compact_direct_owner->columns.size()) {
-			throw std::out_of_range("compact zero-copy column plan index out of range");
+	if (rowgroup.direct_owner != nullptr) {
+		if (plan_col.column_index >= rowgroup.direct_owner->columns.size()) {
+			throw std::out_of_range("encoded zero-copy column plan index out of range");
 		}
-		col.compact_rowgroup  = rowgroup.compact_direct_owner.get();
-		col.compact_column    = &rowgroup.compact_direct_owner->columns[plan_col.column_index];
-		col.column_descriptor = col.compact_column->schema;
+		col.encoded_rowgroup  = rowgroup.direct_owner.get();
+		col.encoded_column    = &rowgroup.direct_owner->columns[plan_col.column_index];
+		col.column_descriptor = col.encoded_column->schema;
 	} else {
 		const auto* col_descs = rowgroup.rowgroup_descriptor->m_column_descriptors();
 		if (col_descs == nullptr || plan_col.column_index >= col_descs->size()) {

@@ -6,8 +6,8 @@
 #include "fls/footer/table_descriptor.hpp"
 #include "engine/materialization/zero_copy_materializer.cuh"
 #include "core/operator_capabilities.hpp"
-#include "format/compact_descriptor_v3.hpp"
-#include "format/compact_read_plan.hpp"
+#include "format/encoded_rowgroup.hpp"
+#include "format/vector_read_plan.hpp"
 #include "format/reader.cuh"
 #include "flatbuffers/flatbuffer_builder.h"
 #include "fls/cor/lyt/buf.hpp"
@@ -72,7 +72,7 @@ struct SparseRowgroupAccessIndex {
 	[[nodiscard]] SparseByteRange vector_range(size_t segment, uint32_t first, uint32_t last) const;
 	// For every logical column, identify its non-shared segment positions in
 	// segment_offsets. This lets a single sparse plan intersect spatial vectors
-	// with coefficient columns without rebuilding descriptor geometry.
+	// with columns without rebuilding descriptor geometry.
 	std::vector<std::vector<size_t>> column_vector_range_indices;
 	std::vector<std::byte>           static_prefix;
 };
@@ -1463,34 +1463,23 @@ SparseReadBoundedCoalesceResult coalesce_sparse_read_ranges_bounded(
 
 namespace {
 
-size_t align_compact_batch_offset(const size_t offset) {
-	constexpr size_t alignment = kCompactBatchRowgroupAlignment;
-	static_assert(alignment != 0U && (alignment & (alignment - 1U)) == 0U);
-	if (offset > std::numeric_limits<size_t>::max() - (alignment - 1U)) {
-		throw std::overflow_error("Compact v3 batch backing alignment overflow");
-	}
-	return (offset + alignment - 1U) & ~(alignment - 1U);
-}
-
-struct OwnedCompactRowgroupDescriptor {
+struct OwnedRowgroupDescriptor {
 	std::shared_ptr<const std::vector<uint8_t>> owner;
 	const fastlanes::RowgroupDescriptor*        descriptor = nullptr;
 };
 
-OwnedCompactRowgroupDescriptor make_compact_rowgroup_descriptor(const CompactDescriptorV3& compact,
-	                                                            const size_t rowgroup_index) {
-	const auto native = compact.unpack_rowgroup(rowgroup_index);
+OwnedRowgroupDescriptor make_owned_rowgroup_descriptor(const EncodedVectorSource& source, const size_t rowgroup_index) {
+	const auto                     native = source.unpack_rowgroup(rowgroup_index);
 	flatbuffers::FlatBufferBuilder builder;
-	const auto root = fastlanes::RowgroupDescriptor::Pack(builder, native.get());
+	const auto                     root = fastlanes::RowgroupDescriptor::Pack(builder, native.get());
 	fastlanes::FinishRowgroupDescriptorBuffer(builder, root);
-	auto detached = builder.Release();
-	auto bytes = std::make_shared<std::vector<uint8_t>>(detached.data(), detached.data() + detached.size());
+	auto        detached   = builder.Release();
+	auto        bytes      = std::make_shared<std::vector<uint8_t>>(detached.data(), detached.data() + detached.size());
 	const auto* descriptor = fastlanes::GetRowgroupDescriptor(bytes->data());
 	return {std::move(bytes), descriptor};
 }
 
-bool compact_direct_rowgroup_matches_plan(const CompactV3DirectRowgroup&          rowgroup,
-	                                      const std::vector<ZeroCopyColumnPlan>& plan) {
+bool direct_rowgroup_matches_plan(const EncodedRowgroup& rowgroup, const std::vector<ZeroCopyColumnPlan>& plan) {
 	if (rowgroup.columns.size() != plan.size()) {
 		return false;
 	}
@@ -1527,7 +1516,7 @@ std::byte* metadata_only_backing() noexcept {
 }
 
 template <typename Callback>
-void parallel_for_compact_views(const size_t count, const size_t requested_workers, Callback&& callback) {
+void parallel_for_views(const size_t count, const size_t requested_workers, Callback&& callback) {
 	const size_t worker_count = std::min(count, std::max<size_t>(1U, requested_workers));
 	if (worker_count <= 1U) {
 		for (size_t index = 0U; index < count; ++index) {
@@ -1738,66 +1727,23 @@ void write_recipe_file_atomic(const std::filesystem::path& path, const std::vect
 
 } // namespace
 
-size_t FlsReader::compact_batch_backing_bytes(const std::vector<size_t>& rowgroup_indices) const {
-	if (m_compact_descriptor == nullptr) {
-		throw std::invalid_argument("compact batch backing sizing requires Compact v3");
+size_t FlsReader::batch_backing_bytes(const std::vector<size_t>& rowgroup_indices) const {
+	if (m_vector_source == nullptr) {
+		throw std::invalid_argument("batch backing sizing requires Encoded vector source");
 	}
 	size_t cursor = 0U;
 	for (const size_t rowgroup_index : rowgroup_indices) {
-		const auto record = m_compact_descriptor->rowgroup(rowgroup_index);
+		const auto record = m_vector_source->payload(rowgroup_index);
 		if (record.payload_size == 0U) {
 			continue;
 		}
-		cursor = align_compact_batch_offset(cursor);
+		cursor = align_batch_offset(cursor);
 		if (record.payload_size > std::numeric_limits<size_t>::max() - cursor) {
-			throw std::overflow_error("Compact v3 batch backing size overflow");
+			throw std::overflow_error("Encoded vector source batch backing size overflow");
 		}
 		cursor += record.payload_size;
 	}
 	return cursor;
-}
-
-std::vector<size_t> FlsReader::compact_largest_image_backing_bytes(const size_t limit) const {
-	if (m_compact_descriptor == nullptr) {
-		throw std::invalid_argument("compact image backing sizing requires Compact v3");
-	}
-	if (limit == 0U) {
-		return {};
-	}
-	std::vector<size_t> largest;
-	largest.reserve(std::min(limit, m_compact_descriptor->image_count()));
-	for (size_t image_index = 0U; image_index < m_compact_descriptor->image_count(); ++image_index) {
-		const auto image = m_compact_descriptor->image(image_index);
-		size_t     bytes = 0U;
-		for (size_t local = 0U; local < image.rowgroup_count; ++local) {
-			const size_t rowgroup_index = static_cast<size_t>(image.first_rowgroup) + local;
-			const auto   record         = m_compact_descriptor->rowgroup(rowgroup_index);
-			if (record.payload_size == 0U) {
-				continue;
-			}
-			bytes = align_compact_batch_offset(bytes);
-			if (record.payload_size > std::numeric_limits<size_t>::max() - bytes) {
-				throw std::overflow_error("Compact v3 image backing size overflow");
-			}
-			bytes += record.payload_size;
-		}
-		bytes = align_compact_batch_offset(bytes);
-		if (largest.size() < limit) {
-			largest.push_back(bytes);
-			std::push_heap(largest.begin(), largest.end(), std::greater<size_t> {});
-		} else if (bytes > largest.front()) {
-			std::pop_heap(largest.begin(), largest.end(), std::greater<size_t> {});
-			largest.back() = bytes;
-			std::push_heap(largest.begin(), largest.end(), std::greater<size_t> {});
-		}
-	}
-	std::sort(largest.begin(), largest.end(), std::greater<size_t> {});
-	// Static metadata prewarm deliberately evicts descriptor pages after
-	// validation. The dataset-wide contract scan faults image/rowgroup records
-	// back in, so drop those pages again instead of retaining several GiB across
-	// the full training manifest.
-	m_compact_descriptor->release_resident_pages();
-	return largest;
 }
 
 struct SparseVectorReadPlan::Impl {
@@ -2409,7 +2355,7 @@ FlsReader::FlsReader(const std::filesystem::path& file_path,
 struct FlsReaderStaticMetadata::Impl {
 	std::string                                             source_path_key;
 	std::shared_ptr<const fastlanes::TableDescriptorHandle> table_descriptor;
-	std::shared_ptr<CompactDescriptorV3>                    compact_descriptor;
+	std::shared_ptr<const EncodedVectorSource>                    vector_source;
 	std::shared_ptr<const detail::SparseVectorBundleIndex>  sparse_vector_bundle;
 	std::shared_ptr<const detail::SparseDatasetAccessIndex> sparse_access_index;
 	std::shared_ptr<const ZeroCopySchemaPlan>               zero_copy_schema_plan;
@@ -2438,12 +2384,12 @@ FlsReader::FlsReader(const std::filesystem::path& file_path, const FlsReaderOpti
     : m_file(std::make_shared<fastlanes::File>(file_path))
     , m_load_column_names(options.load_column_names) {
 	const auto descriptor_open_begin = std::chrono::steady_clock::now();
-	if (is_compact_v3_fls(file_path)) {
-		m_compact_descriptor =
-		    std::make_shared<CompactDescriptorV3>(CompactDescriptorV3::Open(file_path));
-	} else {
-		m_table_descriptor = std::make_shared<fastlanes::TableDescriptorHandle>(
-		    detail::load_table_descriptor(*m_file, file_path));
+	if (options.open_vector_source) {
+		m_vector_source = options.open_vector_source(file_path);
+	}
+	if (!m_vector_source) {
+		m_table_descriptor =
+		    std::make_shared<fastlanes::TableDescriptorHandle>(detail::load_table_descriptor(*m_file, file_path));
 	}
 	m_sparse_initialization_stats.descriptor_open_ms = std::chrono::duration<double, std::milli>(
 	    std::chrono::steady_clock::now() - descriptor_open_begin).count();
@@ -2483,13 +2429,13 @@ FlsReader::FlsReader(const std::filesystem::path& file_path, const FlsReaderOpti
 			    prehydrate.metadata_pread_count;
 		}
 	}
-	// Compact-v3 reconstructs per-rowgroup geometry on demand.  Always retain
+	// Single-vector reconstructs per-rowgroup geometry on demand.  Always retain
 	// the shared expression/schema plan so the hot rowgroup-only training path
 	// does not also allocate a RowgroupView and a ZeroCopyColumn vector for all
-	// coefficient columns.  Each reconstructed rowgroup is still checked
+	// columns.  Each reconstructed rowgroup is still checked
 	// against the plan before the fast path is used.
 	const auto schema_plan_begin = std::chrono::steady_clock::now();
-	if (options.build_shared_zero_copy_schema_plan || m_compact_descriptor != nullptr) {
+	if (options.build_shared_zero_copy_schema_plan || m_vector_source != nullptr) {
 		m_zero_copy_schema_plan = std::make_shared<ZeroCopySchemaPlan>(build_shared_zero_copy_schema_plan());
 	}
 	m_sparse_initialization_stats.zero_copy_schema_plan_build_ms =
@@ -2498,7 +2444,7 @@ FlsReader::FlsReader(const std::filesystem::path& file_path, const FlsReaderOpti
 	auto metadata                         = std::make_shared<FlsReaderStaticMetadata::Impl>();
 	metadata->source_path_key             = file_path.lexically_normal().string();
 	metadata->table_descriptor            = m_table_descriptor;
-	metadata->compact_descriptor          = m_compact_descriptor;
+	metadata->vector_source          = m_vector_source;
 	metadata->sparse_vector_bundle        = m_sparse_vector_bundle;
 	metadata->sparse_access_index         = m_sparse_access_index;
 	metadata->zero_copy_schema_plan       = m_zero_copy_schema_plan;
@@ -2510,10 +2456,10 @@ FlsReader::FlsReader(const std::filesystem::path& file_path, const FlsReaderOpti
 	metadata->build_shared_zero_copy_schema_plan = options.build_shared_zero_copy_schema_plan;
 	metadata->sparse_read_recipe_path_key = options.sparse_read_recipe_path.lexically_normal().string();
 	metadata->sparse_read_recipe_source_fingerprint = options.sparse_read_recipe_source_fingerprint;
-	// Compact descriptors dominate retained static storage and are mmap-backed.
+	// External descriptors dominate retained static storage and are mmap-backed.
 	// The small shared schema-plan vectors are accounted separately by their
 	// owned capacities so the cache reports an honest lower-level byte total.
-	metadata->retained_bytes = m_compact_descriptor == nullptr ? 0U : m_compact_descriptor->descriptor_bytes();
+	metadata->retained_bytes = m_vector_source == nullptr ? 0U : m_vector_source->descriptor_bytes();
 	if (m_zero_copy_schema_plan != nullptr) {
 		metadata->retained_bytes += sizeof(ZeroCopySchemaPlan) +
 		                            m_zero_copy_schema_plan->columns.capacity() * sizeof(ZeroCopyColumnPlan) +
@@ -2525,8 +2471,8 @@ FlsReader::FlsReader(const std::filesystem::path& file_path, const FlsReaderOpti
 	}
 	m_static_metadata = std::shared_ptr<const FlsReaderStaticMetadata>(
 	    new FlsReaderStaticMetadata(std::move(metadata)));
-	if (m_compact_descriptor != nullptr) {
-		m_compact_descriptor->release_resident_pages();
+	if (m_vector_source != nullptr) {
+		m_vector_source->release_resident_pages();
 	}
 }
 
@@ -2551,7 +2497,7 @@ FlsReader::FlsReader(const std::filesystem::path&                   file_path,
 		throw std::invalid_argument("FlsReader shared static metadata options do not match the payload reader");
 	}
 	m_table_descriptor       = metadata.table_descriptor;
-	m_compact_descriptor     = metadata.compact_descriptor;
+	m_vector_source     = metadata.vector_source;
 	m_sparse_vector_bundle   = metadata.sparse_vector_bundle;
 	m_sparse_access_index    = metadata.sparse_access_index;
 	m_zero_copy_schema_plan  = metadata.zero_copy_schema_plan;
@@ -2564,8 +2510,8 @@ FlsReader::FlsReader(const std::filesystem::path&                   file_path,
 }
 
 const fastlanes::TableDescriptor* FlsReader::table_descriptor() const {
-	if (m_compact_descriptor != nullptr) {
-		throw std::runtime_error("Compact v3 reader does not load or expose a FastLanes TableDescriptor");
+	if (m_vector_source != nullptr) {
+		throw std::runtime_error("Encoded vector source reader does not load or expose a FastLanes TableDescriptor");
 	}
 	if (m_table_descriptor == nullptr) {
 		throw std::runtime_error("TableDescriptor owner is not initialized");
@@ -2578,16 +2524,16 @@ const fastlanes::TableDescriptor* FlsReader::table_descriptor() const {
 }
 
 size_t FlsReader::rowgroup_count() const {
-	if (m_compact_descriptor != nullptr) {
-		return m_compact_descriptor->rowgroup_count();
+	if (m_vector_source != nullptr) {
+		return m_vector_source->rowgroup_count();
 	}
 	const auto* td = table_descriptor();
 	return static_cast<size_t>(td->m_rowgroup_descriptors()->size());
 }
 
 size_t FlsReader::rowgroup_storage_bytes(const size_t rowgroup_idx) const {
-	if (m_compact_descriptor != nullptr) {
-		return m_compact_descriptor->rowgroup(rowgroup_idx).payload_size;
+	if (m_vector_source != nullptr) {
+		return m_vector_source->payload(rowgroup_idx).payload_size;
 	}
 	const auto* td = m_table_descriptor->Get();
 	if (!td) {
@@ -2605,8 +2551,8 @@ bool FlsReader::has_sparse_vector_bundle() const noexcept {
 	return static_cast<bool>(m_sparse_vector_bundle);
 }
 
-bool FlsReader::is_compact_v3() const noexcept {
-	return static_cast<bool>(m_compact_descriptor);
+const EncodedVectorSource* FlsReader::vector_source() const noexcept {
+	return m_vector_source.get();
 }
 
 const SparseReaderInitializationStats& FlsReader::sparse_initialization_stats() const noexcept {
@@ -2622,12 +2568,12 @@ size_t FlsReader::static_metadata_bytes() const noexcept {
 }
 
 bool FlsReader::sparse_vector_read_supported(const size_t rowgroup_idx, std::string* const reason) const {
-	if (m_compact_descriptor != nullptr) {
-		if (rowgroup_idx >= m_compact_descriptor->rowgroup_count()) {
+	if (m_vector_source != nullptr) {
+		if (rowgroup_idx >= m_vector_source->rowgroup_count()) {
 			throw std::out_of_range("rowgroup_idx out of range");
 		}
 		if (reason != nullptr) {
-			*reason = "compact-v3-rowgroup-is-one-vector";
+			*reason = "single-vector-rowgroup";
 		}
 		return false;
 	}
@@ -2659,12 +2605,12 @@ SparseVectorReadPlan FlsReader::compile_sparse_vector_read_plan(
 	const std::vector<uint32_t>&    selected_vectors,
 	const std::vector<uint8_t>&     selected_columns,
 	const bool                      packed_device_scatter) const {
-	if (m_compact_descriptor != nullptr) {
+	if (m_vector_source != nullptr) {
 		if (!selected_columns.empty()) {
 			throw std::invalid_argument(
 			    "combined selected-vector/selected-column plans require manifest-v1 FLS storage");
 		}
-		if (rowgroup_idx >= m_compact_descriptor->rowgroup_count()) {
+		if (rowgroup_idx >= m_vector_source->rowgroup_count()) {
 			throw std::out_of_range("rowgroup_idx out of range");
 		}
 		if (selected_vectors.empty()) {
@@ -2673,9 +2619,9 @@ SparseVectorReadPlan FlsReader::compile_sparse_vector_read_plan(
 		if (std::any_of(selected_vectors.begin(), selected_vectors.end(), [](const uint32_t vector) {
 			    return vector != 0U;
 		    })) {
-			throw std::out_of_range("Compact v3 rowgroup contains exactly one vector");
+			throw std::out_of_range("Encoded vector source rowgroup contains exactly one vector");
 		}
-		const auto record = m_compact_descriptor->rowgroup(rowgroup_idx);
+		const auto record = m_vector_source->payload(rowgroup_idx);
 		auto plan = std::make_shared<SparseVectorReadPlan::Impl>();
 		plan->owner                  = m_sparse_plan_owner;
 		plan->rowgroup_index         = rowgroup_idx;
@@ -2684,7 +2630,7 @@ SparseVectorReadPlan FlsReader::compile_sparse_vector_read_plan(
 		plan->selected_vector_count  = 1U;
 		plan->storage_bytes          = record.payload_size;
 		plan->selected_storage_bytes = record.payload_size;
-		plan->fallback_reason        = "compact-v3-rowgroup-is-one-vector";
+		plan->fallback_reason        = "single-vector-rowgroup";
 		static_cast<void>(packed_device_scatter);
 		return SparseVectorReadPlan(std::move(plan));
 	}
@@ -2958,8 +2904,8 @@ void FlsReader::read_rowgroup_bytes_into(const size_t        rowgroup_idx,
                                          std::byte* const    backing_data,
                                          const size_t        backing_capacity,
                                          ZeroCopyReadTiming* timing) {
-	if (m_compact_descriptor != nullptr) {
-		const auto record = m_compact_descriptor->rowgroup(rowgroup_idx);
+	if (m_vector_source != nullptr) {
+		const auto record = m_vector_source->payload(rowgroup_idx);
 		if ((record.payload_size != 0U && backing_data == nullptr) || backing_capacity < record.payload_size) {
 			throw std::runtime_error("external rowgroup backing is null or too small");
 		}
@@ -2967,8 +2913,8 @@ void FlsReader::read_rowgroup_bytes_into(const size_t        rowgroup_idx,
 			timing->storage_bytes              = record.payload_size;
 			timing->logical_storage_bytes      = record.payload_size;
 			timing->full_storage_bytes         = record.payload_size;
-			timing->selected_coefficient_count = m_compact_descriptor->column_count();
-			timing->full_coefficient_count     = m_compact_descriptor->column_count();
+			timing->selected_column_count = m_vector_source->column_count();
+			timing->full_column_count     = m_vector_source->column_count();
 		}
 		if (record.payload_size == 0U) {
 			return;
@@ -3036,17 +2982,17 @@ void FlsReader::read_rowgroup_bytes_selected_vectors_into(const size_t          
 	                                                      std::byte* const             backing_data,
 	                                                      const size_t                 backing_capacity,
 	                                                      ZeroCopyReadTiming*          timing) {
-	if (m_compact_descriptor != nullptr) {
+	if (m_vector_source != nullptr) {
 		if (selected_vectors.empty()) {
 			throw std::invalid_argument("selected vector read requires at least one vector");
 		}
 		if (std::any_of(selected_vectors.begin(), selected_vectors.end(), [](const uint32_t vector) {
 			    return vector != 0U;
 		    })) {
-			throw std::out_of_range("Compact v3 rowgroup contains exactly one vector");
+			throw std::out_of_range("Encoded vector source rowgroup contains exactly one vector");
 		}
 		if (timing != nullptr) {
-			timing->sparse_fallback_reason = "compact-v3-rowgroup-is-one-vector";
+			timing->sparse_fallback_reason = "single-vector-rowgroup";
 		}
 		read_rowgroup_bytes_into(rowgroup_idx, backing_data, backing_capacity, timing);
 		return;
@@ -3299,7 +3245,7 @@ void FlsReader::read_rowgroup_bytes_selected_columns_into(const size_t          
 	if (selected_columns.empty()) {
 		throw std::invalid_argument("selected-column read requires at least one column");
 	}
-	if (m_compact_descriptor == nullptr) {
+	if (m_vector_source == nullptr) {
 		const auto* rowgroups = m_table_descriptor->Get()->m_rowgroup_descriptors();
 		if (rowgroup_idx >= rowgroups->size()) {
 			throw std::out_of_range("selected-column rowgroup index out of range");
@@ -3383,24 +3329,24 @@ void FlsReader::read_rowgroup_bytes_selected_columns_into(const size_t          
 			    bytes == 0U ? 0U
 			                : ((rowgroup.m_offset() + bytes - 1U) / 4096U + 1U - rowgroup.m_offset() / 4096U) * 4096U;
 			timing->coalesced_read_run_count    = ranges.size();
-			timing->selected_coefficient_count  = selected_columns.size();
-			timing->full_coefficient_count      = columns.size();
+			timing->selected_column_count  = selected_columns.size();
+			timing->full_column_count      = columns.size();
 			timing->sparse_read_supported       = true;
 			timing->used_sparse_read            = timing->storage_bytes < bytes;
-			timing->used_coefficient_range_read = true;
+			timing->used_column_range_read = true;
 		}
 		return;
 	}
 
-	const auto record = m_compact_descriptor->rowgroup(rowgroup_idx);
+	const auto record = m_vector_source->payload(rowgroup_idx);
 	if ((record.payload_size != 0U && backing_data == nullptr) || backing_capacity < record.payload_size) {
 		throw std::runtime_error("external rowgroup backing is null or too small");
 	}
 	if (rowgroup_idx > std::numeric_limits<uint32_t>::max()) {
-		throw std::out_of_range("Compact v3 selected rowgroup exceeds uint32 range");
+		throw std::out_of_range("Encoded vector source selected rowgroup exceeds uint32 range");
 	}
-	const auto plan = compile_compact_read_plan(
-	    *m_compact_descriptor, {static_cast<uint32_t>(rowgroup_idx)}, selected_columns);
+	const auto plan = compile_vector_read_plan(
+	    *m_vector_source, {static_cast<uint32_t>(rowgroup_idx)}, selected_columns);
 	if (record.payload_size != 0U) {
 		std::memset(backing_data, 0, record.payload_size);
 	}
@@ -3428,11 +3374,11 @@ void FlsReader::read_rowgroup_bytes_selected_columns_into(const size_t          
 		timing->physical_page_bytes         = static_cast<size_t>(stats.physical_page_bytes);
 		timing->full_physical_page_bytes    = static_cast<size_t>(stats.full_physical_page_bytes);
 		timing->coalesced_read_run_count    = static_cast<size_t>(stats.coalesced_run_count);
-		timing->selected_coefficient_count  = static_cast<size_t>(stats.selected_coefficient_count);
-		timing->full_coefficient_count      = static_cast<size_t>(stats.full_coefficient_count);
+		timing->selected_column_count  = static_cast<size_t>(stats.selected_column_count);
+		timing->full_column_count      = static_cast<size_t>(stats.full_column_count);
 		timing->sparse_read_supported       = true;
 		timing->used_sparse_read            = stats.read_bytes < stats.full_rowgroup_bytes;
-		timing->used_coefficient_range_read = true;
+		timing->used_column_range_read = true;
 		if (record.payload_size == 0U) {
 			timing->sparse_fallback_reason = "metadata-only-rowgroup-zero-io";
 		} else if (!timing->used_sparse_read) {
@@ -3448,28 +3394,25 @@ FlsReader::make_zero_copy_rowgroup_from_backing(const size_t          rowgroup_i
                                                 const size_t          backing_capacity,
                                                 const bool            backing_is_pinned,
                                                 ZeroCopyReadTiming*   timing,
-                                                const bool            prefer_compact_direct_geometry,
                                                 std::shared_ptr<const SelectedSegmentViews> selected_segments,
                                                 size_t                                      selected_n_vecs) {
 	const auto  setup_start = std::chrono::steady_clock::now();
-	OwnedCompactRowgroupDescriptor compact_rowgroup;
-	std::shared_ptr<const CompactV3DirectRowgroup> compact_direct;
-	bool compact_direct_matches_schema_plan = false;
-	const fastlanes::RowgroupDescriptor* rg = nullptr;
-	if (m_compact_descriptor != nullptr) {
-		if (rowgroup_idx >= m_compact_descriptor->rowgroup_count()) {
+	OwnedRowgroupDescriptor                owned_rowgroup;
+	std::shared_ptr<const EncodedRowgroup> direct;
+	bool                                   direct_matches_schema_plan = false;
+	const fastlanes::RowgroupDescriptor*   rg                         = nullptr;
+	if (m_vector_source != nullptr) {
+		if (rowgroup_idx >= m_vector_source->rowgroup_count()) {
 			throw std::out_of_range("rowgroup_idx out of range");
 		}
-		if (prefer_compact_direct_geometry && m_compact_descriptor->supports_direct_rowgroup_geometry()) {
-			compact_direct = std::make_shared<CompactV3DirectRowgroup>(
-			    m_compact_descriptor->decode_direct_rowgroup(rowgroup_idx));
-			compact_direct_matches_schema_plan =
-			    m_zero_copy_schema_plan != nullptr && m_zero_copy_schema_plan->enabled &&
-			    compact_direct_rowgroup_matches_plan(*compact_direct, m_zero_copy_schema_plan->columns);
+		if (m_vector_source->supports_direct_rowgroup_geometry()) {
+			direct = std::make_shared<EncodedRowgroup>(m_vector_source->decode_direct_rowgroup(rowgroup_idx));
+			direct_matches_schema_plan = m_zero_copy_schema_plan != nullptr && m_zero_copy_schema_plan->enabled &&
+			                             direct_rowgroup_matches_plan(*direct, m_zero_copy_schema_plan->columns);
 		}
-		if (compact_direct == nullptr) {
-			compact_rowgroup = make_compact_rowgroup_descriptor(*m_compact_descriptor, rowgroup_idx);
-			rg               = compact_rowgroup.descriptor;
+		if (direct == nullptr) {
+			owned_rowgroup = make_owned_rowgroup_descriptor(*m_vector_source, rowgroup_idx);
+			rg             = owned_rowgroup.descriptor;
 		}
 	} else {
 		const auto* td = m_table_descriptor != nullptr ? m_table_descriptor->Get() : nullptr;
@@ -3482,11 +3425,11 @@ FlsReader::make_zero_copy_rowgroup_from_backing(const size_t          rowgroup_i
 		}
 		rg = td->m_rowgroup_descriptors()->Get(static_cast<flatbuffers::uoffset_t>(rowgroup_idx));
 	}
-	if (rg == nullptr && compact_direct == nullptr) {
+	if (rg == nullptr && direct == nullptr) {
 		throw std::runtime_error("rowgroup descriptor is missing");
 	}
 	const size_t rg_bytes = selected_segments != nullptr ? backing_capacity
-	                        : compact_direct != nullptr  ? compact_direct->record.payload_size
+	                        : direct != nullptr          ? direct->payload.payload_size
 	                                                     : static_cast<size_t>(rg->m_size());
 	if ((rg_bytes != 0U && backing_data == nullptr) || backing_capacity < rg_bytes) {
 		throw std::runtime_error("external rowgroup backing is null or too small");
@@ -3498,23 +3441,23 @@ FlsReader::make_zero_copy_rowgroup_from_backing(const size_t          rowgroup_i
 	}
 
 	const size_t n_vecs   = selected_segments != nullptr ? selected_n_vecs
-	                        : compact_direct != nullptr  ? 1U
+	                        : direct != nullptr          ? 1U
 	                                                     : static_cast<size_t>(rg->m_n_vec());
 	const size_t n_values = n_vecs * fastlens::codec::consts::VALUES_PER_VECTOR;
 	const size_t n_tuples = selected_segments != nullptr ? n_values
-	                        : compact_direct != nullptr  ? compact_direct->record.real_row_count
+	                        : direct != nullptr          ? direct->payload.real_row_count
 	                                                     : static_cast<size_t>(rg->m_n_tuples());
 
 	auto backing_span = fastlanes::span<std::byte> {effective_backing_data, rg_bytes};
 	const auto* col_descs = rg == nullptr ? nullptr : rg->m_column_descriptors();
-	const bool use_schema_plan = compact_direct_matches_schema_plan ||
+	const bool use_schema_plan = direct_matches_schema_plan ||
 	    (m_zero_copy_schema_plan && m_zero_copy_schema_plan->enabled && col_descs != nullptr &&
 	     m_zero_copy_schema_plan->columns.size() == col_descs->size() &&
-	     (m_compact_descriptor == nullptr ||
+	     (m_vector_source == nullptr ||
 	      detail::rowgroup_matches_zero_copy_plan(*rg, m_zero_copy_schema_plan->columns)));
 
 	std::shared_ptr<fastlanes::RowgroupView> view;
-	if (!use_schema_plan && compact_direct == nullptr && selected_segments == nullptr) {
+	if (!use_schema_plan && direct == nullptr && selected_segments == nullptr) {
 		if (rg == nullptr) {
 			throw std::runtime_error("zero-copy rowgroup fallback descriptor is missing");
 		}
@@ -3527,11 +3470,11 @@ FlsReader::make_zero_copy_rowgroup_from_backing(const size_t          rowgroup_i
 	out.n_values               = n_values;
 	out.n_vecs                 = n_vecs;
 	out.n_tuples               = n_tuples;
-	out.table_descriptor_owner = m_table_descriptor;
-	out.rowgroup_descriptor_owner = std::move(compact_rowgroup.owner);
-	out.compact_descriptor_owner = m_compact_descriptor;
-	out.compact_direct_owner     = std::move(compact_direct);
-	out.rowgroup_descriptor    = rg;
+	out.table_descriptor_owner    = m_table_descriptor;
+	out.rowgroup_descriptor_owner = std::move(owned_rowgroup.owner);
+	out.vector_source_owner       = m_vector_source;
+	out.direct_owner              = std::move(direct);
+	out.rowgroup_descriptor       = rg;
 	out.backing_owner          = std::move(backing_owner);
 	out.backing_span           = backing_span;
 	out.transfer_backing_span  = effective_pinned ? backing_span : fastlanes::span<std::byte> {};
@@ -3561,16 +3504,16 @@ FlsReader::make_zero_copy_rowgroup_from_backing(const size_t          rowgroup_i
 		return out;
 	}
 
-	if (out.compact_direct_owner != nullptr) {
-		out.columns.reserve(out.compact_direct_owner->columns.size());
-		for (size_t col_idx = 0U; col_idx < out.compact_direct_owner->columns.size(); ++col_idx) {
-			const auto& direct_column = out.compact_direct_owner->columns[col_idx];
+	if (out.direct_owner != nullptr) {
+		out.columns.reserve(out.direct_owner->columns.size());
+		for (size_t col_idx = 0U; col_idx < out.direct_owner->columns.size(); ++col_idx) {
+			const auto& direct_column = out.direct_owner->columns[col_idx];
 			const auto* schema        = direct_column.schema;
 			const auto* rpn           = schema == nullptr ? nullptr : schema->encoding_rpn();
 			const auto* ops           = rpn == nullptr ? nullptr : rpn->operator_tokens();
 			if (ops == nullptr || ops->size() != 1U) {
 				std::ostringstream msg;
-				msg << "only single-op expressions are supported in compact zero-copy reader; got ops=[";
+				msg << "only single-op expressions are supported in encoded zero-copy reader; got ops=[";
 				if (ops != nullptr) {
 					for (size_t i = 0U; i < ops->size(); ++i) {
 						if (i > 0U) {
@@ -3593,8 +3536,8 @@ FlsReader::make_zero_copy_rowgroup_from_backing(const size_t          rowgroup_i
 			col.token             = ops->Get(0U);
 			col.column_descriptor = schema;
 			col.operand_tokens    = rpn->operand_tokens();
-			col.compact_rowgroup  = out.compact_direct_owner.get();
-			col.compact_column    = &direct_column;
+			col.encoded_rowgroup  = out.direct_owner.get();
+			col.encoded_column    = &direct_column;
 			col.column_span       = backing_span;
 			if (col.token == fastlanes::OperatorToken::EXP_EQUAL && col.operand_tokens != nullptr &&
 			    col.operand_tokens->size() >= 1U) {
@@ -3744,16 +3687,16 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_selected_columns(
 }
 
 std::vector<ZeroCopyRowgroup>
-FlsReader::read_compact_rowgroups_zero_copy_scatter(const std::vector<size_t>&             rowgroup_indices,
+FlsReader::read_vector_rowgroups_zero_copy_scatter(const std::vector<size_t>&             rowgroup_indices,
 	                                                std::vector<ZeroCopyReadTiming>* const timings,
 	                                                const size_t view_workers) {
-	if (m_compact_descriptor == nullptr) {
-		throw std::invalid_argument("scatter rowgroup reads require Compact v3");
+	if (m_vector_source == nullptr) {
+		throw std::invalid_argument("scatter rowgroup reads require Encoded vector source");
 	}
-	const size_t storage_bytes = compact_batch_backing_bytes(rowgroup_indices);
+	const size_t storage_bytes = batch_backing_bytes(rowgroup_indices);
 	auto backing = storage_bytes == 0U ? std::shared_ptr<fastlanes::Buf> {}
 	                                  : std::make_shared<fastlanes::Buf>(storage_bytes);
-	return read_compact_rowgroups_zero_copy_scatter_into(
+	return read_vector_rowgroups_zero_copy_scatter_into(
 	    rowgroup_indices,
 	    std::static_pointer_cast<void>(backing),
 	    backing == nullptr ? nullptr : reinterpret_cast<std::byte*>(backing->mutable_data()),
@@ -3763,7 +3706,7 @@ FlsReader::read_compact_rowgroups_zero_copy_scatter(const std::vector<size_t>&  
 	    view_workers);
 }
 
-std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_scatter_into(
+std::vector<ZeroCopyRowgroup> FlsReader::read_vector_rowgroups_zero_copy_scatter_into(
 	const std::vector<size_t>&             rowgroup_indices,
 	std::shared_ptr<void>                  backing_owner,
 	std::byte* const                       backing_data,
@@ -3771,8 +3714,8 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_scatte
 	const bool                             backing_is_pinned,
 	std::vector<ZeroCopyReadTiming>* const timings,
 	const size_t                           view_workers) {
-	if (m_compact_descriptor == nullptr) {
-		throw std::invalid_argument("scatter rowgroup reads require Compact v3");
+	if (m_vector_source == nullptr) {
+		throw std::invalid_argument("scatter rowgroup reads require Encoded vector source");
 	}
 	if (timings != nullptr) {
 		timings->assign(rowgroup_indices.size(), ZeroCopyReadTiming {});
@@ -3784,30 +3727,30 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_scatte
 	struct ReadEntry {
 		 size_t                          output_index   = 0U;
 		 size_t                          rowgroup_index = 0U;
-		 CompactV3RowgroupRecord         record {};
+		 EncodedPayloadRange         record {};
 		 size_t                          backing_offset = 0U;
 	};
 	std::vector<ReadEntry> entries;
 	entries.reserve(rowgroup_indices.size());
-	std::vector<size_t> output_index_by_rowgroup(m_compact_descriptor->rowgroup_count(),
+	std::vector<size_t> output_index_by_rowgroup(m_vector_source->rowgroup_count(),
 	                                             std::numeric_limits<size_t>::max());
 	std::vector<size_t> read_order;
 	read_order.reserve(rowgroup_indices.size());
 	size_t backing_cursor = 0U;
 	for (size_t output_index = 0U; output_index < rowgroup_indices.size(); ++output_index) {
 		const size_t rowgroup_index = rowgroup_indices[output_index];
-		const auto   record         = m_compact_descriptor->rowgroup(rowgroup_index);
+		const auto   record         = m_vector_source->payload(rowgroup_index);
 		if (output_index_by_rowgroup[rowgroup_index] != std::numeric_limits<size_t>::max()) {
-			throw std::invalid_argument("Compact v3 scatter read contains a duplicate rowgroup");
+			throw std::invalid_argument("Encoded vector source scatter read contains a duplicate rowgroup");
 		}
 		output_index_by_rowgroup[rowgroup_index] = output_index;
 		if (record.payload_size > std::numeric_limits<uint64_t>::max() - record.payload_offset ||
 		    record.payload_offset + record.payload_size > m_file->Size()) {
-			throw std::runtime_error("Compact v3 rowgroup payload exceeds the shard bounds");
+			throw std::runtime_error("Encoded vector source rowgroup payload exceeds the shard bounds");
 		}
-		const size_t backing_offset = record.payload_size == 0U ? 0U : align_compact_batch_offset(backing_cursor);
+		const size_t backing_offset = record.payload_size == 0U ? 0U : align_batch_offset(backing_cursor);
 		if (record.payload_size > std::numeric_limits<size_t>::max() - backing_offset) {
-			throw std::overflow_error("Compact v3 scatter backing size overflow");
+			throw std::overflow_error("Encoded vector source scatter backing size overflow");
 		}
 		if (record.payload_size != 0U) {
 			backing_cursor = backing_offset + record.payload_size;
@@ -3821,14 +3764,14 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_scatte
 			timing.storage_bytes              = record.payload_size;
 			timing.logical_storage_bytes      = record.payload_size;
 			timing.full_storage_bytes         = record.payload_size;
-			timing.selected_coefficient_count = m_compact_descriptor->column_count();
-			timing.full_coefficient_count     = m_compact_descriptor->column_count();
+			timing.selected_column_count = m_vector_source->column_count();
+			timing.full_column_count     = m_vector_source->column_count();
 		}
 	}
 	const size_t required_capacity = backing_cursor;
 	if ((required_capacity != 0U && (backing_owner == nullptr || backing_data == nullptr)) ||
 	    backing_capacity < required_capacity) {
-		throw std::invalid_argument("Compact v3 scatter external backing is null or too small");
+		throw std::invalid_argument("Encoded vector source scatter external backing is null or too small");
 	}
 	std::sort(read_order.begin(), read_order.end(), [&](const size_t left, const size_t right) {
 		return entries[left].record.payload_offset < entries[right].record.payload_offset;
@@ -3850,7 +3793,7 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_scatte
 		       entries[read_order[run_end]].record.payload_offset == expected_offset) {
 			const auto& entry = entries[read_order[run_end]];
 			if (entry.record.payload_size > std::numeric_limits<uint64_t>::max() - expected_offset) {
-				throw std::overflow_error("Compact v3 scatter run exceeds uint64 range");
+				throw std::overflow_error("Encoded vector source scatter run exceeds uint64 range");
 			}
 			expected_offset += entry.record.payload_size;
 			++run_end;
@@ -3883,7 +3826,7 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_scatte
 		}
 	}
 
-	parallel_for_compact_views(runs.size(), view_workers, [&](const size_t run_index) {
+	parallel_for_views(runs.size(), view_workers, [&](const size_t run_index) {
 		const auto& run         = runs[run_index];
 		const auto& first_entry = entries[read_order[run.begin]];
 		std::vector<fastlanes::FileScatterReadTarget> targets;
@@ -3910,7 +3853,7 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_scatte
 	});
 
 	std::vector<ZeroCopyRowgroup> rowgroups(rowgroup_indices.size());
-	parallel_for_compact_views(entries.size(), view_workers, [&](const size_t entry_index) {
+	parallel_for_views(entries.size(), view_workers, [&](const size_t entry_index) {
 		auto&       entry  = entries[entry_index];
 		auto* const timing = timings == nullptr ? nullptr : &timings->at(entry.output_index);
 		auto* const rowgroup_backing =
@@ -3921,8 +3864,7 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_scatte
 		                                         rowgroup_backing,
 		                                         entry.record.payload_size,
 		                                         backing_is_pinned,
-		                                         timing,
-		                                         /*prefer_compact_direct_geometry=*/true);
+		                                         timing);
 		if (backing_is_pinned && required_capacity != 0U) {
 			rowgroups[entry.output_index].transfer_backing_span =
 			    fastlanes::span<std::byte> {backing_data, required_capacity};
@@ -3932,17 +3874,17 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_scatte
 }
 
 std::vector<ZeroCopyRowgroup>
-FlsReader::read_compact_rowgroups_zero_copy_selected_columns(const std::vector<size_t>&             rowgroup_indices,
+FlsReader::read_vector_rowgroups_zero_copy_selected_columns(const std::vector<size_t>&             rowgroup_indices,
                                                              const std::vector<uint8_t>&            selected_columns,
 	                                                         std::vector<ZeroCopyReadTiming>* const timings,
 	                                                         const size_t view_workers) {
-	if (m_compact_descriptor == nullptr) {
-		throw std::invalid_argument("batched selected-column reads require Compact v3");
+	if (m_vector_source == nullptr) {
+		throw std::invalid_argument("batched selected-column reads require Encoded vector source");
 	}
-	const size_t storage_bytes = compact_batch_backing_bytes(rowgroup_indices);
+	const size_t storage_bytes = batch_backing_bytes(rowgroup_indices);
 	auto backing = storage_bytes == 0U ? std::shared_ptr<fastlanes::Buf> {}
 	                                  : std::make_shared<fastlanes::Buf>(storage_bytes);
-	return read_compact_rowgroups_zero_copy_selected_columns_into(
+	return read_vector_rowgroups_zero_copy_selected_columns_into(
 	    rowgroup_indices,
 	    selected_columns,
 	    std::static_pointer_cast<void>(backing),
@@ -3953,7 +3895,7 @@ FlsReader::read_compact_rowgroups_zero_copy_selected_columns(const std::vector<s
 	    view_workers);
 }
 
-std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_selected_columns_into(
+std::vector<ZeroCopyRowgroup> FlsReader::read_vector_rowgroups_zero_copy_selected_columns_into(
 	const std::vector<size_t>&             rowgroup_indices,
 	const std::vector<uint8_t>&            selected_columns,
 	std::shared_ptr<void>                  backing_owner,
@@ -3962,8 +3904,8 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_select
 	const bool                             backing_is_pinned,
 	std::vector<ZeroCopyReadTiming>* const timings,
 	const size_t                           view_workers) {
-	if (m_compact_descriptor == nullptr) {
-		throw std::invalid_argument("batched selected-column reads require Compact v3");
+	if (m_vector_source == nullptr) {
+		throw std::invalid_argument("batched selected-column reads require Encoded vector source");
 	}
 	if (selected_columns.empty()) {
 		throw std::invalid_argument("batched selected-column read requires at least one column");
@@ -3977,12 +3919,12 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_select
 
 	struct ReadEntry {
 		size_t                          rowgroup_index = 0U;
-		CompactV3RowgroupRecord         record {};
+		EncodedPayloadRange         record {};
 		size_t                          backing_offset = 0U;
 	};
 	std::vector<ReadEntry> entries;
 	entries.reserve(rowgroup_indices.size());
-	std::vector<size_t>   output_index_by_rowgroup(m_compact_descriptor->rowgroup_count(),
+	std::vector<size_t>   output_index_by_rowgroup(m_vector_source->rowgroup_count(),
                                                  std::numeric_limits<size_t>::max());
 	std::vector<uint32_t> plan_rowgroups;
 	plan_rowgroups.reserve(rowgroup_indices.size());
@@ -3990,17 +3932,17 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_select
 	for (size_t output_index = 0U; output_index < rowgroup_indices.size(); ++output_index) {
 		const size_t rowgroup_index = rowgroup_indices[output_index];
 		if (rowgroup_index > std::numeric_limits<uint32_t>::max()) {
-			throw std::out_of_range("Compact v3 batched rowgroup exceeds uint32 range");
+			throw std::out_of_range("Encoded vector source batched rowgroup exceeds uint32 range");
 		}
-		const auto record = m_compact_descriptor->rowgroup(rowgroup_index);
+		const auto record = m_vector_source->payload(rowgroup_index);
 		if (output_index_by_rowgroup[rowgroup_index] != std::numeric_limits<size_t>::max()) {
-			throw std::invalid_argument("Compact v3 selected-column batch contains a duplicate rowgroup");
+			throw std::invalid_argument("Encoded vector source selected-column batch contains a duplicate rowgroup");
 		}
 		output_index_by_rowgroup[rowgroup_index] = output_index;
 		plan_rowgroups.push_back(static_cast<uint32_t>(rowgroup_index));
-		const size_t backing_offset = record.payload_size == 0U ? 0U : align_compact_batch_offset(backing_cursor);
+		const size_t backing_offset = record.payload_size == 0U ? 0U : align_batch_offset(backing_cursor);
 		if (record.payload_size > std::numeric_limits<size_t>::max() - backing_offset) {
-			throw std::overflow_error("Compact v3 selected-column backing size overflow");
+			throw std::overflow_error("Encoded vector source selected-column backing size overflow");
 		}
 		if (record.payload_size != 0U) {
 			backing_cursor = backing_offset + record.payload_size;
@@ -4010,25 +3952,25 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_select
 	const size_t required_capacity = backing_cursor;
 	if ((required_capacity != 0U && (backing_owner == nullptr || backing_data == nullptr)) ||
 	    backing_capacity < required_capacity) {
-		throw std::invalid_argument("Compact v3 selected-column external backing is null or too small");
+		throw std::invalid_argument("Encoded vector source selected-column external backing is null or too small");
 	}
 	if (required_capacity != 0U) {
 		std::memset(backing_data, 0, required_capacity);
 	}
 
-	const auto plan = compile_compact_read_plan(*m_compact_descriptor, plan_rowgroups, selected_columns);
+	const auto plan = compile_vector_read_plan(*m_vector_source, plan_rowgroups, selected_columns);
 	for (const auto& range : plan.ranges()) {
 		if (range.rowgroup_index >= output_index_by_rowgroup.size()) {
-			throw std::runtime_error("Compact v3 selected-column plan references an unknown rowgroup");
+			throw std::runtime_error("Encoded vector source selected-column plan references an unknown rowgroup");
 		}
 		const size_t output_index = output_index_by_rowgroup[range.rowgroup_index];
 		if (output_index == std::numeric_limits<size_t>::max()) {
-			throw std::runtime_error("Compact v3 selected-column plan references an unrequested rowgroup");
+			throw std::runtime_error("Encoded vector source selected-column plan references an unrequested rowgroup");
 		}
 		auto& entry = entries[output_index];
 		if (range.backing_offset > entry.record.payload_size ||
 		    range.size > entry.record.payload_size - range.backing_offset) {
-			throw std::runtime_error("Compact v3 selected-column range exceeds its rowgroup backing");
+			throw std::runtime_error("Encoded vector source selected-column range exceeds its rowgroup backing");
 		}
 		const auto pread_start = std::chrono::steady_clock::now();
 			m_file->ReadRangeUnchecked(backing_data + entry.backing_offset + range.backing_offset,
@@ -4054,7 +3996,7 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_select
 		if (stats.logical_bytes > std::numeric_limits<size_t>::max() ||
 		    stats.physical_page_bytes > std::numeric_limits<size_t>::max() ||
 		    stats.full_physical_page_bytes > std::numeric_limits<size_t>::max()) {
-			throw std::overflow_error("Compact v3 selected-column metrics exceed addressable memory");
+			throw std::overflow_error("Encoded vector source selected-column metrics exceed addressable memory");
 		}
 		auto& aggregate_timing                    = timings->front();
 		aggregate_timing.logical_storage_bytes    = static_cast<size_t>(stats.logical_bytes);
@@ -4063,11 +4005,11 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_select
 		for (size_t output_index = 0U; output_index < entries.size(); ++output_index) {
 			auto& timing                       = timings->at(output_index);
 			timing.full_storage_bytes          = entries[output_index].record.payload_size;
-			timing.selected_coefficient_count  = static_cast<size_t>(stats.selected_coefficient_count);
-			timing.full_coefficient_count      = static_cast<size_t>(stats.full_coefficient_count);
+			timing.selected_column_count  = static_cast<size_t>(stats.selected_column_count);
+			timing.full_column_count      = static_cast<size_t>(stats.full_column_count);
 			timing.sparse_read_supported       = true;
 			timing.used_sparse_read            = timing.storage_bytes < timing.full_storage_bytes;
-			timing.used_coefficient_range_read = true;
+			timing.used_column_range_read = true;
 			if (entries[output_index].record.payload_size == 0U) {
 				timing.sparse_fallback_reason = "metadata-only-rowgroup-zero-io";
 			} else if (!timing.used_sparse_read) {
@@ -4077,7 +4019,7 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_select
 	}
 
 	std::vector<ZeroCopyRowgroup> rowgroups(rowgroup_indices.size());
-	parallel_for_compact_views(entries.size(), view_workers, [&](const size_t output_index) {
+	parallel_for_views(entries.size(), view_workers, [&](const size_t output_index) {
 		auto&       entry  = entries[output_index];
 		auto* const timing = timings == nullptr ? nullptr : &timings->at(output_index);
 		auto* const rowgroup_backing =
@@ -4088,8 +4030,7 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_select
 		                                         rowgroup_backing,
 		                                         entry.record.payload_size,
 		                                         backing_is_pinned,
-		                                         timing,
-		                                         /*prefer_compact_direct_geometry=*/true);
+		                                         timing);
 		if (backing_is_pinned && required_capacity != 0U) {
 			rowgroups[output_index].transfer_backing_span =
 			    fastlanes::span<std::byte> {backing_data, required_capacity};
@@ -4101,7 +4042,7 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_compact_rowgroups_zero_copy_select
 
 ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_selected_vectors_packed(
     const size_t rowgroup_idx, const std::vector<uint32_t>& selected_vectors, ZeroCopyReadTiming* timing) {
-	if (m_compact_descriptor != nullptr) {
+	if (m_vector_source != nullptr) {
 		return read_rowgroup_zero_copy_selected_vectors(rowgroup_idx, selected_vectors, timing);
 	}
 	const auto* td = m_table_descriptor->Get();
@@ -4611,7 +4552,6 @@ FlsReader::read_rowgroups_zero_copy_compact(const std::vector<const SparseVector
                                                          backing->Capacity(),
                                                          false,
                                                          &timing,
-                                                         false,
                                                          selected_views,
                                                          plan.selected_vector_count);
 		view.source_n_vecs        = plan.full_vector_count;
@@ -4921,9 +4861,9 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_compiled_impl(const SparseVe
 		    plan.strategy == SparseVectorReadPlan::Impl::Strategy::kBundleEnvelope;
 		if (!plan.materialized_columns.empty()) {
 			timing->logical_storage_bytes       = plan.selected_storage_bytes;
-			timing->selected_coefficient_count  = plan.materialized_columns.size();
-			timing->full_coefficient_count      = rowgroup->m_column_descriptors()->size();
-			timing->used_coefficient_range_read = true;
+			timing->selected_column_count  = plan.materialized_columns.size();
+			timing->full_column_count      = rowgroup->m_column_descriptors()->size();
+			timing->used_column_range_read = true;
 		}
 	}
 	auto zero_copy = make_zero_copy_rowgroup_from_backing(plan.rowgroup_index,
@@ -4961,11 +4901,11 @@ std::vector<Rowgroup> FlsReader::read_table() {
 
 ZeroCopySchemaPlan FlsReader::build_shared_zero_copy_schema_plan() const {
 	ZeroCopySchemaPlan plan {};
-	if (m_compact_descriptor != nullptr) {
-		if (m_compact_descriptor->rowgroup_count() == 0U) {
+	if (m_vector_source != nullptr) {
+		if (m_vector_source->rowgroup_count() == 0U) {
 			return plan;
 		}
-		const auto first = make_compact_rowgroup_descriptor(*m_compact_descriptor, 0U);
+		const auto first = make_owned_rowgroup_descriptor(*m_vector_source, 0U);
 		if (first.descriptor == nullptr) {
 			return plan;
 		}
