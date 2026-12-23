@@ -368,12 +368,8 @@ void normalize_column(fastlanes::ColumnDescriptorT& column, const size_t depth) 
 	if (column.max != nullptr) {
 		std::fill(column.max->binary_data.begin(), column.max->binary_data.end(), uint8_t {0U});
 	}
-	for (auto& expression : column.expr_space) {
-		if (expression == nullptr) {
-			fail("column schema contains a null expression result");
-		}
-		expression->size = 0U;
-	}
+	// Wizard alternatives do not participate in decoding. Keep the selected RPN.
+	column.expr_space.clear();
 	for (auto& segment : column.segment_descriptors) {
 		if (segment == nullptr) {
 			fail("column schema contains a null segment descriptor");

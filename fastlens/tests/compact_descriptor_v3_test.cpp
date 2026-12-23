@@ -120,23 +120,12 @@ fastlanes::TableDescriptorHandle load_standard_descriptor(const std::filesystem:
 	return fastlanes::TableDescriptorHandle::FromSourceSlice(file, footer.table_descriptor_offset, footer.table_descriptor_size, true);
 }
 
-void clear_expression_candidate_sizes(fastlanes::ColumnDescriptorT& column) {
-	for (auto& expression : column.expr_space) {
-		ASSERT_NE(expression, nullptr);
-		expression->size = 0U;
-	}
-	for (auto& child : column.children) {
-		ASSERT_NE(child, nullptr);
-		clear_expression_candidate_sizes(*child);
-	}
-}
-
 void expect_column_equal(const fastlanes::ColumnDescriptor& expected, const fastlanes::ColumnDescriptor& actual) {
 	std::unique_ptr<fastlanes::ColumnDescriptorT> expected_native(expected.UnPack());
 	std::unique_ptr<fastlanes::ColumnDescriptorT> actual_native(actual.UnPack());
 	ASSERT_NE(expected_native, nullptr);
 	ASSERT_NE(actual_native, nullptr);
-	clear_expression_candidate_sizes(*expected_native);
+	expected_native->expr_space.clear();
 	flatbuffers::FlatBufferBuilder expected_builder;
 	flatbuffers::FlatBufferBuilder actual_builder;
 	const auto expected_root = fastlanes::ColumnDescriptor::Pack(expected_builder, expected_native.get());
@@ -183,20 +172,7 @@ void expect_column_equal(const fastlanes::ColumnDescriptor& expected, const fast
 		EXPECT_EQ(expected.max()->binary_data()->Get(static_cast<flatbuffers::uoffset_t>(index)),
 		          actual.max()->binary_data()->Get(static_cast<flatbuffers::uoffset_t>(index)));
 	}
-	const auto* expected_expressions = expected.expr_space();
-	const auto* actual_expressions   = actual.expr_space();
-	ASSERT_EQ(expected_expressions == nullptr, actual_expressions == nullptr);
-	if (expected_expressions != nullptr) {
-		ASSERT_EQ(expected_expressions->size(), actual_expressions->size());
-		for (size_t index = 0U; index < expected_expressions->size(); ++index) {
-			const auto* left  = expected_expressions->Get(static_cast<flatbuffers::uoffset_t>(index));
-			const auto* right = actual_expressions->Get(static_cast<flatbuffers::uoffset_t>(index));
-			ASSERT_NE(left, nullptr);
-			ASSERT_NE(right, nullptr);
-			EXPECT_EQ(left->operator_token(), right->operator_token());
-			EXPECT_EQ(right->size(), 0U);
-		}
-	}
+	EXPECT_TRUE(actual_native->expr_space.empty());
 	const auto* expected_segments = expected.segment_descriptors();
 	const auto* actual_segments   = actual.segment_descriptors();
 	ASSERT_EQ(expected_segments == nullptr, actual_segments == nullptr);
