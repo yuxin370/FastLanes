@@ -43,9 +43,10 @@ constexpr uint32_t               kFlagCompressedPages        = 1U << 2U;
 constexpr uint32_t               kFlagOmitExpressionSizes    = 1U << 3U;
 constexpr uint32_t               kFlagDenseSegmentGeometry   = 1U << 4U;
 constexpr uint32_t               kFlagDenseCoefficientRanges = 1U << 5U;
+constexpr uint32_t               kFlagColumnSizes16          = 1U << 6U;
 constexpr uint32_t               kRequiredFlags = kFlagLittleEndian | kFlagCrc64Ecma | kFlagCompressedPages;
-constexpr uint32_t               kKnownFlags =
-    kRequiredFlags | kFlagOmitExpressionSizes | kFlagDenseSegmentGeometry | kFlagDenseCoefficientRanges;
+constexpr uint32_t               kKnownFlags = kRequiredFlags | kFlagOmitExpressionSizes | kFlagDenseSegmentGeometry |
+                                 kFlagDenseCoefficientRanges | kFlagColumnSizes16;
 constexpr uint32_t kWriterFlags            = kKnownFlags;
 constexpr uint64_t kCrc64Polynomial        = UINT64_C(0x42f0e1eba9ea3693);
 constexpr size_t   kDescriptorChecksumByte = 168U;
@@ -733,22 +734,22 @@ struct CompactDescriptorV3::Impl {
 		}
 	}
 
-	void*          mapping                  = MAP_FAILED;
-	size_t         mapping_size             = 0U;
-	const uint8_t* data                     = nullptr;
-	size_t         size                     = 0U;
-	uint64_t       payload_size             = 0U;
-	uint64_t       payload_hash             = 0U;
-	uint64_t       rowgroups                = 0U;
-	uint32_t       columns                  = 0U;
-	uint32_t       vector_rows              = 0U;
-	uint32_t       order                    = 0U;
-	uint32_t       schemas                  = 0U;
-	uint32_t       images                   = 0U;
-	uint32_t       components               = 0U;
-	bool           omit_expression_sizes    = false;
-	bool           dense_segment_geometry   = false;
-	bool           dense_coefficient_ranges = false;
+	void*          mapping                = MAP_FAILED;
+	size_t         mapping_size           = 0U;
+	const uint8_t* data                   = nullptr;
+	size_t         size                   = 0U;
+	uint64_t       payload_size           = 0U;
+	uint64_t       payload_hash           = 0U;
+	uint64_t       rowgroups              = 0U;
+	uint32_t       columns                = 0U;
+	uint32_t       vector_rows            = 0U;
+	uint32_t       order                  = 0U;
+	uint32_t       schemas                = 0U;
+	uint32_t       images                 = 0U;
+	uint32_t       components             = 0U;
+	bool           omit_expression_sizes  = false;
+	bool           dense_segment_geometry = false;
+	size_t         column_record_bytes    = kCoefficientRecordBytes;
 	Section        schema_section;
 	Section        image_section;
 	Section        component_section;
@@ -777,6 +778,32 @@ struct CompactDescriptorV3::Impl {
 			fail("schema blob exceeds its section");
 		}
 		return {section + checked_size(begin, "schema offset"), checked_size(end - begin, "schema size")};
+	}
+
+	// Select the fixed-width representation once per vector. No scalar page
+	// or column descriptor is needed to locate a projected payload.
+	template <class Consume>
+	void visit_ranges(size_t index, Consume consume) const {
+		const auto* first = section_data(coefficient_section) + index * columns * column_record_bytes;
+		const auto  dense = [&]<class Size>() {
+            uint32_t offset = 0;
+            for (size_t i = 0; i < columns; ++i) {
+                const auto size = read_le<Size>(first + i * sizeof(Size), sizeof(Size), 0, "coefficient size");
+                consume(offset, size);
+                offset += size;
+            }
+		};
+		if (column_record_bytes == sizeof(uint16_t)) {
+			dense.template operator()<uint16_t>();
+		} else if (column_record_bytes == sizeof(uint32_t)) {
+			dense.template operator()<uint32_t>();
+		} else {
+			for (size_t i = 0; i < columns; ++i) {
+				const auto* range = first + i * kCoefficientRecordBytes;
+				consume(read_le<uint32_t>(range, kCoefficientRecordBytes, 0U, "coefficient offset"),
+				        read_le<uint32_t>(range, kCoefficientRecordBytes, 4U, "coefficient size"));
+			}
+		}
 	}
 
 	[[nodiscard]] CompactV3RowgroupRecord rowgroup_record(const size_t rowgroup_index) const {
@@ -897,9 +924,13 @@ CompactDescriptorV3 CompactDescriptorV3::Open(const std::filesystem::path& shard
 	if ((flags & kRequiredFlags) != kRequiredFlags || (flags & ~kKnownFlags) != 0U) {
 		fail("unsupported descriptor feature flags");
 	}
-	impl->omit_expression_sizes    = (flags & kFlagOmitExpressionSizes) != 0U;
-	impl->dense_segment_geometry   = (flags & kFlagDenseSegmentGeometry) != 0U;
-	impl->dense_coefficient_ranges = (flags & kFlagDenseCoefficientRanges) != 0U;
+	impl->omit_expression_sizes  = (flags & kFlagOmitExpressionSizes) != 0U;
+	impl->dense_segment_geometry = (flags & kFlagDenseSegmentGeometry) != 0U;
+	if (flags & kFlagDenseCoefficientRanges) {
+		impl->column_record_bytes = flags & kFlagColumnSizes16 ? sizeof(uint16_t) : sizeof(uint32_t);
+	} else if (flags & kFlagColumnSizes16) {
+		fail("16-bit column sizes require dense coefficient ranges");
+	}
 	if (read_le<uint64_t>(data, impl->size, 16U, "descriptor size") != impl->size) {
 		fail("descriptor header size disagrees with the FLS footer");
 	}
@@ -978,7 +1009,7 @@ CompactDescriptorV3 CompactDescriptorV3::Open(const std::filesystem::path& shard
 	    impl->rowgroup_section.size != checked_product(impl->rowgroups, kRowgroupRecordBytes, "rowgroup directory") ||
 	    impl->coefficient_section.size !=
 	        checked_product(checked_product(impl->rowgroups, impl->columns, "coefficient record count"),
-	                        impl->dense_coefficient_ranges ? sizeof(uint32_t) : kCoefficientRecordBytes,
+	                        impl->column_record_bytes,
 	                        "coefficient directory")) {
 		fail("a fixed-width directory has an invalid size");
 	}
@@ -1020,20 +1051,12 @@ CompactDescriptorV3 CompactDescriptorV3::Open(const std::filesystem::path& shard
 			fail("rowgroup directory contains invalid payload geometry");
 		}
 		uint64_t coefficient_end = 0U;
-		for (size_t coefficient = 0U; coefficient < impl->columns; ++coefficient) {
-			const auto  record_bytes = impl->dense_coefficient_ranges ? sizeof(uint32_t) : kCoefficientRecordBytes;
-			const auto  record_index = rowgroup_index * impl->columns + coefficient;
-			const auto* range        = impl->section_data(impl->coefficient_section) + record_index * record_bytes;
-			const auto  offset       = impl->dense_coefficient_ranges
-			                               ? coefficient_end
-			                               : read_le<uint32_t>(range, record_bytes, 0U, "coefficient offset");
-			const auto  size         = read_le<uint32_t>(
-                range, record_bytes, impl->dense_coefficient_ranges ? 0U : sizeof(uint32_t), "coefficient size");
+		impl->visit_ranges(rowgroup_index, [&](uint32_t offset, uint32_t size) {
 			if (offset != coefficient_end || size > record.payload_size - coefficient_end) {
 				fail("coefficient directory is not a dense exact rowgroup partition");
 			}
 			coefficient_end += size;
-		}
+		});
 		if (coefficient_end != record.payload_size) {
 			fail("coefficient directory does not exactly cover its rowgroup payload");
 		}
@@ -1214,19 +1237,7 @@ std::vector<EncodedColumnRange> CompactDescriptorV3::column_ranges(const size_t 
 	}
 	std::vector<EncodedColumnRange> ranges;
 	ranges.reserve(impl_->columns);
-	uint64_t   dense_offset = 0U;
-	const auto record_bytes = impl_->dense_coefficient_ranges ? sizeof(uint32_t) : kCoefficientRecordBytes;
-	for (size_t coefficient_index = 0U; coefficient_index < impl_->columns; ++coefficient_index) {
-		const auto  record_index = rowgroup_index * impl_->columns + coefficient_index;
-		const auto* record       = impl_->section_data(impl_->coefficient_section) + record_index * record_bytes;
-		const auto  offset       = impl_->dense_coefficient_ranges
-		                               ? checked_u32(dense_offset, "dense coefficient offset")
-		                               : read_le<uint32_t>(record, record_bytes, 0U, "coefficient offset");
-		const auto  size         = read_le<uint32_t>(
-            record, record_bytes, impl_->dense_coefficient_ranges ? 0U : sizeof(uint32_t), "coefficient size");
-		ranges.push_back({offset, size});
-		dense_offset += size;
-	}
+	impl_->visit_ranges(rowgroup_index, [&](uint32_t offset, uint32_t size) { ranges.push_back({offset, size}); });
 	return ranges;
 }
 
@@ -1235,7 +1246,7 @@ EncodedColumnRange CompactDescriptorV3::coefficient_range(const size_t rowgroup_
 	if (rowgroup_index >= impl_->rowgroups || coefficient_index >= impl_->columns) {
 		throw std::out_of_range("CompactDescriptorV3 coefficient range index out of range");
 	}
-	if (impl_->dense_coefficient_ranges) {
+	if (impl_->column_record_bytes != kCoefficientRecordBytes) {
 		return column_ranges(rowgroup_index)[coefficient_index];
 	}
 	const auto  record_index = rowgroup_index * impl_->columns + coefficient_index;
@@ -1297,7 +1308,8 @@ std::vector<size_t> CompactDescriptorV3::largest_image_backing_bytes(const size_
 }
 
 bool CompactDescriptorV3::supports_direct_rowgroup_geometry() const noexcept {
-	return impl_->omit_expression_sizes && impl_->dense_segment_geometry && impl_->dense_coefficient_ranges;
+	return impl_->omit_expression_sizes && impl_->dense_segment_geometry &&
+	       impl_->column_record_bytes != kCoefficientRecordBytes;
 }
 
 EncodedRowgroup CompactDescriptorV3::decode_direct_rowgroup(const size_t rowgroup_index) const {
@@ -1542,7 +1554,7 @@ CompactV3Report compact_standard_fls_to_v3(const std::filesystem::path& input_pa
 	std::vector<uint8_t>                      coefficients;
 	std::vector<uint8_t>                      rowgroup_directory;
 	rowgroup_directory.reserve(rowgroups->size() * kRowgroupRecordBytes);
-	coefficients.reserve(rowgroups->size() * static_cast<size_t>(column_count) * sizeof(uint32_t));
+	coefficients.reserve(rowgroups->size() * static_cast<size_t>(column_count) * sizeof(uint16_t));
 
 	uint64_t expected_rowgroup_offset = sizeof(fastlanes::FileHeader);
 	for (size_t rowgroup_index = 0U; rowgroup_index < rowgroups->size(); ++rowgroup_index) {
@@ -1581,13 +1593,15 @@ CompactV3Report compact_standard_fls_to_v3(const std::filesystem::path& input_pa
 			append_uleb128(rowgroup_page, position->second);
 			append_column_variables(rowgroup_page, *column, 1U, rowgroup->m_n_vec(), true, true);
 			if (column->column_offset() > std::numeric_limits<uint32_t>::max() ||
-			    column->total_size() > std::numeric_limits<uint32_t>::max() ||
+			    column->total_size() > std::numeric_limits<uint16_t>::max() ||
 			    column->column_offset() > rowgroup->m_size() ||
 			    column->total_size() > rowgroup->m_size() - column->column_offset() ||
 			    column->column_offset() != expected_column_offset) {
 				fail("coefficient range exceeds its vector rowgroup");
 			}
-			append_le<uint32_t>(coefficients, static_cast<uint32_t>(column->total_size()));
+			// At most eight segments per supported I8/I16 vector, each
+			// bounded by 1024 four-byte values plus one entry point.
+			append_le<uint16_t>(coefficients, static_cast<uint16_t>(column->total_size()));
 			expected_column_offset += column->total_size();
 		}
 		if (expected_column_offset != rowgroup->m_size()) {
