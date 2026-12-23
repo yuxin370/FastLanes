@@ -9,7 +9,7 @@ add_executable(fastlens_tests
 add_executable(fastlens_compact_format_tests
         compact_descriptor_v3_test.cpp)
 target_link_libraries(fastlens_compact_format_tests PRIVATE
-        FLS::gpu
+        fastlens_compact_format
         GTest::gtest_main
         FLS::core)
 target_include_directories(fastlens_compact_format_tests PRIVATE
@@ -177,6 +177,7 @@ file(MAKE_DIRECTORY
         "${FASTLENS_TEST_DATA_DIR}/doubles")
 
 target_link_libraries(fastlens_tests PRIVATE
+        fastlens_compact_format
         fastlens_core
         fastlens_alp_support
         GTest::gtest_main

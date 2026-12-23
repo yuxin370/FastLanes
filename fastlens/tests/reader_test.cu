@@ -27,9 +27,9 @@
 #include "fls/table/memory_table.hpp"
 #include "fls/table/rowgroup.hpp"
 #include "format/compact_descriptor_v3.hpp"
-#include "format/compact_read_plan.hpp"
 #include "format/reader.cuh"
 #include "format/rowgroup_io.cuh"
+#include "format/vector_read_plan.hpp"
 #include "fastlens/fastlens.hpp"
 #include <algorithm>
 #include <array>
@@ -58,11 +58,11 @@ namespace {
 bool cuda_available_for_reader_tests();
 
 TEST(CompactSegment, RangeIsCheckedBeforeIndexing) {
-	fastlens::format::CompactV3DirectRowgroup rowgroup;
-	fastlens::format::CompactV3DirectColumn   direct_column;
+	fastlens::format::EncodedRowgroup rowgroup;
+	fastlens::format::EncodedColumn   direct_column;
 	fastlens::format::ZeroCopyColumn          column;
-	column.compact_rowgroup = &rowgroup;
-	column.compact_column   = &direct_column;
+	column.encoded_rowgroup = &rowgroup;
+	column.encoded_column   = &direct_column;
 
 	direct_column.segment_count = 1;
 	EXPECT_THROW(fastlens::format::zero_copy_segment(column, 0), std::out_of_range);
@@ -433,6 +433,12 @@ std::filesystem::path make_compact_mixed_payload_fixture() {
 	return compact_path;
 }
 
+fastlens::format::FlsReaderOptions compact_reader_options() {
+	fastlens::format::FlsReaderOptions options;
+	options.open_vector_source = fastlens::format::open_compact_vector_source;
+	return options;
+}
+
 TEST(Reader, CompactV3StaticMetadataRebindPreservesDescriptorAndBoundsPayloadHandles) {
 	const auto compact_path = make_compact_coefficient_read_fixture();
 	const auto mapping_before = fastlens::format::compact_descriptor_v3_mapping_stats();
@@ -440,9 +446,9 @@ TEST(Reader, CompactV3StaticMetadataRebindPreservesDescriptorAndBoundsPayloadHan
 	const auto handles_before = fastlanes::File::read_handle_stats();
 #endif
 	{
-		fastlens::format::FlsReaderOptions options;
+		auto options = compact_reader_options();
 		auto original = std::make_unique<fastlens::format::FlsReader>(compact_path, options);
-		ASSERT_TRUE(original->is_compact_v3());
+		ASSERT_TRUE(original->vector_source());
 		auto static_metadata = original->share_static_metadata();
 		ASSERT_NE(static_metadata, nullptr);
 		EXPECT_GT(static_metadata->retained_bytes(), 0U);
@@ -452,7 +458,7 @@ TEST(Reader, CompactV3StaticMetadataRebindPreservesDescriptorAndBoundsPayloadHan
 		EXPECT_EQ(mapped.current_mapping_count, mapping_before.current_mapping_count + 1U);
 		{
 			fastlens::format::FlsReader rebound(compact_path, options, static_metadata);
-			EXPECT_TRUE(rebound.is_compact_v3());
+			EXPECT_TRUE(rebound.vector_source());
 			EXPECT_EQ(rebound.share_static_metadata(), static_metadata);
 			EXPECT_EQ(rebound.rowgroup_count(), original->rowgroup_count());
 			EXPECT_EQ(rebound.sparse_initialization_stats().descriptor_open_ms, 0.0);
@@ -486,10 +492,26 @@ size_t get_n_values(const fastlens::format::HostColumnVariant& host) {
 	return std::visit([](auto&& col) { return col.get_n_values(); }, host);
 }
 
+TEST(Reader, CompactV3BatchOutlivesPayloadReader) {
+	const auto path = make_compact_coefficient_read_fixture();
+	const auto before = fastlens::format::compact_descriptor_v3_mapping_stats().current_mapping_count;
+	auto batch = fastlens::format::FlsReader(path, compact_reader_options())
+	                 .read_vector_rowgroups_zero_copy_selected_columns({1U, 0U}, {0U});
+	ASSERT_EQ(fastlens::format::compact_descriptor_v3_mapping_stats().current_mapping_count, before + 1U);
+	for (const auto& view : batch) {
+		ASSERT_NE(view.direct_owner, nullptr);
+		EXPECT_EQ(view.direct_owner->columns.front().schema->encoding_rpn()->operator_tokens()->Get(0U),
+		          fastlanes::OperatorToken::EXP_CROSS_RLE_I16);
+		EXPECT_FALSE(view.backing_span.empty());
+	}
+	batch.clear();
+	EXPECT_EQ(fastlens::format::compact_descriptor_v3_mapping_stats().current_mapping_count, before);
+}
+
 TEST(Reader, CompactV3CoefficientPrefixReadsExactPhysicalRanges) {
 	const auto compact_path = make_compact_coefficient_read_fixture();
-	fastlens::format::FlsReader reader(compact_path);
-	ASSERT_TRUE(reader.is_compact_v3());
+	fastlens::format::FlsReader reader(compact_path, compact_reader_options());
+	ASSERT_TRUE(reader.vector_source());
 	EXPECT_FALSE(reader.has_sparse_vector_bundle());
 	EXPECT_THROW((void)reader.table_descriptor(), std::runtime_error);
 
@@ -499,26 +521,23 @@ TEST(Reader, CompactV3CoefficientPrefixReadsExactPhysicalRanges) {
 	auto prefix = reader.read_rowgroup_zero_copy_selected_columns(0U, {0U, 1U, 2U, 3U}, &prefix_timing);
 	EXPECT_TRUE(prefix_timing.sparse_read_supported);
 	EXPECT_TRUE(prefix_timing.used_sparse_read);
-	EXPECT_TRUE(prefix_timing.used_coefficient_range_read);
-	EXPECT_EQ(prefix_timing.selected_coefficient_count, 4U);
-	EXPECT_EQ(prefix_timing.full_coefficient_count, 8U);
+	EXPECT_TRUE(prefix_timing.used_column_range_read);
+	EXPECT_EQ(prefix_timing.selected_column_count, 4U);
+	EXPECT_EQ(prefix_timing.full_column_count, 8U);
 	EXPECT_EQ(prefix_timing.pread_count, prefix_timing.coalesced_read_run_count);
 	EXPECT_LT(prefix_timing.storage_bytes, full_timing.storage_bytes);
 	EXPECT_LE(prefix_timing.logical_storage_bytes, prefix_timing.storage_bytes);
 	EXPECT_LE(prefix_timing.physical_page_bytes, prefix_timing.full_physical_page_bytes);
 
-	const auto* descriptors = prefix.rowgroup_descriptor->m_column_descriptors();
-	ASSERT_NE(descriptors, nullptr);
-	ASSERT_EQ(descriptors->size(), 8U);
+	ASSERT_NE(prefix.direct_owner, nullptr);
+	const auto ranges = reader.vector_source()->column_ranges(0U);
+	ASSERT_EQ(ranges.size(), 8U);
 	for (size_t column = 0U; column < 4U; ++column) {
-		const auto* descriptor = descriptors->Get(static_cast<flatbuffers::uoffset_t>(column));
-		ASSERT_NE(descriptor, nullptr);
-		ASSERT_LE(static_cast<size_t>(descriptor->column_offset()) + descriptor->total_size(),
-		          prefix.backing_span.size());
-		EXPECT_EQ(std::memcmp(prefix.backing_span.data() + descriptor->column_offset(),
-		                      full.backing_span.data() + descriptor->column_offset(),
-		                      descriptor->total_size()),
-		          0)
+		const auto range = ranges[column];
+		ASSERT_LE(static_cast<size_t>(range.offset) + range.size, prefix.backing_span.size());
+		EXPECT_EQ(
+		    std::memcmp(prefix.backing_span.data() + range.offset, full.backing_span.data() + range.offset, range.size),
+		    0)
 		    << "column=" << column;
 	}
 
@@ -533,15 +552,16 @@ TEST(Reader, CompactV3CoefficientPrefixReadsExactPhysicalRanges) {
 
 TEST(Reader, CompactV3FullRowgroupsUseScatterReadsAndPreserveCallerOrder) {
 	const auto              compact_path = make_compact_coefficient_read_fixture();
-	fastlens::format::FlsReader reader(compact_path);
-	ASSERT_TRUE(reader.is_compact_v3());
+	fastlens::format::FlsReader reader(compact_path, compact_reader_options());
+	ASSERT_TRUE(reader.vector_source());
 	ASSERT_EQ(reader.rowgroup_count(), 3U);
-	const auto largest_images = reader.compact_largest_image_backing_bytes(2U);
+	const auto largest_images = dynamic_cast<const fastlens::format::CompactDescriptorV3&>(*reader.vector_source())
+	                                .largest_image_backing_bytes(2U);
 	ASSERT_EQ(largest_images.size(), 2U);
 	std::vector<size_t> expected_image_bytes;
 	for (size_t rowgroup = 0U; rowgroup < reader.rowgroup_count(); ++rowgroup) {
 		const size_t payload = reader.rowgroup_storage_bytes(rowgroup);
-		constexpr size_t alignment = fastlens::format::kCompactBatchRowgroupAlignment;
+		constexpr size_t alignment = fastlens::format::kBatchRowgroupAlignment;
 		expected_image_bytes.push_back((payload + alignment - 1U) & ~(alignment - 1U));
 	}
 	std::sort(expected_image_bytes.begin(), expected_image_bytes.end(), std::greater<size_t> {});
@@ -549,14 +569,14 @@ TEST(Reader, CompactV3FullRowgroupsUseScatterReadsAndPreserveCallerOrder) {
 	          (std::vector<size_t> {expected_image_bytes[0U], expected_image_bytes[1U]}));
 
 	std::vector<fastlens::format::ZeroCopyReadTiming> scatter_timings;
-	auto scatter = reader.read_compact_rowgroups_zero_copy_scatter({2U, 0U, 1U}, &scatter_timings);
+	auto scatter = reader.read_vector_rowgroups_zero_copy_scatter({2U, 0U, 1U}, &scatter_timings);
 	ASSERT_EQ(scatter.size(), 3U);
 	ASSERT_EQ(scatter_timings.size(), 3U);
 	EXPECT_EQ(scatter[0].rowgroup_index, 2U);
 	EXPECT_EQ(scatter[1].rowgroup_index, 0U);
 	EXPECT_EQ(scatter[2].rowgroup_index, 1U);
 	for (const auto& rowgroup : scatter) {
-		EXPECT_NE(rowgroup.compact_direct_owner, nullptr);
+		EXPECT_NE(rowgroup.direct_owner, nullptr);
 		EXPECT_EQ(rowgroup.rowgroup_descriptor, nullptr);
 	}
 
@@ -589,7 +609,7 @@ TEST(Reader, CompactV3FullRowgroupsUseScatterReadsAndPreserveCallerOrder) {
 
 	std::vector<fastlens::format::ZeroCopyReadTiming> parallel_timings;
 	auto parallel =
-	    reader.read_compact_rowgroups_zero_copy_scatter({2U, 0U, 1U}, &parallel_timings, /*view_workers=*/4U);
+	    reader.read_vector_rowgroups_zero_copy_scatter({2U, 0U, 1U}, &parallel_timings, /*view_workers=*/4U);
 	ASSERT_EQ(parallel.size(), scatter.size());
 	ASSERT_EQ(parallel_timings.size(), scatter_timings.size());
 	for (size_t index = 0U; index < parallel.size(); ++index) {
@@ -604,12 +624,12 @@ TEST(Reader, CompactV3FullRowgroupsUseScatterReadsAndPreserveCallerOrder) {
 	EXPECT_EQ(parallel[0].backing_owner.get(), parallel[1].backing_owner.get());
 	EXPECT_EQ(parallel[0].backing_owner.get(), parallel[2].backing_owner.get());
 
-	fastlens::format::FlsReaderOptions runtime_options;
+	auto runtime_options = compact_reader_options();
 	runtime_options.load_column_names                  = false;
 	runtime_options.enable_sparse_vector_reads         = false;
 	runtime_options.build_shared_zero_copy_schema_plan = false;
 	fastlens::format::FlsReader runtime_reader(compact_path, runtime_options);
-	auto runtime_views = runtime_reader.read_compact_rowgroups_zero_copy_scatter(
+	auto runtime_views = runtime_reader.read_vector_rowgroups_zero_copy_scatter(
 	    {2U, 0U, 1U}, nullptr, /*view_workers=*/4U);
 	ASSERT_EQ(runtime_views.size(), scatter.size());
 	for (size_t index = 0U; index < runtime_views.size(); ++index) {
@@ -620,11 +640,11 @@ TEST(Reader, CompactV3FullRowgroupsUseScatterReadsAndPreserveCallerOrder) {
 	}
 
 	const std::vector<size_t> scatter_order {2U, 0U, 1U};
-	const size_t external_capacity = reader.compact_batch_backing_bytes(scatter_order);
+	const size_t external_capacity = reader.batch_backing_bytes(scatter_order);
 	ASSERT_GE(external_capacity, scatter_bytes);
 	auto external_backing = std::make_shared<std::vector<std::byte>>(external_capacity);
 	std::vector<fastlens::format::ZeroCopyReadTiming> external_timings;
-	auto external = reader.read_compact_rowgroups_zero_copy_scatter_into(
+	auto external = reader.read_vector_rowgroups_zero_copy_scatter_into(
 	    scatter_order,
 	    std::static_pointer_cast<void>(external_backing),
 	    external_backing->data(),
@@ -648,7 +668,7 @@ TEST(Reader, CompactV3FullRowgroupsUseScatterReadsAndPreserveCallerOrder) {
 	size_t            previous_end = external.front().backing_span.size();
 	for (size_t index = 1U; index < external.size(); ++index) {
 		const size_t offset = static_cast<size_t>(external[index].backing_span.data() - first_backing);
-		EXPECT_EQ(offset % fastlens::format::kCompactBatchRowgroupAlignment, 0U);
+		EXPECT_EQ(offset % fastlens::format::kBatchRowgroupAlignment, 0U);
 		EXPECT_GE(offset, previous_end);
 		observed_alignment_padding = observed_alignment_padding || offset > previous_end;
 		previous_end = offset + external[index].backing_span.size();
@@ -672,15 +692,15 @@ TEST(Reader, CompactV3FullRowgroupsUseScatterReadsAndPreserveCallerOrder) {
 	const std::vector<uint8_t>                    selected_columns {0U, 1U, 2U, 3U};
 	std::vector<fastlens::format::ZeroCopyReadTiming> prefix_timings;
 	auto                                          prefix =
-	    reader.read_compact_rowgroups_zero_copy_selected_columns({2U, 0U, 1U}, selected_columns, &prefix_timings);
+	    reader.read_vector_rowgroups_zero_copy_selected_columns({2U, 0U, 1U}, selected_columns, &prefix_timings);
 	ASSERT_EQ(prefix.size(), 3U);
 	ASSERT_EQ(prefix_timings.size(), 3U);
 	for (const auto& rowgroup : prefix) {
-		EXPECT_NE(rowgroup.compact_direct_owner, nullptr);
+		EXPECT_NE(rowgroup.direct_owner, nullptr);
 		EXPECT_EQ(rowgroup.rowgroup_descriptor, nullptr);
 	}
 	const auto   descriptor   = fastlens::format::CompactDescriptorV3::Open(compact_path);
-	const auto   prefix_plan  = fastlens::format::compile_compact_read_plan(descriptor, {0U, 1U, 2U}, selected_columns);
+	const auto   prefix_plan  = fastlens::format::compile_vector_read_plan(descriptor, {0U, 1U, 2U}, selected_columns);
 	const size_t prefix_bytes = std::accumulate(
 	    prefix_timings.begin(), prefix_timings.end(), size_t {0U}, [](const size_t sum, const auto& timing) {
 		    return sum + timing.storage_bytes;
@@ -693,7 +713,7 @@ TEST(Reader, CompactV3FullRowgroupsUseScatterReadsAndPreserveCallerOrder) {
 	EXPECT_EQ(prefix_pages, prefix_plan.stats().physical_page_bytes);
 	EXPECT_LT(prefix_bytes, scatter_bytes);
 	EXPECT_TRUE(std::all_of(prefix_timings.begin(), prefix_timings.end(), [](const auto& timing) {
-		return timing.preadv_count == 0U && timing.used_coefficient_range_read;
+		return timing.preadv_count == 0U && timing.used_column_range_read;
 	}));
 }
 
@@ -705,7 +725,7 @@ TEST(Reader, CompactV3MetadataOnlyRowgroupsUseValidatedZeroIoPaths) {
 	EXPECT_EQ(descriptor.rowgroup(1U).payload_size, 0U);
 	EXPECT_GT(descriptor.rowgroup(2U).payload_size, 0U);
 
-	fastlens::format::FlsReader reader(compact_path);
+	fastlens::format::FlsReader reader(compact_path, compact_reader_options());
 	EXPECT_EQ(reader.rowgroup_storage_bytes(1U), 0U);
 	fastlens::format::ZeroCopyReadTiming full_timing {};
 	auto full = reader.read_rowgroup_zero_copy(1U, &full_timing);
@@ -716,7 +736,7 @@ TEST(Reader, CompactV3MetadataOnlyRowgroupsUseValidatedZeroIoPaths) {
 	EXPECT_EQ(full_timing.pread_count, 0U);
 	EXPECT_EQ(full_timing.preadv_count, 0U);
 	EXPECT_EQ(full_timing.coalesced_read_run_count, 0U);
-	EXPECT_EQ(full_timing.selected_coefficient_count, 2U);
+	EXPECT_EQ(full_timing.selected_column_count, 2U);
 	const auto materialized = reader.materialize_zero_copy_rowgroup(std::move(full));
 	ASSERT_EQ(materialized.columns.size(), 2U);
 	const auto constant_value = [](const fastlens::format::Column& column) -> int16_t {
@@ -742,11 +762,11 @@ TEST(Reader, CompactV3MetadataOnlyRowgroupsUseValidatedZeroIoPaths) {
 	EXPECT_EQ(selected_columns.materialized_column_indices, (std::vector<uint8_t> {0U, 1U}));
 	EXPECT_EQ(column_timing.storage_bytes, 0U);
 	EXPECT_EQ(column_timing.pread_count, 0U);
-	EXPECT_TRUE(column_timing.used_coefficient_range_read);
+	EXPECT_TRUE(column_timing.used_column_range_read);
 	EXPECT_EQ(column_timing.sparse_fallback_reason, "metadata-only-rowgroup-zero-io");
 
 	std::vector<fastlens::format::ZeroCopyReadTiming> scatter_timings;
-	auto scatter = reader.read_compact_rowgroups_zero_copy_scatter({2U, 1U, 0U}, &scatter_timings);
+	auto scatter = reader.read_vector_rowgroups_zero_copy_scatter({2U, 1U, 0U}, &scatter_timings);
 	ASSERT_EQ(scatter.size(), 3U);
 	ASSERT_EQ(scatter_timings.size(), 3U);
 	EXPECT_EQ(scatter[0].rowgroup_index, 2U);
@@ -755,7 +775,7 @@ TEST(Reader, CompactV3MetadataOnlyRowgroupsUseValidatedZeroIoPaths) {
 	EXPECT_GT(scatter[0].backing_span.size(), 0U);
 	EXPECT_EQ(scatter[1].backing_span.size(), 0U);
 	EXPECT_GT(scatter[2].backing_span.size(), 0U);
-	EXPECT_NE(scatter[1].compact_direct_owner, nullptr);
+	EXPECT_NE(scatter[1].direct_owner, nullptr);
 	EXPECT_EQ(scatter[1].rowgroup_descriptor, nullptr);
 	EXPECT_EQ(scatter[1].schema_plan, nullptr);
 	EXPECT_EQ(scatter[1].rowgroup_view, nullptr);
@@ -769,18 +789,18 @@ TEST(Reader, CompactV3MetadataOnlyRowgroupsUseValidatedZeroIoPaths) {
 	                             scatter_timings[2].preadv_count;
 	EXPECT_EQ(total_preads, 1U);
 	EXPECT_EQ(total_preadvs, 1U);
-	EXPECT_THROW((void)reader.read_compact_rowgroups_zero_copy_scatter({1U, 1U}), std::invalid_argument);
+	EXPECT_THROW((void)reader.read_vector_rowgroups_zero_copy_scatter({1U, 1U}), std::invalid_argument);
 
 	std::vector<fastlens::format::ZeroCopyReadTiming> batch_column_timings;
 	auto batch_columns =
-	    reader.read_compact_rowgroups_zero_copy_selected_columns({2U, 1U, 0U}, {0U}, &batch_column_timings);
+	    reader.read_vector_rowgroups_zero_copy_selected_columns({2U, 1U, 0U}, {0U}, &batch_column_timings);
 	ASSERT_EQ(batch_columns.size(), 3U);
 	ASSERT_EQ(batch_column_timings.size(), 3U);
 	EXPECT_EQ(batch_columns[1].backing_span.size(), 0U);
 	EXPECT_EQ(batch_column_timings[1].pread_count, 0U);
 	EXPECT_EQ(batch_column_timings[1].sparse_fallback_reason, "metadata-only-rowgroup-zero-io");
 
-	auto prefetch_reader = std::make_shared<fastlens::format::FlsReader>(compact_path);
+	auto prefetch_reader = std::make_shared<fastlens::format::FlsReader>(compact_path, compact_reader_options());
 	auto pinned_pool     = fastlens::runtime::PinnedRowgroupBufferPool::create(1U);
 	fastlens::runtime::RowgroupPrefetchQueue queue(prefetch_reader,
 	                                           std::vector<size_t> {1U},
@@ -816,9 +836,9 @@ TEST(Reader, CompactV3Strict1kMetadataOnlyIntegration) {
 	image_indices.erase(std::unique(image_indices.begin(), image_indices.end()), image_indices.end());
 	EXPECT_EQ(image_indices, (std::vector<uint32_t> {6U, 106U, 286U, 917U}));
 
-	fastlens::format::FlsReader reader(path);
+	fastlens::format::FlsReader reader(path, compact_reader_options());
 	std::vector<fastlens::format::ZeroCopyReadTiming> scatter_timings;
-	auto scatter = reader.read_compact_rowgroups_zero_copy_scatter(zero_rowgroups, &scatter_timings);
+	auto scatter = reader.read_vector_rowgroups_zero_copy_scatter(zero_rowgroups, &scatter_timings);
 	ASSERT_EQ(scatter.size(), zero_rowgroups.size());
 	ASSERT_EQ(scatter_timings.size(), zero_rowgroups.size());
 	for (size_t position = 0U; position < scatter.size(); ++position) {
@@ -1804,7 +1824,7 @@ TEST(Reader, StandardColumnReadSkipsOtherColumnsWithoutVectorIndex) {
 	fastlens::format::ZeroCopyReadTiming timing {};
 	auto                             actual = reader.read_rowgroup_zero_copy_selected_columns(0U, selected, &timing);
 	EXPECT_EQ(actual.materialized_column_indices, selected);
-	EXPECT_TRUE(timing.used_coefficient_range_read);
+	EXPECT_TRUE(timing.used_column_range_read);
 	EXPECT_TRUE(timing.used_sparse_read);
 	EXPECT_LT(timing.storage_bytes, timing.full_storage_bytes / 2U);
 	EXPECT_GT(timing.pread_count, 0U);
@@ -1840,8 +1860,8 @@ TEST(Reader, SparsePlanIntersectsSelectedVectorsAndColumns) {
 	fastlens::format::ZeroCopyReadTiming intersected_timing {};
 	auto intersected = reader.read_rowgroup_zero_copy_compiled(intersected_plan, &intersected_timing);
 	EXPECT_EQ(intersected.materialized_column_indices, selected_columns);
-	EXPECT_TRUE(intersected_timing.used_coefficient_range_read);
-	EXPECT_EQ(intersected_timing.selected_coefficient_count, selected_columns.size());
+	EXPECT_TRUE(intersected_timing.used_column_range_read);
+	EXPECT_EQ(intersected_timing.selected_column_count, selected_columns.size());
 	EXPECT_LT(intersected_timing.storage_bytes, all_column_timing.storage_bytes);
 
 	const auto* columns = intersected.rowgroup_descriptor->m_column_descriptors();

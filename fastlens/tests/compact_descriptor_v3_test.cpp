@@ -511,11 +511,11 @@ TEST(CompactDescriptorV3, CompactsParsesAndExpandsWithoutChangingPayload) {
 	const auto                       crop_prefix = compact_reader.Plan({0U}, {0U});
 	const auto                       mapped_only = compact_reader.Plan({0U}, {1U});
 	EXPECT_EQ(full_all.stats().selected_vector_ratio, 1.0);
-	EXPECT_EQ(full_all.stats().selected_coefficient_ratio, 1.0);
+	EXPECT_EQ(full_all.stats().selected_column_ratio, 1.0);
 	EXPECT_EQ(crop_all.stats().selected_vector_ratio, 0.5);
-	EXPECT_EQ(full_prefix.stats().selected_coefficient_ratio, 0.5);
+	EXPECT_EQ(full_prefix.stats().selected_column_ratio, 0.5);
 	EXPECT_EQ(crop_prefix.stats().selected_vector_ratio, 0.5);
-	EXPECT_EQ(crop_prefix.stats().selected_coefficient_ratio, 0.5);
+	EXPECT_EQ(crop_prefix.stats().selected_column_ratio, 0.5);
 	EXPECT_LT(crop_all.stats().logical_bytes, full_all.stats().logical_bytes);
 	EXPECT_LT(full_prefix.stats().logical_bytes, full_all.stats().logical_bytes);
 	EXPECT_LE(crop_prefix.stats().logical_bytes, crop_all.stats().logical_bytes);
@@ -527,7 +527,7 @@ TEST(CompactDescriptorV3, CompactsParsesAndExpandsWithoutChangingPayload) {
 	ASSERT_FALSE(dependency_rowgroup->m_column_descriptors[1]->encoding_rpn->operator_tokens.empty());
 	EXPECT_EQ(dependency_rowgroup->m_column_descriptors[1]->encoding_rpn->operator_tokens.front(),
 	          fastlanes::OperatorToken::EXP_DICT_I16_U08);
-	EXPECT_EQ(mapped_only.stats().selected_coefficient_count, 1U);
+	EXPECT_EQ(mapped_only.stats().selected_column_count, 1U);
 	EXPECT_GE(mapped_only.stats().range_count, 2U);
 	EXPECT_GE(mapped_only.stats().logical_bytes,
 	          static_cast<uint64_t>(parsed.coefficient_range(0U, 0U).size) + parsed.coefficient_range(0U, 1U).size);

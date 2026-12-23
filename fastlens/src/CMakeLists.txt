@@ -16,6 +16,12 @@ function(fastlens_configure_library target)
         apply_warnings(${target})
 endfunction()
 
+add_library(fastlens_compact_format STATIC
+        format/compact_descriptor_v3.cpp
+        format/compact_shard_reader.cpp)
+fastlens_configure_library(fastlens_compact_format)
+target_link_libraries(fastlens_compact_format PUBLIC FLS::gpu)
+
 if (FASTLENS_WITH_JPEG_DCT)
         add_library(fastlens_jpeg_dct_storage STATIC
 				jpeg/jpeg_dct_block_major_access.cpp
@@ -34,6 +40,7 @@ if (FASTLENS_WITH_JPEG_DCT)
         fastlens_configure_library(fastlens_jpeg_dct_storage)
         target_compile_definitions(fastlens_jpeg_dct_storage PRIVATE FASTLENS_WITH_JPEG_DCT=1)
         target_link_libraries(fastlens_jpeg_dct_storage PUBLIC
+                fastlens_compact_format
                 FLS::core
                 FLS::gpu
                 JPEG::JPEG)
@@ -72,7 +79,7 @@ if (FASTLENS_WITH_JPEG_DCT)
 endif ()
 
 if (FASTLENS_ENABLE_INSTALL)
-        set(FASTLENS_INSTALL_TARGETS fastlens_core)
+        set(FASTLENS_INSTALL_TARGETS fastlens_core fastlens_compact_format)
         if (FASTLENS_WITH_JPEG_DCT)
                 list(APPEND FASTLENS_INSTALL_TARGETS fastlens_jpeg_dct_storage fastlens_jpeg_dct_device)
         endif ()

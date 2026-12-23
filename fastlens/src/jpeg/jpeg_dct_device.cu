@@ -667,6 +667,7 @@ struct JpegDctHostIoContext {
 		}
 
 		fastlens::format::FlsReaderOptions reader_options;
+		reader_options.open_vector_source = fastlens::format::open_compact_vector_source;
 		reader_options.load_column_names = false;
 		reader_options.enable_sparse_vector_reads = enable_sparse_vector_reads;
 		reader_options.build_shared_zero_copy_schema_plan = enable_sparse_vector_reads;
@@ -690,7 +691,7 @@ struct JpegDctHostIoContext {
 			telemetry->descriptor_open_ms = lookup_elapsed_ms(descriptor_begin, descriptor_end);
 			telemetry->schema_plan_build_ms =
 			    opened->sparse_initialization_stats().zero_copy_schema_plan_build_ms;
-			telemetry->descriptor_map_count = opened->is_compact_v3() ? 1U : 0U;
+			telemetry->descriptor_map_count = opened->vector_source() ? 1U : 0U;
 		}
 		std::lock_guard<std::mutex> lock(mutex);
 		if (load_static_metadata) {
@@ -701,7 +702,7 @@ struct JpegDctHostIoContext {
 			// optimization.  A source descriptor may be much larger and keeps its
 			// historical active-reader lifetime; concurrent first-open waiters may
 			// still share this slot until they have rebound their readers.
-			if (opened->is_compact_v3()) {
+			if (opened->vector_source()) {
 				static_metadata_bytes += retained == nullptr ? 0U : retained->retained_bytes();
 				static_metadata_peak_bytes = std::max(static_metadata_peak_bytes, static_metadata_bytes);
 				static_metadata_peak_count = std::max(static_metadata_peak_count, static_metadata_cache.size());
@@ -724,16 +725,16 @@ struct JpegDctHostIoContext {
 				++telemetry->active_eviction_count;
 			}
 		}
-		if (opened->is_compact_v3()) {
+		if (opened->vector_source()) {
 			size_t compact_count = std::count_if(
-			    readers.begin(), readers.end(), [](const auto& entry) { return entry.second.reader->is_compact_v3(); });
+			    readers.begin(), readers.end(), [](const auto& entry) { return entry.second.reader->vector_source(); });
 			while (compact_count >= kCompactCapacity) {
 				bool evicted = false;
 				auto victim  = lru.end();
 				while (victim != lru.begin()) {
 					--victim;
 					const auto found = readers.find(*victim);
-					if (found != readers.end() && found->second.reader->is_compact_v3()) {
+					if (found != readers.end() && found->second.reader->vector_source()) {
 						readers.erase(found);
 						lru.erase(victim);
 						--compact_count;
@@ -822,8 +823,10 @@ struct JpegDctHostIoContext {
 						return;
 					}
 					auto opened = reader(paths[index], /*enable_sparse_vector_reads=*/false);
-					if (opened->is_compact_v3() && batch_image_count != 0U) {
-						auto local = opened->compact_largest_image_backing_bytes(batch_image_count);
+					if (opened->vector_source() && batch_image_count != 0U) {
+						const auto& descriptor =
+						    dynamic_cast<const fastlens::format::CompactDescriptorV3&>(*opened->vector_source());
+						auto local = descriptor.largest_image_backing_bytes(batch_image_count);
 						std::lock_guard<std::mutex> lock(image_sizes_mutex);
 						largest_image_backing_bytes.insert(
 						    largest_image_backing_bytes.end(), local.begin(), local.end());
@@ -1385,6 +1388,7 @@ struct JpegDctDeviceScratch {
 		}
 
 		fastlens::format::FlsReaderOptions reader_options;
+		reader_options.open_vector_source = fastlens::format::open_compact_vector_source;
 		reader_options.load_column_names = false;
 		reader_options.enable_sparse_vector_reads = enable_sparse_vector_reads;
 		reader_options.build_shared_zero_copy_schema_plan = enable_sparse_vector_reads;
@@ -1397,9 +1401,9 @@ struct JpegDctDeviceScratch {
 			fls_readers.erase(fls_reader_lru.back());
 			fls_reader_lru.pop_back();
 		}
-		if (reader->is_compact_v3()) {
+		if (reader->vector_source()) {
 			size_t compact_count = std::count_if(fls_readers.begin(), fls_readers.end(), [](const auto& entry) {
-				return entry.second.reader->is_compact_v3();
+				return entry.second.reader->vector_source();
 			});
 			while (compact_count >= kCompactFlsReaderCacheCapacity) {
 				bool evicted = false;
@@ -1407,7 +1411,7 @@ struct JpegDctDeviceScratch {
 				while (victim != fls_reader_lru.begin()) {
 					--victim;
 					const auto found = fls_readers.find(*victim);
-					if (found != fls_readers.end() && found->second.reader->is_compact_v3()) {
+					if (found != fls_readers.end() && found->second.reader->vector_source()) {
 						fls_readers.erase(found);
 						fls_reader_lru.erase(victim);
 						--compact_count;
@@ -4042,7 +4046,7 @@ void stage_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDctHo
 				auto reader = rowgroup.prepared_reader
 				                  ? rowgroup.prepared_reader
 				                  : context.reader(*source_path, /*enable_sparse_vector_reads=*/false);
-				if (!reader || !reader->is_compact_v3()) {
+				if (!reader || !reader->vector_source()) {
 					throw std::runtime_error("JPEG DCT compact staged I/O resolved to a non-compact shard");
 				}
 				const auto task_index = tasks.size();
@@ -4072,7 +4076,7 @@ void stage_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDctHo
 				rowgroup_indices.push_back(tasks[task_index].rowgroup->rowgroup_index);
 			}
 			reader_group_backing_bytes[reader_group_index] =
-			    tasks[group.front()].reader->compact_batch_backing_bytes(rowgroup_indices);
+			    tasks[group.front()].reader->batch_backing_bytes(rowgroup_indices);
 		}
 		plan.compact_read_group_planning_ms = elapsed_ms(read_group_planning_start, Clock::now());
 		{
@@ -4161,7 +4165,7 @@ void stage_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDctHo
 			std::vector<fastlens::format::ZeroCopyRowgroup>   zero_copy_rowgroups;
 			const bool use_external_arena = backing_bytes == 0U || lease.data != nullptr;
 			if (selects_all_coefficients(plan.selected_coefficients) && use_external_arena) {
-				zero_copy_rowgroups = reader->read_compact_rowgroups_zero_copy_scatter_into(
+				zero_copy_rowgroups = reader->read_vector_rowgroups_zero_copy_scatter_into(
 				    rowgroup_indices,
 				    std::move(lease.owner),
 				    lease.data,
@@ -4170,10 +4174,10 @@ void stage_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDctHo
 				    &io_timings,
 				    compact_view_workers);
 			} else if (selects_all_coefficients(plan.selected_coefficients)) {
-				zero_copy_rowgroups = reader->read_compact_rowgroups_zero_copy_scatter(
+				zero_copy_rowgroups = reader->read_vector_rowgroups_zero_copy_scatter(
 				    rowgroup_indices, &io_timings, compact_view_workers);
 			} else if (use_external_arena) {
-				zero_copy_rowgroups = reader->read_compact_rowgroups_zero_copy_selected_columns_into(
+				zero_copy_rowgroups = reader->read_vector_rowgroups_zero_copy_selected_columns_into(
 				    rowgroup_indices,
 				    plan.selected_coefficients,
 				    std::move(lease.owner),
@@ -4183,7 +4187,7 @@ void stage_jpeg_dct_device_batch_io_impl(JpegDctDeviceBatchPlan& plan, JpegDctHo
 				    &io_timings,
 				    compact_view_workers);
 			} else {
-				zero_copy_rowgroups = reader->read_compact_rowgroups_zero_copy_selected_columns(
+				zero_copy_rowgroups = reader->read_vector_rowgroups_zero_copy_selected_columns(
 				    rowgroup_indices, plan.selected_coefficients, &io_timings, compact_view_workers);
 			}
 			if (zero_copy_rowgroups.size() != group.size() || io_timings.size() != group.size()) {
@@ -4413,7 +4417,7 @@ void record_decoded_rowgroup_read(const fastlens::format::ZeroCopyReadTiming& io
 	execution_stats.static_prefix_restore_bytes += io_timing.static_prefix_restore_bytes;
 	execution_stats.hole_clear_ms += io_timing.hole_clear_ms;
 	execution_stats.static_prefix_restore_ms += io_timing.static_prefix_restore_ms;
-	if (io_timing.used_coefficient_range_read) {
+	if (io_timing.used_column_range_read) {
 		++execution_stats.coefficient_range_rowgroup_count;
 		execution_stats.coefficient_range_bytes_read += io_timing.storage_bytes;
 	}
@@ -5809,7 +5813,7 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 				throw std::runtime_error("unified JPEG DCT compact miss plan is invalid");
 			}
 			readers.push_back(scratch.fls_reader(*miss.fls_path, /*enable_sparse_vector_reads=*/false));
-			if (!readers.back() || !readers.back()->is_compact_v3()) {
+			if (!readers.back() || !readers.back()->vector_source()) {
 				throw std::runtime_error("JPEG DCT compact-v3 plan resolved to a non-compact shard");
 			}
 			const auto [group_it, inserted] = reader_group_indices.emplace(readers.back().get(), reader_groups.size());
@@ -5847,7 +5851,7 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 					rowgroup_indices.push_back(rowgroup_index);
 				}
 				const size_t backing_bytes =
-				    readers[group.front()]->compact_batch_backing_bytes(rowgroup_indices);
+				    readers[group.front()]->batch_backing_bytes(rowgroup_indices);
 				fastlens::runtime::PinnedRowgroupBufferPool::Lease lease;
 				fastlens::runtime::PinnedRowgroupBufferPool::AcquireStats acquire_stats {};
 				if (backing_bytes != 0U) {
@@ -5868,7 +5872,7 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 				std::vector<fastlens::format::ZeroCopyRowgroup>   zero_copy_rowgroups;
 				const bool use_external_arena = backing_bytes == 0U || lease.data != nullptr;
 				if (selects_all_coefficients(selected_coefficients) && use_external_arena) {
-					zero_copy_rowgroups = readers[group.front()]->read_compact_rowgroups_zero_copy_scatter_into(
+					zero_copy_rowgroups = readers[group.front()]->read_vector_rowgroups_zero_copy_scatter_into(
 					    rowgroup_indices,
 					    std::move(lease.owner),
 					    lease.data,
@@ -5877,11 +5881,11 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 					    &io_timings,
 					    compact_view_workers);
 				} else if (selects_all_coefficients(selected_coefficients)) {
-					zero_copy_rowgroups = readers[group.front()]->read_compact_rowgroups_zero_copy_scatter(
+					zero_copy_rowgroups = readers[group.front()]->read_vector_rowgroups_zero_copy_scatter(
 					    rowgroup_indices, &io_timings, compact_view_workers);
 				} else if (use_external_arena) {
 					zero_copy_rowgroups =
-					    readers[group.front()]->read_compact_rowgroups_zero_copy_selected_columns_into(
+					    readers[group.front()]->read_vector_rowgroups_zero_copy_selected_columns_into(
 					        rowgroup_indices,
 					        selected_coefficients,
 					        std::move(lease.owner),
@@ -5892,7 +5896,7 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 					        compact_view_workers);
 				} else {
 					zero_copy_rowgroups =
-					    readers[group.front()]->read_compact_rowgroups_zero_copy_selected_columns(
+					    readers[group.front()]->read_vector_rowgroups_zero_copy_selected_columns(
 					        rowgroup_indices, selected_coefficients, &io_timings, compact_view_workers);
 				}
 				if (zero_copy_rowgroups.size() != group.size() || io_timings.size() != group.size()) {
@@ -6200,7 +6204,7 @@ void execute_shard_plan(const std::shared_ptr<fastlens::format::FlsReader>&  rdr
 	bool pending_may_insert_cache = false;
 	auto prefetch_plan =
 	    plan_jpeg_dct_rowgroup_prefetch(shard, cache, rowgroup_prefetch, effective_decode_batch_rowgroups);
-	if (prefetch_plan.enabled && rdr->is_compact_v3() && !selects_all_coefficients(selected_coefficients)) {
+	if (prefetch_plan.enabled && rdr->vector_source() && !selects_all_coefficients(selected_coefficients)) {
 		// The generic prefetch queue has only rowgroup/vector selection.
 		// Keep Compact-v3 coefficient pushdown in the JPEG-owned range reader
 		// instead of silently prefetching full rowgroups.
