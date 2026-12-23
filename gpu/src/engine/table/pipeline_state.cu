@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/engine/table/pipeline_state.cu
+// gpu/engine/table/pipeline_state.cu
 // ────────────────────────────────────────────────────────
 #include "engine/materialization/metadata.cuh"
 #include "engine/materialization/pinned_d2h.cuh"
@@ -17,7 +17,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace fastlens::runtime::detail {
+namespace fastlanes::gpu::runtime::detail {
 
 TableChunkState::~TableChunkState() noexcept {
 	cleanup_noexcept();
@@ -39,7 +39,7 @@ void TableChunkState::cleanup_noexcept() noexcept {
 	}
 	for (auto& pending : rowgroups) {
 		try {
-			fastlens::execution::free_rowgroup(pending.rowgroup);
+			fastlanes::gpu::execution::free_rowgroup(pending.rowgroup);
 		} catch (const std::exception& e) {
 			std::fprintf(stderr, "TableChunkState cleanup: free_rowgroup failed: %s\n", e.what());
 		}
@@ -108,11 +108,11 @@ size_t rowgroup_logical_bytes(const fastlanes::RowgroupDescriptor* rg) {
 	return bytes;
 }
 
-size_t count_active_columns(const std::vector<fastlens::expression::Expression>& expressions) {
+size_t count_active_columns(const std::vector<fastlanes::gpu::expression::Expression>& expressions) {
 	return runtime::count_active_columns(expressions);
 }
 
-size_t max_rowgroup_storage_bytes(fastlens::format::FlsReader& rdr, const size_t start, const size_t end) {
+size_t max_rowgroup_storage_bytes(fastlanes::gpu::format::FlsReader& rdr, const size_t start, const size_t end) {
 	size_t max_bytes = 0;
 	for (size_t rowgroup_index = start; rowgroup_index < end; ++rowgroup_index) {
 		max_bytes = std::max(max_bytes, rdr.rowgroup_storage_bytes(rowgroup_index));
@@ -120,7 +120,7 @@ size_t max_rowgroup_storage_bytes(fastlens::format::FlsReader& rdr, const size_t
 	return max_bytes;
 }
 
-size_t max_rowgroup_storage_bytes(fastlens::format::FlsReader& rdr, const std::vector<size_t>& rowgroups) {
+size_t max_rowgroup_storage_bytes(fastlanes::gpu::format::FlsReader& rdr, const std::vector<size_t>& rowgroups) {
 	size_t max_bytes = 0;
 	for (const size_t rowgroup_index : rowgroups) {
 		max_bytes = std::max(max_bytes, rdr.rowgroup_storage_bytes(rowgroup_index));
@@ -259,11 +259,11 @@ size_t choose_pinned_prewarm_slots(const size_t pooled_slots,
 		return 0;
 	}
 
-	if (const auto requested = env_size_value("FASTLENS_PINNED_ROWGROUP_PREWARM_SLOTS"); requested.has_value()) {
+	if (const auto requested = env_size_value("FLS_GPU_PINNED_ROWGROUP_PREWARM_SLOTS"); requested.has_value()) {
 		return std::min(*requested, full_slots);
 	}
 
-	const char* mode = std::getenv("FASTLENS_PINNED_ROWGROUP_PREWARM_MODE");
+	const char* mode = std::getenv("FLS_GPU_PINNED_ROWGROUP_PREWARM_MODE");
 	if (env_mode_is(mode, "full", "eager", "all")) {
 		return full_slots;
 	}
@@ -294,11 +294,11 @@ size_t choose_direct_pinned_prewarm_slots(const size_t pooled_slots,
 		return 0;
 	}
 
-	if (const auto requested = env_size_value("FASTLENS_PINNED_ROWGROUP_PREWARM_SLOTS"); requested.has_value()) {
+	if (const auto requested = env_size_value("FLS_GPU_PINNED_ROWGROUP_PREWARM_SLOTS"); requested.has_value()) {
 		return std::min(*requested, live_slots);
 	}
 
-	const char* mode = std::getenv("FASTLENS_PINNED_ROWGROUP_PREWARM_MODE");
+	const char* mode = std::getenv("FLS_GPU_PINNED_ROWGROUP_PREWARM_MODE");
 	if (env_mode_is(mode, "off", "none", "lazy")) {
 		return 0;
 	}
@@ -306,13 +306,13 @@ size_t choose_direct_pinned_prewarm_slots(const size_t pooled_slots,
 	return live_slots;
 }
 
-RowgroupReadResult read_rowgroup(fastlens::format::FlsReader&                         rdr,
+RowgroupReadResult read_rowgroup(fastlanes::gpu::format::FlsReader&                         rdr,
                                  const size_t                                     rowgroup_index,
                                  const std::shared_ptr<PinnedRowgroupBufferPool>& pinned_pool) {
 	RowgroupReadResult                    result {};
 	const auto                            read_start = std::chrono::steady_clock::now();
-	fastlens::format::ZeroCopyRowgroup        zero_copy {};
-	fastlens::format::ZeroCopyReadTiming      io_timing {};
+	fastlanes::gpu::format::ZeroCopyRowgroup        zero_copy {};
+	fastlanes::gpu::format::ZeroCopyReadTiming      io_timing {};
 	std::chrono::steady_clock::time_point file_read_start {};
 	const size_t                          storage_bytes = rdr.rowgroup_storage_bytes(rowgroup_index);
 	result.rowgroup_index                               = rowgroup_index;
@@ -369,4 +369,4 @@ RowgroupReadResult read_rowgroup(fastlens::format::FlsReader&                   
 	return result;
 }
 
-} // namespace fastlens::runtime::detail
+} // namespace fastlanes::gpu::runtime::detail

@@ -1,15 +1,15 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/data/model.cuh
+// gpu/data/model.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_DATA_MODEL_CUH
 #define ENGINE_DATA_MODEL_CUH
 
-#include "core/data/value_store.cuh"
-#include "core/types.cuh"
+#include "fls/gpu/core/data/value_store.cuh"
+#include "fls/gpu/core/types.cuh"
 #include "fls/footer/operator_token_generated.h"
-#include "codecs/encodings/all.cuh"
+#include "fls/gpu/codecs/encodings/all.cuh"
 #include <cstddef>
 #include <limits>
 #include <memory>
@@ -18,7 +18,7 @@
 #include <variant>
 #include <vector>
 
-namespace fastlens::execution {
+namespace fastlanes::gpu::execution {
 
 // Runtime data model for decoded outputs and streaming decode granularity.
 struct DecodeChunk {
@@ -37,37 +37,37 @@ struct ColumnMeta {
 	size_t          column_index    = std::numeric_limits<size_t>::max();
 	std::string     column_name     = {};
 	size_t          value_count     = 0;
-	fastlens::format::DataType value_type      = fastlens::format::DataType::I8;
+	fastlanes::gpu::format::DataType value_type      = fastlanes::gpu::format::DataType::I8;
 	unsigned        values_per_step = 1;
 };
 
-using EncodedPayload = std::variant<fastlens::codec::host::BPColumn<int8_t>,
-                                    fastlens::codec::host::FFORColumn<int8_t>,
-                                    fastlens::codec::host::DICTREFColumn<int8_t, uint8_t>,
-                                    fastlens::codec::host::DICTFFORColumn<int8_t>,
-                                    fastlens::codec::host::DICTSLPATCHColumn<int8_t>,
-                                    fastlens::codec::host::CONSTANTColumn<int8_t>,
-	                                fastlens::codec::host::DELTAColumn<int8_t>,
-                                    fastlens::codec::host::FREQColumn<int8_t>,
-                                    fastlens::codec::host::SLPATCHColumn<int8_t>,
-                                    fastlens::codec::host::CROSSRLEColumn<int8_t>,
-                                    fastlens::codec::host::RLEColumn<int8_t, uint16_t>,
-                                    fastlens::codec::host::RLESLPATCHColumn<int8_t, uint16_t>,
-                                    fastlens::codec::host::BPColumn<int16_t>,
-                                    fastlens::codec::host::FFORColumn<int16_t>,
-                                    fastlens::codec::host::DICTREFColumn<int16_t, uint8_t>,
-                                    fastlens::codec::host::DICTREFColumn<int16_t, uint16_t>,
-                                    fastlens::codec::host::CONSTANTColumn<int16_t>,
-	                                fastlens::codec::host::DELTAColumn<int16_t>,
-                                    fastlens::codec::host::DICTFFORColumn<int16_t>,
-                                    fastlens::codec::host::DICTFFORColumn<int16_t, uint8_t>,
-                                    fastlens::codec::host::DICTSLPATCHColumn<int16_t>,
-                                    fastlens::codec::host::DICTSLPATCHColumn<int16_t, uint8_t>,
-                                    fastlens::codec::host::SLPATCHColumn<int16_t>,
-                                    fastlens::codec::host::FREQColumn<int16_t>,
-                                    fastlens::codec::host::CROSSRLEColumn<int16_t>,
-                                    fastlens::codec::host::RLEColumn<int16_t, uint16_t>,
-                                    fastlens::codec::host::RLESLPATCHColumn<int16_t, uint16_t>>;
+using EncodedPayload = std::variant<fastlanes::gpu::codec::host::BPColumn<int8_t>,
+                                    fastlanes::gpu::codec::host::FFORColumn<int8_t>,
+                                    fastlanes::gpu::codec::host::DICTREFColumn<int8_t, uint8_t>,
+                                    fastlanes::gpu::codec::host::DICTFFORColumn<int8_t>,
+                                    fastlanes::gpu::codec::host::DICTSLPATCHColumn<int8_t>,
+                                    fastlanes::gpu::codec::host::CONSTANTColumn<int8_t>,
+	                                fastlanes::gpu::codec::host::DELTAColumn<int8_t>,
+                                    fastlanes::gpu::codec::host::FREQColumn<int8_t>,
+                                    fastlanes::gpu::codec::host::SLPATCHColumn<int8_t>,
+                                    fastlanes::gpu::codec::host::CROSSRLEColumn<int8_t>,
+                                    fastlanes::gpu::codec::host::RLEColumn<int8_t, uint16_t>,
+                                    fastlanes::gpu::codec::host::RLESLPATCHColumn<int8_t, uint16_t>,
+                                    fastlanes::gpu::codec::host::BPColumn<int16_t>,
+                                    fastlanes::gpu::codec::host::FFORColumn<int16_t>,
+                                    fastlanes::gpu::codec::host::DICTREFColumn<int16_t, uint8_t>,
+                                    fastlanes::gpu::codec::host::DICTREFColumn<int16_t, uint16_t>,
+                                    fastlanes::gpu::codec::host::CONSTANTColumn<int16_t>,
+	                                fastlanes::gpu::codec::host::DELTAColumn<int16_t>,
+                                    fastlanes::gpu::codec::host::DICTFFORColumn<int16_t>,
+                                    fastlanes::gpu::codec::host::DICTFFORColumn<int16_t, uint8_t>,
+                                    fastlanes::gpu::codec::host::DICTSLPATCHColumn<int16_t>,
+                                    fastlanes::gpu::codec::host::DICTSLPATCHColumn<int16_t, uint8_t>,
+                                    fastlanes::gpu::codec::host::SLPATCHColumn<int16_t>,
+                                    fastlanes::gpu::codec::host::FREQColumn<int16_t>,
+                                    fastlanes::gpu::codec::host::CROSSRLEColumn<int16_t>,
+                                    fastlanes::gpu::codec::host::RLEColumn<int16_t, uint16_t>,
+                                    fastlanes::gpu::codec::host::RLESLPATCHColumn<int16_t, uint16_t>>;
 
 struct Column {
 	std::string              name;
@@ -138,6 +138,6 @@ struct TableData {
 	std::vector<size_t> column_counts;
 };
 
-} // namespace fastlens::execution
+} // namespace fastlanes::gpu::execution
 
 #endif // ENGINE_DATA_MODEL_CUH

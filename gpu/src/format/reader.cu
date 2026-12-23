@@ -1,13 +1,13 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/format/reader.cu
+// gpu/format/reader.cu
 // ────────────────────────────────────────────────────────
 #include "fls/footer/table_descriptor.hpp"
 #include "engine/materialization/zero_copy_materializer.cuh"
-#include "core/operator_capabilities.hpp"
-#include "format/encoded_rowgroup.hpp"
-#include "format/vector_read_plan.hpp"
+#include "fls/gpu/operator_capabilities.hpp"
+#include "fls/reader/encoded_rowgroup.hpp"
+#include "fls/reader/vector_read_plan.hpp"
 #include "format/reader.cuh"
 #include "flatbuffers/flatbuffer_builder.h"
 #include "fls/cor/lyt/buf.hpp"
@@ -16,7 +16,7 @@
 #include "fls/file/file_header.hpp"
 #include "fls/footer/segment_descriptor.hpp"
 #include "fls/io/file.hpp"
-#include "fastlens/errors.hpp"
+#include "fls/gpu/errors.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -48,7 +48,7 @@
 #include <unistd.h>
 #endif
 
-namespace fastlens::format::detail {
+namespace fastlanes::gpu::format::detail {
 
 struct SparseByteRange {
 	size_t offset = 0;
@@ -333,7 +333,7 @@ bool validate_sparse_column_operators(const fastlanes::ColumnDescriptor& column,
 	}
 	for (flatbuffers::uoffset_t token_index = 0; token_index < tokens->size(); ++token_index) {
 		const auto token = tokens->Get(token_index);
-		if (!fastlens::expression::is_sparse_read_supported_token(token)) {
+		if (!fastlanes::gpu::expression::is_sparse_read_supported_token(token)) {
 			return fail("operator-sparse-read-unsupported:" + fastlanes::token_to_string(token));
 		}
 	}
@@ -1210,9 +1210,9 @@ SparseRecipePrehydrateStats prehydrate_sparse_recipe_access(
 	return stats;
 }
 
-} // namespace fastlens::format::detail
+} // namespace fastlanes::gpu::format::detail
 
-namespace fastlens::format {
+namespace fastlanes::gpu::format {
 
 SparseReadBoundedCoalesceResult coalesce_sparse_read_ranges_bounded(
 	const std::vector<SparseReadBoundedRowgroupInput>& inputs,
@@ -1790,7 +1790,7 @@ struct SparseVectorReadPlan::Impl {
 	size_t                                envelope_size        = 0U;
 	std::vector<EnvelopeCopy>             envelope_copies;
 	size_t                                packed_bytes = 0U;
-	std::vector<fastlens::execution::PackedRowgroupScatterRange> packed_scatter_ranges;
+	std::vector<fastlanes::gpu::execution::PackedRowgroupScatterRange> packed_scatter_ranges;
 	bool                                  recipe_hit              = false;
 	double                                recipe_lookup_ms        = 0.0;
 	double                                recipe_rehydrate_ms     = 0.0;
@@ -1924,9 +1924,9 @@ SparseVectorReadPlan SparseVectorReadPlan::with_bounded_coalescing(
 	    result.exact_storage_bytes != impl_->selected_storage_bytes) {
 		throw std::invalid_argument("bounded coalescing result does not match its sparse vector read plan");
 	}
-#if !defined(FASTLENS_ENABLE_IO_URING)
+#if !defined(FLS_GPU_ENABLE_IO_URING)
 	if (submission_backend == SubmissionBackend::kIoUring) {
-		throw std::invalid_argument("FastLens was built without io_uring");
+		throw std::invalid_argument("FastLanes GPU was built without io_uring");
 	}
 #endif
 	if ((submission_backend == SubmissionBackend::kIoUring) != (io_uring_queue_depth != 0U)) {
@@ -2832,7 +2832,7 @@ SparseVectorReadPlan FlsReader::compile_sparse_vector_read_plan(
 		}
 	}
 
-	const char* const bundle_policy = std::getenv("FASTLENS_VECTOR_BUNDLE_READ_POLICY");
+	const char* const bundle_policy = std::getenv("FLS_GPU_VECTOR_BUNDLE_READ_POLICY");
 	const bool envelope = !packed_device_scatter && bundle_policy != nullptr &&
 	                      std::strcmp(bundle_policy, "envelope") == 0;
 	if (envelope) {
@@ -3073,7 +3073,7 @@ void FlsReader::read_rowgroup_bytes_selected_vectors_into(const size_t          
 			}
 		};
 
-		const char* const bundle_policy = std::getenv("FASTLENS_VECTOR_BUNDLE_READ_POLICY");
+		const char* const bundle_policy = std::getenv("FLS_GPU_VECTOR_BUNDLE_READ_POLICY");
 		const bool envelope_read = bundle_policy != nullptr && std::strcmp(bundle_policy, "envelope") == 0;
 		if (envelope_read) {
 			const uint32_t last_vector = unique_vectors.back();
@@ -3443,7 +3443,7 @@ FlsReader::make_zero_copy_rowgroup_from_backing(const size_t          rowgroup_i
 	const size_t n_vecs   = selected_segments != nullptr ? selected_n_vecs
 	                        : direct != nullptr          ? 1U
 	                                                     : static_cast<size_t>(rg->m_n_vec());
-	const size_t n_values = n_vecs * fastlens::codec::consts::VALUES_PER_VECTOR;
+	const size_t n_values = n_vecs * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
 	const size_t n_tuples = selected_segments != nullptr ? n_values
 	                        : direct != nullptr          ? direct->payload.real_row_count
 	                                                     : static_cast<size_t>(rg->m_n_tuples());
@@ -3526,7 +3526,7 @@ FlsReader::make_zero_copy_rowgroup_from_backing(const size_t          rowgroup_i
 				const std::string col_name =
 				    (m_load_column_names && schema != nullptr && schema->name() != nullptr) ? schema->name()->str()
 				                                                                           : std::string {};
-				throw fastlens::UnsupportedFormatError(msg.str(), rowgroup_idx, col_idx, col_name);
+				throw fastlanes::gpu::UnsupportedFormatError(msg.str(), rowgroup_idx, col_idx, col_name);
 			}
 
 			ZeroCopyColumn col {};
@@ -3573,7 +3573,7 @@ FlsReader::make_zero_copy_rowgroup_from_backing(const size_t          rowgroup_i
 			msg << "]";
 			const std::string col_name =
 			    (m_load_column_names && col_desc.name()) ? col_desc.name()->str() : std::string {};
-			throw fastlens::UnsupportedFormatError(msg.str(), rowgroup_idx, col_idx, col_name);
+			throw fastlanes::gpu::UnsupportedFormatError(msg.str(), rowgroup_idx, col_idx, col_name);
 		}
 
 		ZeroCopyColumn col {};
@@ -4094,7 +4094,7 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_selected_vectors_packed(
 	auto packed  = std::make_shared<std::vector<std::byte>>(packed_bytes);
 	auto* const logical_data = reinterpret_cast<std::byte*>(logical->mutable_data());
 	auto* const packed_data  = packed->data();
-	auto device_payload = std::make_shared<fastlens::execution::PackedRowgroupDevicePayload>();
+	auto device_payload = std::make_shared<fastlanes::gpu::execution::PackedRowgroupDevicePayload>();
 	device_payload->packed_owner  = std::static_pointer_cast<void>(packed);
 	device_payload->packed_data   = packed_data;
 	device_payload->packed_bytes  = packed_bytes;
@@ -4135,7 +4135,7 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_selected_vectors_packed(
 			}
 			std::memcpy(logical_data + range.offset, packed_data + packed_cursor, range.size);
 			device_payload->ranges.push_back(
-			    fastlens::execution::PackedRowgroupScatterRange {packed_cursor, range.offset, range.size});
+			    fastlanes::gpu::execution::PackedRowgroupScatterRange {packed_cursor, range.offset, range.size});
 			packed_cursor += range.size;
 		}
 	};
@@ -4174,7 +4174,7 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_selected_vectors_packed(
 					throw std::runtime_error("truncated sparse vector bundle selected-vector payload");
 				}
 				device_payload->ranges.push_back(
-				    fastlens::execution::PackedRowgroupScatterRange {packed_cursor, range.offset, range.size});
+				    fastlanes::gpu::execution::PackedRowgroupScatterRange {packed_cursor, range.offset, range.size});
 				packed_cursor += range.size;
 			}
 		}
@@ -4185,15 +4185,15 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_selected_vectors_packed(
 	if (packed_cursor != packed_bytes) {
 		throw std::runtime_error("sparse vector bundle packed payload size mismatch");
 	}
-	if (std::getenv("FASTLENS_VECTOR_BUNDLE_DEVICE_SCATTER_CPU_MIRROR") != nullptr) {
-		const char* max_range_env = std::getenv("FASTLENS_VECTOR_BUNDLE_DEVICE_SCATTER_CPU_MIRROR_MAX_BYTES");
+	if (std::getenv("FLS_GPU_VECTOR_BUNDLE_DEVICE_SCATTER_CPU_MIRROR") != nullptr) {
+		const char* max_range_env = std::getenv("FLS_GPU_VECTOR_BUNDLE_DEVICE_SCATTER_CPU_MIRROR_MAX_BYTES");
 		size_t      max_range_bytes = std::numeric_limits<size_t>::max();
 		if (max_range_env != nullptr && *max_range_env != '\0') {
 			char*              end   = nullptr;
 			const unsigned long long value = std::strtoull(max_range_env, &end, 10);
 			if (end == max_range_env || *end != '\0' || value > std::numeric_limits<size_t>::max()) {
 				throw std::invalid_argument(
-				    "FASTLENS_VECTOR_BUNDLE_DEVICE_SCATTER_CPU_MIRROR_MAX_BYTES must be a non-negative integer");
+				    "FLS_GPU_VECTOR_BUNDLE_DEVICE_SCATTER_CPU_MIRROR_MAX_BYTES must be a non-negative integer");
 			}
 			max_range_bytes = static_cast<size_t>(value);
 		}
@@ -4220,7 +4220,7 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_selected_vectors_packed(
 	return zero_copy;
 }
 
-static void read_bounded_ranges(fastlanes::File& file,
+static bool read_bounded_ranges(fastlanes::File& file,
                                 std::span<const fastlanes::FileRangeReadTarget> targets,
                                 size_t expected_bytes,
                                 size_t queue_depth) {
@@ -4232,22 +4232,30 @@ static void read_bounded_ranges(fastlanes::File& file,
 	if (expected_bytes != 0)
 		throw std::runtime_error("sparse read does not cover planned bytes");
 	// Limit each call to the planned request count. File owns the kernel ring.
+	bool used_io_uring = false;
 	while (!targets.empty()) {
 		const auto batch = targets.first(std::min(queue_depth, targets.size()));
-		file.ReadRangesUnchecked(batch);
+		used_io_uring |= file.ReadRangesUnchecked(batch);
 		targets = targets.subspan(batch.size());
 	}
+	return used_io_uring;
+}
+
+static void record_io_uring_reads(ZeroCopyReadTiming& timing, size_t requests) {
+	timing.used_io_uring = requests != 0;
+	timing.io_uring_read_request_count += requests;
+	timing.io_uring_completion_count += requests;
 }
 
 std::vector<ZeroCopyRowgroup>
 FlsReader::read_rowgroups_zero_copy_compact(const std::vector<const SparseVectorReadPlan*>& plans,
                                             std::vector<ZeroCopyReadTiming>&                timings) {
-#if !defined(FASTLENS_ENABLE_IO_URING)
+#if !defined(FLS_GPU_ENABLE_IO_URING)
 	if (plans.empty()) {
 		timings.clear();
 		return {};
 	}
-	throw std::invalid_argument("FastLens was built without io_uring");
+	throw std::invalid_argument("FastLanes GPU was built without io_uring");
 #else
 	bool     compact_supported = true;
 	uint32_t queue_depth       = 0;
@@ -4266,7 +4274,7 @@ FlsReader::read_rowgroups_zero_copy_compact(const std::vector<const SparseVector
 		// Recipe access restores the static prefix without per-segment geometry.
 		compact_supported &=
 		    !plan.recipe_hit && plan.materialized_columns.empty() &&
-		    rowgroup->m_n_tuples() == size_t(rowgroup->m_n_vec()) * fastlens::codec::consts::VALUES_PER_VECTOR;
+		    rowgroup->m_n_tuples() == size_t(rowgroup->m_n_vec()) * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
 		for (const auto* column : *rowgroup->m_column_descriptors()) {
 			compact_supported &= column->children() == nullptr || column->children()->size() == 0;
 			if (const auto* segments = column->segment_descriptors())
@@ -4378,8 +4386,8 @@ FlsReader::read_rowgroups_zero_copy_compact(const std::vector<const SparseVector
                 return length;
 			};
 			for (const auto vector : plan.selected_vectors) {
-				const size_t begin = size_t(vector) * fastlens::codec::consts::VALUES_PER_VECTOR;
-				const size_t end   = begin + fastlens::codec::consts::VALUES_PER_VECTOR;
+				const size_t begin = size_t(vector) * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
+				const size_t end   = begin + fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
 				while (run_start + run_length() <= begin)
 					run_start += run_length(), ++run;
 				size_t position = begin;
@@ -4533,14 +4541,12 @@ FlsReader::read_rowgroups_zero_copy_compact(const std::vector<const SparseVector
 					                   scatter_targets.back()});
 					spans.clear();
 					submission_offset = position;
-					++timing.io_uring_read_request_count;
+					++timing.preadv_count;
 				}
 			}
 			timing.storage_bytes += physical.size;
 		}
 		discard_buffers.push_back(std::move(discard));
-		timing.io_uring_completion_count = timing.io_uring_read_request_count;
-		timing.used_io_uring             = true;
 		timing.used_bounded_gap_read     = true;
 		timing.merged_gap_bytes          = plan.merged_gap_bytes;
 		read_bytes += timing.storage_bytes;
@@ -4561,11 +4567,15 @@ FlsReader::read_rowgroups_zero_copy_compact(const std::vector<const SparseVector
 	if (plans.empty())
 		return result;
 	const auto start = std::chrono::steady_clock::now();
-	read_bounded_ranges(*m_file, targets, read_bytes, queue_depth);
+	const bool used_io_uring = read_bounded_ranges(*m_file, targets, read_bytes, queue_depth);
 	const auto end = std::chrono::steady_clock::now();
 	auto& shared = timings.front();
-	shared.io_uring_ms = shared.pread_ms = std::chrono::duration<double, std::milli>(end - start).count();
+	shared.pread_ms = std::chrono::duration<double, std::milli>(end - start).count();
+	shared.io_uring_ms = used_io_uring ? shared.pread_ms : 0.0;
 	for (auto& timing : timings) {
+		if (used_io_uring) {
+			record_io_uring_reads(timing, std::exchange(timing.preadv_count, 0U));
+		}
 		timing.pread_start = start;
 		timing.pread_end   = end;
 	}
@@ -4576,12 +4586,12 @@ FlsReader::read_rowgroups_zero_copy_compact(const std::vector<const SparseVector
 std::vector<ZeroCopyRowgroup>
 FlsReader::read_rowgroups_zero_copy_compiled(const std::vector<const SparseVectorReadPlan*>& plans,
                                              std::vector<ZeroCopyReadTiming>&                timings) {
-#if !defined(FASTLENS_ENABLE_IO_URING)
+#if !defined(FLS_GPU_ENABLE_IO_URING)
 	if (plans.empty()) {
 		timings.clear();
 		return {};
 	}
-	throw std::invalid_argument("FastLens was built without io_uring");
+	throw std::invalid_argument("FastLanes GPU was built without io_uring");
 #else
 	// The caller bounds this batch by its existing decode-workset memory budget.
 	// Keep independent backing allocations so views retain their usual ownership.
@@ -4612,26 +4622,29 @@ FlsReader::read_rowgroups_zero_copy_compiled(const std::vector<const SparseVecto
 				throw std::runtime_error("batched sparse source range is out of bounds");
 			targets.push_back({data + range.offset, rowgroup->m_offset() + range.offset, range.size});
 			if (range.size != 0)
-				++timings[index].io_uring_read_request_count;
+				++timings[index].pread_count;
 		}
 		if (plan.storage_bytes > std::numeric_limits<size_t>::max() - bytes)
 			throw std::overflow_error("batched sparse read byte count overflow");
 		bytes += plan.storage_bytes;
 		timings[index].storage_bytes             = plan.storage_bytes;
-		timings[index].io_uring_completion_count = timings[index].io_uring_read_request_count;
-		timings[index].used_io_uring             = true;
 		backing.push_back(std::move(logical));
 	}
 	std::vector<ZeroCopyRowgroup> result;
 	if (plans.empty())
 		return result;
 	const auto   start = std::chrono::steady_clock::now();
-	read_bounded_ranges(*m_file, targets, bytes, queue_depth);
+	const bool used_io_uring = read_bounded_ranges(*m_file, targets, bytes, queue_depth);
 	const auto end = std::chrono::steady_clock::now();
 	auto& shared = timings.front();
-	shared.io_uring_ms = shared.pread_ms = std::chrono::duration<double, std::milli>(end - start).count();
+	shared.pread_ms = std::chrono::duration<double, std::milli>(end - start).count();
+	shared.io_uring_ms = used_io_uring ? shared.pread_ms : 0.0;
 	result.reserve(plans.size());
 	for (size_t index = 0; index < plans.size(); ++index) {
+		if (used_io_uring) {
+			auto& timing = timings[index];
+			record_io_uring_reads(timing, std::exchange(timing.pread_count, 0U));
+		}
 		timings[index].pread_start = start;
 		timings[index].pread_end   = end;
 		result.push_back(
@@ -4726,7 +4739,7 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_compiled_impl(const SparseVe
 		}
 	};
 
-	std::shared_ptr<fastlens::execution::PackedRowgroupDevicePayload> device_payload;
+	std::shared_ptr<fastlanes::gpu::execution::PackedRowgroupDevicePayload> device_payload;
 	if (plan.strategy == SparseVectorReadPlan::Impl::Strategy::kSourceRanges || bounded_source_ranges) {
 		for (const auto& range : plan.source_ranges) {
 			if (range.offset > plan.rowgroup_bytes || range.size > plan.rowgroup_bytes - range.offset) {
@@ -4735,8 +4748,8 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_compiled_impl(const SparseVe
 		}
 		if (!already_read && bounded_source_ranges &&
 		    plan.submission_backend == SparseVectorReadPlan::SubmissionBackend::kIoUring) {
-#if !defined(FASTLENS_ENABLE_IO_URING)
-			throw std::invalid_argument("FastLens was built without io_uring");
+#if !defined(FLS_GPU_ENABLE_IO_URING)
+			throw std::invalid_argument("FastLanes GPU was built without io_uring");
 #else
 			std::vector<fastlanes::FileRangeReadTarget> targets;
 			targets.reserve(plan.source_ranges.size());
@@ -4747,19 +4760,22 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_compiled_impl(const SparseVe
 				targets.push_back({logical_data + range.offset, rowgroup->m_offset() + range.offset, range.size});
 			}
 			const auto start = std::chrono::steady_clock::now();
-			read_bounded_ranges(*m_file, targets, plan.storage_bytes, plan.io_uring_queue_depth);
+			const bool used_io_uring = read_bounded_ranges(*m_file, targets, plan.storage_bytes, plan.io_uring_queue_depth);
 			const auto end = std::chrono::steady_clock::now();
 			if (timing != nullptr) {
 				const auto requests = static_cast<size_t>(std::count_if(
 				    targets.begin(), targets.end(), [](const auto& target) { return target.size != 0; }));
 				timing->storage_bytes += plan.storage_bytes;
-				timing->io_uring_read_request_count += requests;
-				timing->io_uring_completion_count += requests;
-				timing->io_uring_ms += std::chrono::duration<double, std::milli>(end - start).count();
-				timing->pread_ms += std::chrono::duration<double, std::milli>(end - start).count();
+				if (used_io_uring) {
+					record_io_uring_reads(*timing, requests);
+				} else {
+					timing->pread_count += requests;
+				}
+				const double ms = std::chrono::duration<double, std::milli>(end - start).count();
+				timing->io_uring_ms += used_io_uring ? ms : 0.0;
+				timing->pread_ms += ms;
 				timing->pread_start = start;
 				timing->pread_end = end;
-				timing->used_io_uring = true;
 			}
 #endif
 		} else if (!already_read) {
@@ -4833,7 +4849,7 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_compiled_impl(const SparseVe
 			const auto end = std::chrono::steady_clock::now();
 			record_read(start, end, run.size, 1U);
 		}
-		device_payload = std::make_shared<fastlens::execution::PackedRowgroupDevicePayload>();
+		device_payload = std::make_shared<fastlanes::gpu::execution::PackedRowgroupDevicePayload>();
 		device_payload->packed_owner  = std::static_pointer_cast<void>(packed);
 		device_payload->packed_data   = packed->data();
 		device_payload->packed_bytes  = packed->size();
@@ -4841,7 +4857,7 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_compiled_impl(const SparseVe
 		device_payload->logical_data  = logical_data;
 		device_payload->logical_bytes = plan.rowgroup_bytes;
 		device_payload->ranges        = plan.packed_scatter_ranges;
-		if (std::getenv("FASTLENS_VECTOR_BUNDLE_DEVICE_SCATTER_CPU_MIRROR") != nullptr) {
+		if (std::getenv("FLS_GPU_VECTOR_BUNDLE_DEVICE_SCATTER_CPU_MIRROR") != nullptr) {
 			for (const auto& range : device_payload->ranges) {
 				std::memcpy(logical_data + range.logical_offset,
 				            packed->data() + range.packed_offset,
@@ -4950,4 +4966,4 @@ ZeroCopySchemaPlan FlsReader::build_shared_zero_copy_schema_plan() const {
 	return plan;
 }
 
-} // namespace fastlens::format
+} // namespace fastlanes::gpu::format

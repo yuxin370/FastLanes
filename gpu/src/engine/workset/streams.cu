@@ -1,20 +1,20 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/engine/workset/streams.cu
+// gpu/engine/workset/streams.cu
 // ────────────────────────────────────────────────────────
 #include "engine/workset/streams.cuh"
 #include <cstdlib>
 
-namespace fastlens::runtime {
+namespace fastlanes::gpu::runtime {
 
 bool use_async_h2d() {
-	static const bool enabled = (std::getenv("FASTLENS_DISABLE_ASYNC_H2D") == nullptr);
+	static const bool enabled = (std::getenv("FLS_GPU_DISABLE_ASYNC_H2D") == nullptr);
 	return enabled;
 }
 
 bool force_h2d_stream_for_sync() {
-	static const bool enabled = (std::getenv("FASTLENS_FORCE_H2D_STREAM") != nullptr);
+	static const bool enabled = (std::getenv("FLS_GPU_FORCE_H2D_STREAM") != nullptr);
 	return enabled;
 }
 
@@ -49,4 +49,4 @@ cudaEvent_t ensure_workset_h2d_ready_event(ExecutionWorkset& workset) {
 	return workset.transfer.h2d_ready_event.get();
 }
 
-} // namespace fastlens::runtime
+} // namespace fastlanes::gpu::runtime

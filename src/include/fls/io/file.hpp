@@ -55,8 +55,8 @@ public:
 	void ReadRange(void* dst, n_t offset, n_t size);
 	//
 	void ReadRangeUnchecked(void* dst, n_t offset, n_t size);
-	// Read discontiguous file ranges into caller-provided storage.
-	void ReadRangesUnchecked(std::span<const FileRangeReadTarget> targets);
+	// Read discontiguous ranges. Returns true if any reads used io_uring.
+	bool ReadRangesUnchecked(std::span<const FileRangeReadTarget> targets);
 	// Read one contiguous file range directly into multiple destination spans.
 	// Counts successful nonempty OS reads (stream extractions on Windows).
 	// Unchecked operations skip file-size validation. After an I/O error,

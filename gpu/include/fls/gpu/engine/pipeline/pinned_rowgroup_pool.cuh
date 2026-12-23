@@ -1,12 +1,12 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/engine/pipeline/pinned_rowgroup_pool.cuh
+// gpu/engine/pipeline/pinned_rowgroup_pool.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_EXECUTION_INTERNAL_PINNED_ROWGROUP_POOL_CUH
 #define ENGINE_EXECUTION_INTERNAL_PINNED_ROWGROUP_POOL_CUH
 
-#include "cuda/memory/device_pool.cuh"
+#include "fls/gpu/memory.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -23,7 +23,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace fastlens::runtime {
+namespace fastlanes::gpu::runtime {
 
 // Slot-based pool of CUDA pinned host buffers used to stage rowgroup reads.
 // Leases reference-count the slot via a shared_ptr; the weak_from_this deleter
@@ -64,11 +64,11 @@ public:
 		try {
 			for (auto& slot : slots_) {
 				if (slot.ptr != nullptr && !slot.from_slab) {
-					fastlens::memory::DevicePool::instance().release_pinned(slot.ptr);
+					fastlanes::gpu::memory::release_pinned(slot.ptr);
 				}
 			}
 			if (slab_ptr_ != nullptr) {
-				fastlens::memory::DevicePool::instance().release_pinned(slab_ptr_);
+				fastlanes::gpu::memory::release_pinned(slab_ptr_);
 			}
 		} catch (const std::exception& e) {
 			std::fprintf(stderr, "PinnedRowgroupBufferPool destructor: %s\n", e.what());
@@ -130,7 +130,7 @@ public:
 			if (slot.capacity < min_bytes) {
 				release_slot_allocation(slot);
 				const size_t alloc_bytes = round_up_capacity(min_bytes);
-				slot.ptr                 = fastlens::memory::DevicePool::instance().alloc_pinned(alloc_bytes);
+				slot.ptr                 = fastlanes::gpu::memory::alloc_pinned(alloc_bytes);
 				slot.capacity            = alloc_bytes;
 				slot.from_slab           = false;
 				slot.slab_index          = kNoOwner;
@@ -213,7 +213,7 @@ public:
 
 			if (!assigned_from_slab && slot.capacity < min_bytes) {
 				release_slot_allocation(slot);
-				slot.ptr        = fastlens::memory::DevicePool::instance().alloc_pinned(alloc_bytes);
+				slot.ptr        = fastlanes::gpu::memory::alloc_pinned(alloc_bytes);
 				slot.capacity   = alloc_bytes;
 				slot.from_slab  = false;
 				slot.slab_index = kNoOwner;
@@ -261,7 +261,7 @@ public:
 			}
 			if (slot.capacity < desired) {
 				release_slot_allocation(slot);
-				slot.ptr        = fastlens::memory::DevicePool::instance().alloc_pinned(desired);
+				slot.ptr        = fastlanes::gpu::memory::alloc_pinned(desired);
 				slot.capacity   = desired;
 				slot.from_slab  = false;
 				slot.slab_index = kNoOwner;
@@ -311,7 +311,7 @@ public:
 			}
 			if (slot.capacity < desired) {
 				release_slot_allocation(slot);
-				slot.ptr        = fastlens::memory::DevicePool::instance().alloc_pinned(desired);
+				slot.ptr        = fastlanes::gpu::memory::alloc_pinned(desired);
 				slot.capacity   = desired;
 				slot.from_slab  = false;
 				slot.slab_index = kNoOwner;
@@ -341,7 +341,7 @@ private:
 
 	void release_slot_allocation(Slot& slot) {
 		if (slot.ptr != nullptr && !slot.from_slab) {
-			fastlens::memory::DevicePool::instance().release_pinned(slot.ptr);
+			fastlanes::gpu::memory::release_pinned(slot.ptr);
 		}
 		slot.ptr        = nullptr;
 		slot.capacity   = 0;
@@ -360,7 +360,7 @@ private:
 			return false;
 		}
 		const size_t slab_bytes = slot_bytes * slot_count;
-		slab_ptr_               = fastlens::memory::DevicePool::instance().alloc_pinned(slab_bytes);
+		slab_ptr_               = fastlanes::gpu::memory::alloc_pinned(slab_bytes);
 		slab_slot_capacity_     = slot_bytes;
 		slab_slot_count_        = slot_count;
 		slab_bytes_             = slab_bytes;
@@ -445,7 +445,7 @@ private:
 	}
 
 	static size_t prewarm_byte_budget() {
-		const char* env = std::getenv("FASTLENS_PINNED_ROWGROUP_PREWARM_BYTES");
+		const char* env = std::getenv("FLS_GPU_PINNED_ROWGROUP_PREWARM_BYTES");
 		if (env == nullptr || *env == '\0') {
 			return 512ULL * 1024ULL * 1024ULL;
 		}
@@ -478,6 +478,6 @@ private:
 	bool                    stopping_ = false;
 };
 
-} // namespace fastlens::runtime
+} // namespace fastlanes::gpu::runtime
 
 #endif // ENGINE_EXECUTION_INTERNAL_PINNED_ROWGROUP_POOL_CUH

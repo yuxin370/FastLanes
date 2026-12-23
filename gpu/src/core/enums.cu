@@ -1,12 +1,12 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/core/enums.cu
+// gpu/core/enums.cu
 // ────────────────────────────────────────────────────────
 #include "core/enums.cuh"
 #include <unordered_map>
 
-namespace fastlens::format {
+namespace fastlanes::gpu::format {
 
 Kernel string_to_kernel(const std::string& str) {
 	static const std::unordered_map<std::string, Kernel> mapping = {
@@ -151,4 +151,4 @@ std::string encoding_to_string(const Encoding type) {
 	}
 }
 
-} // namespace fastlens::format
+} // namespace fastlanes::gpu::format

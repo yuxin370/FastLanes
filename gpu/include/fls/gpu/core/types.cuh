@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/types.cuh
+// gpu/types.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_TYPES_CUH
 #define ENGINE_TYPES_CUH
@@ -12,7 +12,7 @@
 #include <string_view>
 #include <type_traits>
 
-namespace fastlens::format {
+namespace fastlanes::gpu::format {
 
 enum class DataType {
 	I8,
@@ -119,6 +119,6 @@ inline DataType string_to_data_type(std::string_view str) {
 	throw std::invalid_argument("Unknown data type");
 }
 
-} // namespace fastlens::format
+} // namespace fastlanes::gpu::format
 
 #endif // ENGINE_TYPES_CUH

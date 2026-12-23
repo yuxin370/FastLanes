@@ -1,20 +1,20 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/codecs/encodings/dict_slpatch.cuh
+// gpu/codecs/encodings/dict_slpatch.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_COMPRESSION_COLUMNS_DICT_SLPATCH_CUH
-#define FASTLENS_COMPRESSION_COLUMNS_DICT_SLPATCH_CUH
+#ifndef FLS_GPU_COMPRESSION_COLUMNS_DICT_SLPATCH_CUH
+#define FLS_GPU_COMPRESSION_COLUMNS_DICT_SLPATCH_CUH
 
-#include "codecs/encodings/dict_ffor.cuh"
-#include "codecs/encodings/slpatch.cuh"
+#include "fls/gpu/codecs/encodings/dict_ffor.cuh"
+#include "fls/gpu/codecs/encodings/slpatch.cuh"
 
-namespace fastlens::codec {
+namespace fastlanes::gpu::codec {
 namespace device {
 
-template <typename T, typename IndexT = typename fastlens::codec::utils::same_width_uint<T>::type>
+template <typename T, typename IndexT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>
 struct DICTSLPATCHColumn {
-	using KEY_T   = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using KEY_T   = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	using INDEX_T = IndexT;
 	using UINT_T  = KEY_T;
 	size_t                n_values;
@@ -27,9 +27,9 @@ struct DICTSLPATCHColumn {
 
 namespace host {
 
-template <typename T, typename IndexT = typename fastlens::codec::utils::same_width_uint<T>::type>
+template <typename T, typename IndexT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>
 struct DICTSLPATCHColumn {
-	using KEY_T         = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using KEY_T         = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	using INDEX_T       = IndexT;
 	using UINT_T        = KEY_T;
 	using DeviceColumnT = typename device::DICTSLPATCHColumn<T, IndexT>;
@@ -50,10 +50,10 @@ struct DICTSLPATCHColumn {
 		    get_n_values(), index.copy_to_device(), GPUArray<KEY_T>(key_count, keys).release(), key_count};
 	}
 
-	void copy_to_device(fastlens::memory::DeviceArena& arena, device::DICTSLPATCHColumn<T, IndexT>& out) const {
-		using UINT_IDX               = typename fastlens::codec::utils::same_width_uint<IndexT>::type;
-		const size_t bp_buffer_elems = fastlens::codec::utils::get_n_lanes<IndexT>() * 4;
-		const size_t buf             = fastlens::codec::consts::MAX_UNPACK_N_VECS;
+	void copy_to_device(fastlanes::gpu::memory::DeviceArena& arena, device::DICTSLPATCHColumn<T, IndexT>& out) const {
+		using UINT_IDX               = typename fastlanes::gpu::codec::utils::same_width_uint<IndexT>::type;
+		const size_t bp_buffer_elems = fastlanes::gpu::codec::utils::get_n_lanes<IndexT>() * 4;
+		const size_t buf             = fastlanes::gpu::codec::consts::MAX_UNPACK_N_VECS;
 		const size_t sl_nvecs        = index.n_vecs;
 		auto         i_packed =
 		    arena.template add<UINT_IDX>(index.ffor.bp.n_packed_values, index.ffor.bp.packed_array, bp_buffer_elems);
@@ -87,38 +87,38 @@ struct DICTSLPATCHColumn {
 
 template <typename T, typename IndexT>
 void free_column(DICTSLPATCHColumn<T, IndexT>& column) {
-	fastlens::codec::host::free_column(column.index);
+	fastlanes::gpu::codec::host::free_column(column.index);
 	column.keys.reset();
 }
 
 template <typename T, typename IndexT>
 void free_column(device::DICTSLPATCHColumn<T, IndexT> column) {
-	fastlens::codec::host::free_column(column.index);
+	fastlanes::gpu::codec::host::free_column(column.index);
 	free_device_pointer(column.keys);
 }
 
 template <typename IndexT, typename SourceT>
-fastlens::codec::host::SLPATCHColumn<IndexT>
-make_index_slpatch_from_slpatch(const fastlens::codec::host::SLPATCHColumn<SourceT>& col) {
+fastlanes::gpu::codec::host::SLPATCHColumn<IndexT>
+make_index_slpatch_from_slpatch(const fastlanes::gpu::codec::host::SLPATCHColumn<SourceT>& col) {
 	static_assert(std::is_unsigned_v<IndexT>, "dictionary indexes must be unsigned");
 	static_assert(sizeof(IndexT) == sizeof(SourceT), "dictionary index conversion must preserve width");
-	using SourceUInt = typename fastlens::codec::utils::same_width_uint<SourceT>::type;
+	using SourceUInt = typename fastlanes::gpu::codec::utils::same_width_uint<SourceT>::type;
 	static_assert(std::is_same_v<IndexT, SourceUInt>, "dictionary index storage types must match");
 
 	auto  index_ffor = make_index_ffor_from_ffor<IndexT>(col.ffor);
-	auto* offsets    = fastlens::codec::utils::copy_array(col.exceptions_offsets.get(), col.n_vecs);
-	auto* pos        = fastlens::codec::utils::copy_array(col.positions.get(), col.n_exceptions);
-	auto* cnt        = fastlens::codec::utils::copy_array(col.counts.get(), col.n_vecs);
+	auto* offsets    = fastlanes::gpu::codec::utils::copy_array(col.exceptions_offsets.get(), col.n_vecs);
+	auto* pos        = fastlanes::gpu::codec::utils::copy_array(col.positions.get(), col.n_exceptions);
+	auto* cnt        = fastlanes::gpu::codec::utils::copy_array(col.counts.get(), col.n_vecs);
 	auto* exc        = new IndexT[col.n_exceptions];
 	for (size_t i = 0; i < col.n_exceptions; ++i) {
 		exc[i] = static_cast<IndexT>(col.exceptions[i]);
 	}
 
-	return fastlens::codec::host::SLPATCHColumn<IndexT> {
+	return fastlanes::gpu::codec::host::SLPATCHColumn<IndexT> {
 	    col.n_values, col.n_vecs, std::move(index_ffor), col.n_exceptions, offsets, exc, pos, cnt};
 }
 
 } // namespace host
-} // namespace fastlens::codec
+} // namespace fastlanes::gpu::codec
 
-#endif // FASTLENS_COMPRESSION_COLUMNS_DICT_SLPATCH_CUH
+#endif // FLS_GPU_COMPRESSION_COLUMNS_DICT_SLPATCH_CUH

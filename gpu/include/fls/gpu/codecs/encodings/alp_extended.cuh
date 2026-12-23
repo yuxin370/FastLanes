@@ -1,26 +1,26 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/codecs/encodings/alp_extended.cuh
+// gpu/codecs/encodings/alp_extended.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_COMPRESSION_COLUMNS_ALP_EXTENDED_CUH
-#define FASTLENS_COMPRESSION_COLUMNS_ALP_EXTENDED_CUH
+#ifndef FLS_GPU_COMPRESSION_COLUMNS_ALP_EXTENDED_CUH
+#define FLS_GPU_COMPRESSION_COLUMNS_ALP_EXTENDED_CUH
 
 #include "alp.hpp"
-#include "codecs/encodings/ffor.cuh"
-#include "codecs/consts.cuh"
-#include "cuda/memory/gpu_array.cuh"
+#include "fls/gpu/codecs/encodings/ffor.cuh"
+#include "fls/gpu/codecs/consts.cuh"
+#include "fls/gpu/cuda/memory/gpu_array.cuh"
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 
-namespace fastlens::codec {
+namespace fastlanes::gpu::codec {
 namespace device {
 
 template <typename T>
 struct ALPExtendedColumn {
-	using INT_T  = typename fastlens::codec::utils::same_width_int<T>::type;
-	using UINT_T = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using INT_T  = typename fastlanes::gpu::codec::utils::same_width_int<T>::type;
+	using UINT_T = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	size_t             n_values;
 	FFORColumn<UINT_T> ffor;
 
@@ -42,8 +42,8 @@ namespace host {
 
 template <typename T>
 struct ALPExtendedColumn {
-	using INT_T         = typename fastlens::codec::utils::same_width_int<T>::type;
-	using UINT_T        = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using INT_T         = typename fastlanes::gpu::codec::utils::same_width_int<T>::type;
+	using UINT_T        = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	using DeviceColumnT = typename device::ALPExtendedColumn<T>;
 
 	FFORColumn<UINT_T> ffor;
@@ -72,19 +72,19 @@ struct ALPExtendedColumn {
 	}
 
 	device::ALPExtendedColumn<T> copy_to_device() const {
-		size_t branchless_and_prefetch_buffer = fastlens::codec::consts::MAX_UNPACK_N_VECS;
+		size_t branchless_and_prefetch_buffer = fastlanes::gpu::codec::consts::MAX_UNPACK_N_VECS;
 		return device::ALPExtendedColumn<T> {
 		    get_n_values(),
 		    ffor.copy_to_device(),
-		    GPUArray<INT_T>(fastlens::codec::consts::as<T>::FACT_ARR_COUNT, alp::Constants<T>::FACT_ARR.data()).release(),
-		    GPUArray<T>(fastlens::codec::consts::as<T>::FRAC_ARR_COUNT, alp::Constants<T>::FRAC_ARR.data()).release(),
+		    GPUArray<INT_T>(fastlanes::gpu::codec::consts::as<T>::FACT_ARR_COUNT, alp::Constants<T>::FACT_ARR.data()).release(),
+		    GPUArray<T>(fastlanes::gpu::codec::consts::as<T>::FRAC_ARR_COUNT, alp::Constants<T>::FRAC_ARR.data()).release(),
 		    GPUArray<uint8_t>(ffor.bp.get_n_vecs(), factor_indices).release(),
 		    GPUArray<uint8_t>(ffor.bp.get_n_vecs(), fraction_indices).release(),
 		    n_exceptions,
 		    GPUArray<uint32_t>(ffor.bp.get_n_vecs(), exceptions_offsets).release(),
 		    GPUArray<T>(n_exceptions, branchless_and_prefetch_buffer, exceptions).release(),
 		    GPUArray<uint16_t>(n_exceptions, branchless_and_prefetch_buffer, positions).release(),
-		    GPUArray<uint16_t>(ffor.bp.get_n_vecs() * fastlens::codec::utils::get_n_lanes<T>(), offsets_counts).release(),
+		    GPUArray<uint16_t>(ffor.bp.get_n_vecs() * fastlanes::gpu::codec::utils::get_n_lanes<T>(), offsets_counts).release(),
 		};
 	}
 };
@@ -114,6 +114,6 @@ void free_column(device::ALPExtendedColumn<T> column) {
 }
 
 } // namespace host
-} // namespace fastlens::codec
+} // namespace fastlanes::gpu::codec
 
-#endif // FASTLENS_COMPRESSION_COLUMNS_ALP_EXTENDED_CUH
+#endif // FLS_GPU_COMPRESSION_COLUMNS_ALP_EXTENDED_CUH

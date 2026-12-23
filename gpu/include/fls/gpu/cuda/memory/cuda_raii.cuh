@@ -1,16 +1,16 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/cuda/memory/cuda_raii.cuh
+// gpu/cuda/memory/cuda_raii.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_MEMORY_CUDA_RAII_CUH
-#define FASTLENS_MEMORY_CUDA_RAII_CUH
+#ifndef FLS_GPU_MEMORY_CUDA_RAII_CUH
+#define FLS_GPU_MEMORY_CUDA_RAII_CUH
 
-#include "cuda/cuda_macros.cuh"
+#include "fls/gpu/cuda/cuda_macros.cuh"
 #include <cuda_runtime.h>
 #include <utility>
 
-namespace fastlens::memory {
+namespace fastlanes::gpu::memory {
 
 class CudaStream {
 public:
@@ -140,6 +140,6 @@ private:
 	cudaEvent_t event_ = nullptr;
 };
 
-} // namespace fastlens::memory
+} // namespace fastlanes::gpu::memory
 
-#endif // FASTLENS_MEMORY_CUDA_RAII_CUH
+#endif // FLS_GPU_MEMORY_CUDA_RAII_CUH

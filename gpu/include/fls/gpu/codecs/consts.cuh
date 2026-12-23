@@ -1,14 +1,14 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/codecs/consts.cuh
+// gpu/codecs/consts.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_COMPRESSION_CONSTS_CUH
-#define FASTLENS_COMPRESSION_CONSTS_CUH
+#ifndef FLS_GPU_COMPRESSION_CONSTS_CUH
+#define FLS_GPU_COMPRESSION_CONSTS_CUH
 
 #include <cstdint>
 
-namespace fastlens::codec::consts {
+namespace fastlanes::gpu::codec::consts {
 
 constexpr int32_t  REGISTER_WIDTH        = 1024;
 constexpr int32_t  VALUES_PER_VECTOR     = 1024;
@@ -34,6 +34,6 @@ struct as<double> {
 	static inline constexpr int32_t FACT_ARR_COUNT = 19;
 	static inline constexpr int32_t FRAC_ARR_COUNT = 21;
 };
-} // namespace fastlens::codec::consts
+} // namespace fastlanes::gpu::codec::consts
 
-#endif // FASTLENS_COMPRESSION_CONSTS_CUH
+#endif // FLS_GPU_COMPRESSION_CONSTS_CUH

@@ -1,19 +1,19 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/codecs/utils.cuh
+// gpu/codecs/utils.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FASTLANES_UTILS_H
 #define FASTLANES_UTILS_H
 
-#include "codecs/consts.cuh"
+#include "fls/gpu/codecs/consts.cuh"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
 #include <type_traits>
 
-namespace fastlens::codec::utils { // internal functions
+namespace fastlanes::gpu::codec::utils { // internal functions
 	              //
 template <typename T>
 struct same_width_int {
@@ -68,7 +68,7 @@ constexpr T set_first_n_bits(const int32_t count) {
 	if (count <= 0) {
 		return T {0};
 	}
-	constexpr int32_t width = fastlens::codec::utils::sizeof_in_bits<UINT_T>();
+	constexpr int32_t width = fastlanes::gpu::codec::utils::sizeof_in_bits<UINT_T>();
 	if (count >= width) {
 		return static_cast<T>(std::numeric_limits<UINT_T>::max());
 	}
@@ -83,21 +83,21 @@ constexpr int32_t get_lane_bitwidth() {
 
 template <typename T>
 constexpr int32_t get_n_lanes() {
-	return fastlens::codec::consts::REGISTER_WIDTH / get_lane_bitwidth<T>();
+	return fastlanes::gpu::codec::consts::REGISTER_WIDTH / get_lane_bitwidth<T>();
 }
 
 template <typename T>
 constexpr int32_t get_values_per_lane() {
-	return fastlens::codec::consts::VALUES_PER_VECTOR / get_n_lanes<T>();
+	return fastlanes::gpu::codec::consts::VALUES_PER_VECTOR / get_n_lanes<T>();
 }
 
 template <typename T>
 constexpr int32_t get_compressed_vector_size(int32_t value_bit_width) {
-	return (fastlens::codec::consts::VALUES_PER_VECTOR * value_bit_width) / sizeof_in_bits<T>();
+	return (fastlanes::gpu::codec::consts::VALUES_PER_VECTOR * value_bit_width) / sizeof_in_bits<T>();
 }
 
 constexpr size_t get_n_vecs_from_size(const size_t size) {
-	return (size + fastlens::codec::consts::VALUES_PER_VECTOR - 1) / fastlens::codec::consts::VALUES_PER_VECTOR;
+	return (size + fastlanes::gpu::codec::consts::VALUES_PER_VECTOR - 1) / fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
 }
 
 template <typename T>
@@ -107,6 +107,6 @@ T* copy_array(const T* in, const size_t n_elements) {
 	return out;
 }
 
-} // namespace fastlens::codec::utils
+} // namespace fastlanes::gpu::codec::utils
 
 #endif // FASTLANES_UTILS_H

@@ -1,27 +1,27 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/codecs/encodings/all.cuh
+// gpu/codecs/encodings/all.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_COMPRESSION_COLUMNS_ALL_CUH
-#define FASTLENS_COMPRESSION_COLUMNS_ALL_CUH
+#ifndef FLS_GPU_COMPRESSION_COLUMNS_ALL_CUH
+#define FLS_GPU_COMPRESSION_COLUMNS_ALL_CUH
 
-#include "codecs/encodings/alp.cuh"
-#include "codecs/encodings/alp_extended.cuh"
-#include "codecs/encodings/base.cuh"
-#include "codecs/encodings/bp.cuh"
-#include "codecs/encodings/constant.cuh"
-#include "codecs/encodings/cross_rle.cuh"
-#include "codecs/encodings/cross_rle_extended.cuh"
-#include "codecs/encodings/cross_rle_lane_mask.cuh"
-#include "codecs/encodings/delta.cuh"
-#include "codecs/encodings/dict_ffor.cuh"
-#include "codecs/encodings/dict_ref.cuh"
-#include "codecs/encodings/dict_slpatch.cuh"
-#include "codecs/encodings/ffor.cuh"
-#include "codecs/encodings/freq.cuh"
-#include "codecs/encodings/freq_extended.cuh"
-#include "codecs/encodings/rle.cuh"
-#include "codecs/encodings/slpatch.cuh"
+#include "fls/gpu/codecs/encodings/alp.cuh"
+#include "fls/gpu/codecs/encodings/alp_extended.cuh"
+#include "fls/gpu/codecs/encodings/base.cuh"
+#include "fls/gpu/codecs/encodings/bp.cuh"
+#include "fls/gpu/codecs/encodings/constant.cuh"
+#include "fls/gpu/codecs/encodings/cross_rle.cuh"
+#include "fls/gpu/codecs/encodings/cross_rle_extended.cuh"
+#include "fls/gpu/codecs/encodings/cross_rle_lane_mask.cuh"
+#include "fls/gpu/codecs/encodings/delta.cuh"
+#include "fls/gpu/codecs/encodings/dict_ffor.cuh"
+#include "fls/gpu/codecs/encodings/dict_ref.cuh"
+#include "fls/gpu/codecs/encodings/dict_slpatch.cuh"
+#include "fls/gpu/codecs/encodings/ffor.cuh"
+#include "fls/gpu/codecs/encodings/freq.cuh"
+#include "fls/gpu/codecs/encodings/freq_extended.cuh"
+#include "fls/gpu/codecs/encodings/rle.cuh"
+#include "fls/gpu/codecs/encodings/slpatch.cuh"
 
-#endif // FASTLENS_COMPRESSION_COLUMNS_ALL_CUH
+#endif // FLS_GPU_COMPRESSION_COLUMNS_ALL_CUH

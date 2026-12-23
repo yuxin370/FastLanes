@@ -1,10 +1,10 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/format/schema_plan.cuh
+// gpu/format/schema_plan.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_ENGINE_FORMAT_SCHEMA_PLAN_CUH
-#define FASTLENS_ENGINE_FORMAT_SCHEMA_PLAN_CUH
+#ifndef FLS_GPU_ENGINE_FORMAT_SCHEMA_PLAN_CUH
+#define FLS_GPU_ENGINE_FORMAT_SCHEMA_PLAN_CUH
 
 #include "fls/footer/operator_token_generated.h"
 #include "fls/footer/rowgroup_descriptor_generated.h"
@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace fastlens::format {
+namespace fastlanes::gpu::format {
 
 struct ZeroCopyColumnPlan {
 	size_t                   column_index = 0;
@@ -42,6 +42,6 @@ std::vector<size_t> build_zero_copy_column_order(const std::vector<ZeroCopyColum
 
 } // namespace detail
 
-} // namespace fastlens::format
+} // namespace fastlanes::gpu::format
 
-#endif // FASTLENS_ENGINE_FORMAT_SCHEMA_PLAN_CUH
+#endif // FLS_GPU_ENGINE_FORMAT_SCHEMA_PLAN_CUH

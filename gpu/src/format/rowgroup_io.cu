@@ -1,19 +1,19 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/format/rowgroup_io.cu
+// gpu/format/rowgroup_io.cu
 // ────────────────────────────────────────────────────────
 #include "fls/expression/rpn.hpp"
-#include "format/encoded_rowgroup.hpp"
+#include "fls/reader/encoded_rowgroup.hpp"
 #include "format/rowgroup_io.cuh"
-#include "fastlens/errors.hpp"
+#include "fls/gpu/errors.hpp"
 #include <algorithm>
 #include <flatbuffers/base.h>
 #include <limits>
 #include <span>
 #include <stdexcept>
 
-namespace fastlens::format {
+namespace fastlanes::gpu::format {
 
 size_t zero_copy_operand_count(const ZeroCopyColumn& col) {
 	if (col.operand_ids != nullptr) {
@@ -46,7 +46,7 @@ const std::string& zero_copy_column_name(const ZeroCopyColumn& col) {
                                                     const size_t                   rowgroup_index,
                                                     const size_t                   column_index,
                                                     const std::string&             column_name) {
-	throw fastlens::UnsupportedFormatError(fastlanes::token_to_string(token), rowgroup_index, column_index, column_name);
+	throw fastlanes::gpu::UnsupportedFormatError(fastlanes::token_to_string(token), rowgroup_index, column_index, column_name);
 }
 
 fastlanes::SegmentView zero_copy_segment(const ZeroCopyColumn& col, const uint32_t segment_idx) {
@@ -186,4 +186,4 @@ ZeroCopyColumn make_zero_copy_column_from_plan(const ZeroCopyRowgroup& rowgroup,
 	return col;
 }
 
-} // namespace fastlens::format
+} // namespace fastlanes::gpu::format

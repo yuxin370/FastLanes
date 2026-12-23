@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/engine/workset/upload.cu
+// gpu/engine/workset/upload.cu
 // ────────────────────────────────────────────────────────
 #include "cuda/cuda_macros.cuh"
 #include "engine/workset/append.cuh"
@@ -11,7 +11,7 @@
 #include <limits>
 #include <stdexcept>
 
-namespace fastlens::runtime {
+namespace fastlanes::gpu::runtime {
 namespace {
 
 __global__ void scatter_packed_rowgroup_ranges_kernel(const DeviceScatterCopy* copies, const size_t copy_count) {
@@ -39,8 +39,8 @@ size_t round_up_capacity_bytes(const size_t bytes, const size_t minimum_capacity
 	return capacity;
 }
 
-fastlens::memory::ArenaCapacityMetrics ensure_workset_output_arena(ExecutionWorkset& workset) {
-	fastlens::memory::ArenaCapacityMetrics metrics {};
+fastlanes::gpu::memory::ArenaCapacityMetrics ensure_workset_output_arena(ExecutionWorkset& workset) {
+	fastlanes::gpu::memory::ArenaCapacityMetrics metrics {};
 	metrics.requested_bytes        = workset.outputs.used_bytes;
 	metrics.minimum_capacity_bytes = workset.outputs.minimum_capacity_bytes;
 	metrics.capacity_before_bytes  = workset.outputs.capacity_bytes;
@@ -109,21 +109,21 @@ void build_mixed_slots(ExecutionWorkset& workset, const ExecutionConfig& cfg) {
 	// `unpack_n_vectors` vectors into overlapping (and tail out-of-bounds) outputs.
 	const uint32_t decode_vector_width = std::max(1U, cfg.unpack_n_vectors);
 
-	const auto append_to_slots = [](std::vector<fastlens::execution::MixedWorkSlot>& slots,
-	                                fastlens::execution::WorkItemAny&               pending_half,
+	const auto append_to_slots = [](std::vector<fastlanes::gpu::execution::MixedWorkSlot>& slots,
+	                                fastlanes::gpu::execution::WorkItemAny&               pending_half,
 	                                bool&                                       has_pending_half,
-	                                const fastlens::execution::WorkItemAny&         work,
+	                                const fastlanes::gpu::execution::WorkItemAny&         work,
 	                                const uint32_t                              semantic_lanes) {
-		if (semantic_lanes == fastlens::execution::lane_count_for_type(fastlens::execution::TypeTag::I8)) {
+		if (semantic_lanes == fastlanes::gpu::execution::lane_count_for_type(fastlanes::gpu::execution::TypeTag::I8)) {
 			if (has_pending_half) {
-				slots.push_back(fastlens::execution::MixedWorkSlot {pending_half, fastlens::execution::invalid_work_item()});
+				slots.push_back(fastlanes::gpu::execution::MixedWorkSlot {pending_half, fastlanes::gpu::execution::invalid_work_item()});
 				has_pending_half = false;
 			}
-			slots.push_back(fastlens::execution::MixedWorkSlot {work, fastlens::execution::invalid_work_item()});
+			slots.push_back(fastlanes::gpu::execution::MixedWorkSlot {work, fastlanes::gpu::execution::invalid_work_item()});
 			return;
 		}
 		if (has_pending_half) {
-			slots.push_back(fastlens::execution::MixedWorkSlot {pending_half, work});
+			slots.push_back(fastlanes::gpu::execution::MixedWorkSlot {pending_half, work});
 			has_pending_half = false;
 		} else {
 			pending_half     = work;
@@ -131,14 +131,14 @@ void build_mixed_slots(ExecutionWorkset& workset, const ExecutionConfig& cfg) {
 		}
 	};
 
-	fastlens::execution::WorkItemAny pending_half {};
+	fastlanes::gpu::execution::WorkItemAny pending_half {};
 	bool                         has_pending_half = false;
-	fastlens::execution::WorkItemAny pending_scalar_tail_half {};
+	fastlanes::gpu::execution::WorkItemAny pending_scalar_tail_half {};
 	bool                         has_pending_scalar_tail_half = false;
 
-	fastlens::execution::for_each_type(fastlens::execution::SupportedTypes {}, [&](auto tag) {
+	fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
 		using T              = typename decltype(tag)::type;
-		constexpr auto type  = fastlens::execution::type_tag_for<T>();
+		constexpr auto type  = fastlanes::gpu::execution::type_tag_for<T>();
 		const auto&    batch = workset.buffers.host_batches.template get<T>();
 		if (batch.work_items_explicit) {
 			std::vector<bool> has_explicit_items(batch.device_exprs.size(), false);
@@ -148,7 +148,7 @@ void build_mixed_slots(ExecutionWorkset& workset, const ExecutionConfig& cfg) {
 				}
 				has_explicit_items[work.expr_index] = true;
 				const auto semantic_lanes =
-				    fastlens::execution::semantic_lane_count(type, batch.device_exprs[work.expr_index].plan);
+				    fastlanes::gpu::execution::semantic_lane_count(type, batch.device_exprs[work.expr_index].plan);
 				append_to_slots(workset.slots.mixed, pending_half, has_pending_half, work, semantic_lanes);
 			}
 			for (const auto& work : batch.scalar_tail_work_items) {
@@ -157,7 +157,7 @@ void build_mixed_slots(ExecutionWorkset& workset, const ExecutionConfig& cfg) {
 				}
 				has_explicit_items[work.expr_index] = true;
 				const auto semantic_lanes =
-				    fastlens::execution::semantic_lane_count(type, batch.device_exprs[work.expr_index].plan);
+				    fastlanes::gpu::execution::semantic_lane_count(type, batch.device_exprs[work.expr_index].plan);
 				append_to_slots(workset.slots.scalar_tail_mixed,
 				                pending_scalar_tail_half,
 				                has_pending_scalar_tail_half,
@@ -169,8 +169,8 @@ void build_mixed_slots(ExecutionWorkset& workset, const ExecutionConfig& cfg) {
 					continue;
 				}
 				const auto& expr           = batch.device_exprs[expr_idx];
-				const auto  semantic_lanes = fastlens::execution::semantic_lane_count(type, expr.plan);
-				const auto  n_vecs         = fastlens::codec::utils::get_n_vecs_from_size(expr.n_values);
+				const auto  semantic_lanes = fastlanes::gpu::execution::semantic_lane_count(type, expr.plan);
+				const auto  n_vecs         = fastlanes::gpu::codec::utils::get_n_vecs_from_size(expr.n_values);
 				const uint32_t full_n_vecs =
 				    decode_vector_width <= 1U
 				        ? static_cast<uint32_t>(n_vecs)
@@ -179,14 +179,14 @@ void build_mixed_slots(ExecutionWorkset& workset, const ExecutionConfig& cfg) {
 					append_to_slots(workset.slots.mixed,
 					                pending_half,
 					                has_pending_half,
-					                fastlens::execution::WorkItemAny {expr_idx, vec, type, vec},
+					                fastlanes::gpu::execution::WorkItemAny {expr_idx, vec, type, vec},
 					                semantic_lanes);
 				}
 				for (uint32_t vec = full_n_vecs; vec < n_vecs; ++vec) {
 					append_to_slots(workset.slots.scalar_tail_mixed,
 					                pending_scalar_tail_half,
 					                has_pending_scalar_tail_half,
-					                fastlens::execution::WorkItemAny {expr_idx, vec, type, vec},
+					                fastlanes::gpu::execution::WorkItemAny {expr_idx, vec, type, vec},
 					                semantic_lanes);
 				}
 			}
@@ -194,8 +194,8 @@ void build_mixed_slots(ExecutionWorkset& workset, const ExecutionConfig& cfg) {
 		}
 		for (uint32_t expr_idx = 0; expr_idx < batch.device_exprs.size(); ++expr_idx) {
 			const auto& expr           = batch.device_exprs[expr_idx];
-			const auto  semantic_lanes = fastlens::execution::semantic_lane_count(type, expr.plan);
-			const auto  n_vecs         = fastlens::codec::utils::get_n_vecs_from_size(expr.n_values);
+			const auto  semantic_lanes = fastlanes::gpu::execution::semantic_lane_count(type, expr.plan);
+			const auto  n_vecs         = fastlanes::gpu::codec::utils::get_n_vecs_from_size(expr.n_values);
 			const uint32_t full_n_vecs =
 			    decode_vector_width <= 1U ? static_cast<uint32_t>(n_vecs)
 			                              : static_cast<uint32_t>((n_vecs / decode_vector_width) * decode_vector_width);
@@ -203,14 +203,14 @@ void build_mixed_slots(ExecutionWorkset& workset, const ExecutionConfig& cfg) {
 				append_to_slots(workset.slots.mixed,
 				                pending_half,
 				                has_pending_half,
-				                fastlens::execution::WorkItemAny {expr_idx, vec, type, vec},
+				                fastlanes::gpu::execution::WorkItemAny {expr_idx, vec, type, vec},
 				                semantic_lanes);
 			}
 			for (uint32_t vec = full_n_vecs; vec < n_vecs; ++vec) {
 				append_to_slots(workset.slots.scalar_tail_mixed,
 				                pending_scalar_tail_half,
 				                has_pending_scalar_tail_half,
-				                fastlens::execution::WorkItemAny {expr_idx, vec, type, vec},
+				                fastlanes::gpu::execution::WorkItemAny {expr_idx, vec, type, vec},
 				                semantic_lanes);
 			}
 		}
@@ -218,11 +218,11 @@ void build_mixed_slots(ExecutionWorkset& workset, const ExecutionConfig& cfg) {
 
 	if (has_pending_half) {
 		workset.slots.mixed.push_back(
-		    fastlens::execution::MixedWorkSlot {pending_half, fastlens::execution::invalid_work_item()});
+		    fastlanes::gpu::execution::MixedWorkSlot {pending_half, fastlanes::gpu::execution::invalid_work_item()});
 	}
 	if (has_pending_scalar_tail_half) {
 		workset.slots.scalar_tail_mixed.push_back(
-		    fastlens::execution::MixedWorkSlot {pending_scalar_tail_half, fastlens::execution::invalid_work_item()});
+		    fastlanes::gpu::execution::MixedWorkSlot {pending_scalar_tail_half, fastlanes::gpu::execution::invalid_work_item()});
 	}
 }
 
@@ -250,14 +250,14 @@ UploadBreakdown upload_workset(ExecutionWorkset& workset, const ExecutionConfig&
 	workset.slots.owned_scalar_tail.reset();
 	workset.slots.d             = nullptr;
 	workset.slots.d_scalar_tail = nullptr;
-	const bool mixed_dispatch = cfg.launch_strategy == fastlens::execution::LaunchStrategy::MixedDispatch;
+	const bool mixed_dispatch = cfg.launch_strategy == fastlanes::gpu::execution::LaunchStrategy::MixedDispatch;
 	if (!mixed_dispatch) {
 		clear_mixed_slots(workset.slots);
 	}
 	workset.buffers.payload_arena_bytes = 0;
 	workset.buffers.d_device_scatter_copies = nullptr;
 
-	fastlens::execution::for_each_type(fastlens::execution::SupportedTypes {}, [&](auto tag) {
+	fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
 		using T         = typename decltype(tag)::type;
 		auto& dev_batch = workset.buffers.device_batches.template get<T>();
 		dev_batch.owned_exprs.reset();
@@ -275,7 +275,7 @@ UploadBreakdown upload_workset(ExecutionWorkset& workset, const ExecutionConfig&
 	breakdown.output_arena = ensure_workset_output_arena(workset);
 	const auto t0b                 = clock::now();
 	breakdown.prep_output_arena_ms = ms(t0a, t0b);
-	fastlens::execution::for_each_type(fastlens::execution::SupportedTypes {}, [&](auto tag) {
+	fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
 		using T = typename decltype(tag)::type;
 		bind_workset_output_pointers<T>(workset);
 	});
@@ -292,24 +292,24 @@ UploadBreakdown upload_workset(ExecutionWorkset& workset, const ExecutionConfig&
 	if (workset.buffers.chunk_arena) {
 		workset.buffers.chunk_arena->coalesce_backing_regions();
 		workset.buffers.payload_arena_bytes = workset.buffers.chunk_arena->total_bytes();
-		fastlens::execution::for_each_type(fastlens::execution::SupportedTypes {}, [&](auto tag) {
+		fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
 			using T          = typename decltype(tag)::type;
 			auto& host_batch = workset.buffers.host_batches.template get<T>();
 			auto& dev_batch  = workset.buffers.device_batches.template get<T>();
 			auto& arena      = *workset.buffers.chunk_arena;
 			if (!host_batch.device_exprs.empty()) {
-				const auto expr_idx = arena.template add<fastlens::execution::DeviceExpression<T>>(
+				const auto expr_idx = arena.template add<fastlanes::gpu::execution::DeviceExpression<T>>(
 				    host_batch.device_exprs.size(), host_batch.device_exprs.data());
 				arena.resolve_to(reinterpret_cast<void**>(&dev_batch.d_exprs), expr_idx);
 			}
 			if (!mixed_dispatch && !host_batch.work_items.empty()) {
-				const auto item_idx = arena.template add<fastlens::execution::WorkItemAny>(host_batch.work_items.size(),
+				const auto item_idx = arena.template add<fastlanes::gpu::execution::WorkItemAny>(host_batch.work_items.size(),
 				                                                                       host_batch.work_items.data());
 				dev_batch.n_items   = host_batch.work_items.size();
 				arena.resolve_to(reinterpret_cast<void**>(&dev_batch.d_items), item_idx);
 			}
 			if (!mixed_dispatch && !host_batch.scalar_tail_work_items.empty()) {
-				const auto item_idx = arena.template add<fastlens::execution::WorkItemAny>(
+				const auto item_idx = arena.template add<fastlanes::gpu::execution::WorkItemAny>(
 				    host_batch.scalar_tail_work_items.size(), host_batch.scalar_tail_work_items.data());
 				dev_batch.n_scalar_tail_items = host_batch.scalar_tail_work_items.size();
 				arena.resolve_to(reinterpret_cast<void**>(&dev_batch.d_scalar_tail_items), item_idx);
@@ -317,13 +317,13 @@ UploadBreakdown upload_workset(ExecutionWorkset& workset, const ExecutionConfig&
 		});
 		if (!workset.slots.mixed.empty()) {
 			auto&      arena    = *workset.buffers.chunk_arena;
-			const auto slot_idx = arena.template add<fastlens::execution::MixedWorkSlot>(workset.slots.mixed.size(),
+			const auto slot_idx = arena.template add<fastlanes::gpu::execution::MixedWorkSlot>(workset.slots.mixed.size(),
 			                                                                         workset.slots.mixed.data());
 			arena.resolve_to(reinterpret_cast<void**>(&workset.slots.d), slot_idx);
 		}
 		if (!workset.slots.scalar_tail_mixed.empty()) {
 			auto&      arena    = *workset.buffers.chunk_arena;
-			const auto slot_idx = arena.template add<fastlens::execution::MixedWorkSlot>(
+			const auto slot_idx = arena.template add<fastlanes::gpu::execution::MixedWorkSlot>(
 			    workset.slots.scalar_tail_mixed.size(), workset.slots.scalar_tail_mixed.data());
 			arena.resolve_to(reinterpret_cast<void**>(&workset.slots.d_scalar_tail), slot_idx);
 		}
@@ -360,4 +360,4 @@ UploadBreakdown upload_workset(ExecutionWorkset& workset, const ExecutionConfig&
 	return breakdown;
 }
 
-} // namespace fastlens::runtime
+} // namespace fastlanes::gpu::runtime

@@ -1,16 +1,17 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/format/rowgroup_io.cuh
+// gpu/format/rowgroup_io.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_ENGINE_FORMAT_ROWGROUP_IO_CUH
-#define FASTLENS_ENGINE_FORMAT_ROWGROUP_IO_CUH
+#ifndef FLS_GPU_ENGINE_FORMAT_ROWGROUP_IO_CUH
+#define FLS_GPU_ENGINE_FORMAT_ROWGROUP_IO_CUH
 
-#include "core/data/model.cuh"
-#include "format/schema_plan.cuh"
+#include "fls/gpu/core/data/model.cuh"
+#include "fls/gpu/format/schema_plan.cuh"
 #include "fls/footer/rowgroup_descriptor_generated.h"
 #include "fls/footer/table_descriptor.hpp"
 #include "fls/reader/column_view.hpp"
+#include "fls/reader/encoded_rowgroup.hpp"
 #include "fls/reader/rowgroup_view.hpp"
 #include "fls/reader/segment.hpp"
 #include <chrono>
@@ -21,15 +22,12 @@
 #include <string>
 #include <vector>
 
-namespace fastlens::format {
+namespace fastlanes::gpu::format {
 
-class EncodedVectorSource;
-struct EncodedColumn;
-struct EncodedRowgroup;
 
-using HostColumnVariant = fastlens::execution::EncodedPayload;
-using Column            = fastlens::execution::Column;
-using Rowgroup          = fastlens::execution::Rowgroup;
+using HostColumnVariant = fastlanes::gpu::execution::EncodedPayload;
+using Column            = fastlanes::gpu::execution::Column;
+using Rowgroup          = fastlanes::gpu::execution::Rowgroup;
 
 using SelectedSegmentViews = std::vector<std::pair<const fastlanes::SegmentDescriptor*, fastlanes::SegmentView>>;
 
@@ -78,7 +76,7 @@ struct ZeroCopyRowgroup {
 	// column-range reads set this to the logical columns that may be
 	// materialized; dependency columns are discovered recursively.
 	std::vector<uint8_t>                                                materialized_column_indices;
-	std::shared_ptr<const fastlens::execution::PackedRowgroupDevicePayload> packed_device_payload;
+	std::shared_ptr<const fastlanes::gpu::execution::PackedRowgroupDevicePayload> packed_device_payload;
 	size_t                                                              source_n_vecs = 0;
 	std::shared_ptr<const SelectedSegmentViews>                         selected_segments;
 };
@@ -140,6 +138,6 @@ size_t         zero_copy_maximum_size(const ZeroCopyColumn& col);
 
 ZeroCopyColumn make_zero_copy_column_from_plan(const ZeroCopyRowgroup& rowgroup, const ZeroCopyColumnPlan& plan_col);
 
-} // namespace fastlens::format
+} // namespace fastlanes::gpu::format
 
-#endif // FASTLENS_ENGINE_FORMAT_ROWGROUP_IO_CUH
+#endif // FLS_GPU_ENGINE_FORMAT_ROWGROUP_IO_CUH

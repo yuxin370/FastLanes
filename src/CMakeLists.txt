@@ -112,6 +112,7 @@ if (NOT FLS_BUILD_SHARED_LIBS)
 endif ()
 
 add_library(FastLanes::core ALIAS FastLanes)
+add_library(FLS::core ALIAS FastLanes)
 
 # Optional IWYU integration
 if (FLS_ENABLE_IWYU)

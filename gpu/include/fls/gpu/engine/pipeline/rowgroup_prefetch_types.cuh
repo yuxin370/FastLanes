@@ -1,18 +1,18 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/engine/pipeline/rowgroup_prefetch_types.cuh
+// gpu/engine/pipeline/rowgroup_prefetch_types.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_EXECUTION_INTERNAL_ROWGROUP_PREFETCH_TYPES_CUH
 #define ENGINE_EXECUTION_INTERNAL_ROWGROUP_PREFETCH_TYPES_CUH
 
-#include "engine/pipeline/pinned_rowgroup_pool.cuh"
-#include "format/reader.cuh"
+#include "fls/gpu/engine/pipeline/pinned_rowgroup_pool.cuh"
+#include "fls/gpu/format/reader.cuh"
 #include <chrono>
 #include <cstddef>
 #include <string>
 
-namespace fastlens::runtime {
+namespace fastlanes::gpu::runtime {
 
 struct RowgroupReadTimeline {
 	std::chrono::steady_clock::time_point read_submit {};
@@ -65,7 +65,7 @@ struct RowgroupPrefetchTiming {
 
 struct RowgroupReadResult {
 	size_t                 rowgroup_index = 0;
-	fastlens::format::Rowgroup       rowgroup {};
+	fastlanes::gpu::format::Rowgroup       rowgroup {};
 	size_t                 storage_bytes = 0;
 	size_t                 selected_storage_bytes = 0;
 	size_t                 full_storage_bytes = 0;
@@ -80,6 +80,6 @@ struct RowgroupReadResult {
 	RowgroupPrefetchTiming prefetch {};
 };
 
-} // namespace fastlens::runtime
+} // namespace fastlanes::gpu::runtime
 
 #endif // ENGINE_EXECUTION_INTERNAL_ROWGROUP_PREFETCH_TYPES_CUH

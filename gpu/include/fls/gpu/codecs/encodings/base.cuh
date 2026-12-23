@@ -1,22 +1,22 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/codecs/encodings/base.cuh
+// gpu/codecs/encodings/base.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_COMPRESSION_COLUMNS_BASE_CUH
-#define FASTLENS_COMPRESSION_COLUMNS_BASE_CUH
+#ifndef FLS_GPU_COMPRESSION_COLUMNS_BASE_CUH
+#define FLS_GPU_COMPRESSION_COLUMNS_BASE_CUH
 
-#include "codecs/device_types.cuh"
-#include "codecs/utils.cuh"
+#include "fls/gpu/codecs/device_types.cuh"
+#include "fls/gpu/codecs/utils.cuh"
 #include <cstddef>
 #include <cstdint>
 #include <utility>
 
-namespace fastlens::codec::device {
+namespace fastlanes::gpu::codec::device {
 
 template <typename T>
 struct FunctorBase {
-	using UINT_T = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using UINT_T = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 
 	__device__ __forceinline__ T operator()(const UINT_T value, [[maybe_unused]] const vi_t vector_index) {
 		return static_cast<T>(value);
@@ -34,9 +34,9 @@ struct DecompressorBase {
 	}
 };
 
-} // namespace fastlens::codec::device
+} // namespace fastlanes::gpu::codec::device
 
-namespace fastlens::codec::host {
+namespace fastlanes::gpu::codec::host {
 
 template <typename T>
 class HostArray {
@@ -124,6 +124,6 @@ HostArray<T> borrow_array(T* ptr) noexcept {
 	return HostArray<T>::borrow(ptr);
 }
 
-} // namespace fastlens::codec::host
+} // namespace fastlanes::gpu::codec::host
 
-#endif // FASTLENS_COMPRESSION_COLUMNS_BASE_CUH
+#endif // FLS_GPU_COMPRESSION_COLUMNS_BASE_CUH

@@ -1,17 +1,17 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_COMPRESSION_COLUMNS_DELTA_CUH
-#define FASTLENS_COMPRESSION_COLUMNS_DELTA_CUH
+#ifndef FLS_GPU_COMPRESSION_COLUMNS_DELTA_CUH
+#define FLS_GPU_COMPRESSION_COLUMNS_DELTA_CUH
 
-#include "codecs/encodings/ffor.cuh"
+#include "fls/gpu/codecs/encodings/ffor.cuh"
 
-namespace fastlens::codec {
+namespace fastlanes::gpu::codec {
 namespace device {
 
 template <typename T>
 struct DELTAColumn {
-	using UINT_T = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using UINT_T = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	size_t             n_values;
 	FFORColumn<UINT_T> ffor;
 	UINT_T*            rsum_bases;
@@ -23,7 +23,7 @@ namespace host {
 
 template <typename T>
 struct DELTAColumn {
-	using UINT_T        = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using UINT_T        = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	using DeviceColumnT = typename device::DELTAColumn<T>;
 
 	FFORColumn<UINT_T> ffor;
@@ -40,13 +40,13 @@ struct DELTAColumn {
 		return device::DELTAColumn<T> {
 		    get_n_values(),
 		    ffor.copy_to_device(),
-		    GPUArray<UINT_T>(get_n_vecs() * fastlens::codec::utils::get_n_lanes<T>(), rsum_bases).release()};
+		    GPUArray<UINT_T>(get_n_vecs() * fastlanes::gpu::codec::utils::get_n_lanes<T>(), rsum_bases).release()};
 	}
 
-	void copy_to_device(fastlens::memory::DeviceArena& arena, device::DELTAColumn<T>& out) const {
+	void copy_to_device(fastlanes::gpu::memory::DeviceArena& arena, device::DELTAColumn<T>& out) const {
 		ffor.copy_to_device(arena, out.ffor);
 		const auto i_rsum =
-		    arena.template add<UINT_T>(get_n_vecs() * fastlens::codec::utils::get_n_lanes<T>(), rsum_bases);
+		    arena.template add<UINT_T>(get_n_vecs() * fastlanes::gpu::codec::utils::get_n_lanes<T>(), rsum_bases);
 		out.n_values = get_n_values();
 		arena.resolve_to(reinterpret_cast<void**>(&out.rsum_bases), i_rsum);
 	}
@@ -65,6 +65,6 @@ void free_column(device::DELTAColumn<T> column) {
 }
 
 } // namespace host
-} // namespace fastlens::codec
+} // namespace fastlanes::gpu::codec
 
-#endif // FASTLENS_COMPRESSION_COLUMNS_DELTA_CUH
+#endif // FLS_GPU_COMPRESSION_COLUMNS_DELTA_CUH

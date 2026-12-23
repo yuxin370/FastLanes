@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/engine/materialization/zero_copy_materializer.cu
+// gpu/engine/materialization/zero_copy_materializer.cu
 // ────────────────────────────────────────────────────────
 #include "format/compression_column_builder.cuh"
 #include "core/expression.cuh"
@@ -14,7 +14,7 @@
 #include <utility>
 #include <variant>
 
-namespace fastlens::format::detail {
+namespace fastlanes::gpu::format::detail {
 
 Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 	auto storage           = std::make_shared<ZeroCopyHostStorage>();
@@ -77,12 +77,9 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 				    << ")";
 				throw std::runtime_error(msg.str());
 			}
-			if (!fastlens::expression::is_supported_token(zcol.token)) {
-				std::ostringstream msg;
-				msg << "GPU-unsupported operator token in zero-copy materializer (col_index=" << zcol.column_index
-				    << ", name=" << zero_copy_column_name(zcol)
-				    << ", token=" << fastlanes::token_to_string(zcol.token) << ")";
-				throw std::runtime_error(msg.str());
+			if (!fastlanes::gpu::expression::is_supported_token(zcol.token)) {
+				throw_unsupported_zero_copy_token(
+				    zcol.token, zero_copy.rowgroup_index, zcol.column_index, zero_copy_column_name(zcol));
 			}
 			const bool references_external_column =
 			    zcol.token == fastlanes::OperatorToken::EXP_DICT_I08_U08 ||
@@ -125,7 +122,7 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 					throw std::runtime_error("EXP_CONSTANT_I08: invalid constant size");
 				}
 				const auto value             = *reinterpret_cast<const int8_t*>(bin);
-				result.host                  = fastlens::codec::host::CONSTANTColumn<int8_t> {zero_copy.n_values, value};
+				result.host                  = fastlanes::gpu::codec::host::CONSTANTColumn<int8_t> {zero_copy.n_values, value};
 				result.host_owned_by_backing = false;
 				break;
 			}
@@ -143,7 +140,7 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 				}
 				int16_t value {};
 				std::memcpy(&value, bin, sizeof(value));
-				result.host                  = fastlens::codec::host::CONSTANTColumn<int16_t> {zero_copy.n_values, value};
+				result.host                  = fastlanes::gpu::codec::host::CONSTANTColumn<int16_t> {zero_copy.n_values, value};
 				result.host_owned_by_backing = false;
 				break;
 			}
@@ -329,11 +326,11 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
                                                                      zero_copy.n_values,
                                                                      zero_copy.n_vecs,
                                                                      *storage);
-				using KeyT               = typename fastlens::codec::utils::same_width_uint<int8_t>::type;
+				using KeyT               = typename fastlanes::gpu::codec::utils::same_width_uint<int8_t>::type;
 				const size_t key_count   = seg_keys.data_span.size() / sizeof(KeyT);
 				auto*        keys        = segment_ptr_or_copy<KeyT>(seg_keys, *storage);
-				result.host              = fastlens::codec::host::DICTSLPATCHColumn<int8_t, uint8_t> {
-                    std::move(index_slpatch), fastlens::codec::host::borrow_array(keys), key_count};
+				result.host              = fastlanes::gpu::codec::host::DICTSLPATCHColumn<int8_t, uint8_t> {
+                    std::move(index_slpatch), fastlanes::gpu::codec::host::borrow_array(keys), key_count};
 				result.host_owned_by_backing = true;
 				break;
 			}
@@ -432,11 +429,11 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
                                                                       zero_copy.n_values,
                                                                       zero_copy.n_vecs,
                                                                       *storage);
-				using KeyT               = typename fastlens::codec::utils::same_width_uint<int16_t>::type;
+				using KeyT               = typename fastlanes::gpu::codec::utils::same_width_uint<int16_t>::type;
 				const size_t key_count   = seg_keys.data_span.size() / sizeof(KeyT);
 				auto*        keys        = segment_ptr_or_copy<KeyT>(seg_keys, *storage);
-				result.host              = fastlens::codec::host::DICTSLPATCHColumn<int16_t, uint16_t> {
-                    std::move(index_slpatch), fastlens::codec::host::borrow_array(keys), key_count};
+				result.host              = fastlanes::gpu::codec::host::DICTSLPATCHColumn<int16_t, uint16_t> {
+                    std::move(index_slpatch), fastlanes::gpu::codec::host::borrow_array(keys), key_count};
 				result.host_owned_by_backing = true;
 				break;
 			}
@@ -460,11 +457,11 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
                                                                      zero_copy.n_values,
                                                                      zero_copy.n_vecs,
                                                                      *storage);
-				using KeyT               = typename fastlens::codec::utils::same_width_uint<int16_t>::type;
+				using KeyT               = typename fastlanes::gpu::codec::utils::same_width_uint<int16_t>::type;
 				const size_t key_count   = seg_keys.data_span.size() / sizeof(KeyT);
 				auto*        keys        = segment_ptr_or_copy<KeyT>(seg_keys, *storage);
-				result.host              = fastlens::codec::host::DICTSLPATCHColumn<int16_t, uint8_t> {
-                    std::move(index_slpatch), fastlens::codec::host::borrow_array(keys), key_count};
+				result.host              = fastlanes::gpu::codec::host::DICTSLPATCHColumn<int16_t, uint8_t> {
+                    std::move(index_slpatch), fastlanes::gpu::codec::host::borrow_array(keys), key_count};
 				result.host_owned_by_backing = true;
 				break;
 			}
@@ -658,7 +655,7 @@ void release_transient_materialized_rowgroup(Rowgroup& rowgroup) {
 		if (rowgroup.backing_storage && col.host_owned_by_backing) {
 			continue;
 		}
-		std::visit([](auto& host_col) { fastlens::codec::host::free_column(host_col); }, col.host);
+		std::visit([](auto& host_col) { fastlanes::gpu::codec::host::free_column(host_col); }, col.host);
 	}
 	rowgroup.columns.clear();
 	rowgroup.backing_storage.reset();
@@ -719,4 +716,4 @@ Rowgroup make_owning_rowgroup(Rowgroup rowgroup) {
 	return out;
 }
 
-} // namespace fastlens::format::detail
+} // namespace fastlanes::gpu::format::detail

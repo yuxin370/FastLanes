@@ -5,9 +5,9 @@
 #include "engine/workset/streams.cuh"
 #include <chrono>
 
-namespace fastlens::runtime {
+namespace fastlanes::gpu::runtime {
 
-using fastlens::execution::LaunchStrategy;
+using fastlanes::gpu::execution::LaunchStrategy;
 
 inline bool uses_mixed_dispatch(const LaunchStrategy strategy) {
 	return strategy == LaunchStrategy::MixedDispatch;
@@ -17,7 +17,7 @@ template <bool WRITE_OUT>
 inline void launch_typed_batches(ExecutionWorkset& workset, const ExecutionConfig& cfg, cudaStream_t stream) {
 	auto scalar_tail_cfg             = cfg;
 	scalar_tail_cfg.unpack_n_vectors = 1;
-	fastlens::execution::for_each_type(fastlens::execution::SupportedTypes {}, [&](auto tag) {
+	fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
 		using T            = typename decltype(tag)::type;
 		auto& host_batch   = workset.buffers.host_batches.template get<T>();
 		auto& device_batch = workset.buffers.device_batches.template get<T>();
@@ -25,11 +25,11 @@ inline void launch_typed_batches(ExecutionWorkset& workset, const ExecutionConfi
 			return;
 		}
 		if (device_batch.d_items != nullptr && device_batch.n_items != 0) {
-			fastlens::execution::detail::launch_batch_no_sync<T, WRITE_OUT>(
+			fastlanes::gpu::execution::detail::launch_batch_no_sync<T, WRITE_OUT>(
 			    host_batch, device_batch.d_exprs, device_batch.d_items, device_batch.n_items, cfg, stream);
 		}
 		if (device_batch.d_scalar_tail_items != nullptr && device_batch.n_scalar_tail_items != 0) {
-			fastlens::execution::detail::launch_batch_no_sync<T, WRITE_OUT>(host_batch,
+			fastlanes::gpu::execution::detail::launch_batch_no_sync<T, WRITE_OUT>(host_batch,
 			                                                                device_batch.d_exprs,
 			                                                                device_batch.d_scalar_tail_items,
 			                                                                device_batch.n_scalar_tail_items,
@@ -40,9 +40,9 @@ inline void launch_typed_batches(ExecutionWorkset& workset, const ExecutionConfi
 }
 
 template <bool WRITE_OUT>
-inline void launch_mixed_slots(const fastlens::execution::DeviceExpression<int8_t>*  exprs_i8,
-                               const fastlens::execution::DeviceExpression<int16_t>* exprs_i16,
-                               const fastlens::execution::MixedWorkSlot*             slots,
+inline void launch_mixed_slots(const fastlanes::gpu::execution::DeviceExpression<int8_t>*  exprs_i8,
+                               const fastlanes::gpu::execution::DeviceExpression<int16_t>* exprs_i16,
+                               const fastlanes::gpu::execution::MixedWorkSlot*             slots,
                                const size_t                                          n_slots,
                                const ExecutionConfig&                                cfg,
                                cudaStream_t                                          stream) {
@@ -58,7 +58,7 @@ inline void launch_mixed_slots(const fastlens::execution::DeviceExpression<int8_
 		constexpr unsigned UNPACK_N_VALUES  = decltype(unpack_n_values)::value;
 		runtime::with_delta_decoder(cfg, [&](auto delta_decoder) {
 			constexpr auto DELTA_DECODER = decltype(delta_decoder)::value;
-			fastlens::kernels::device::
+			fastlanes::gpu::kernels::device::
 			    decompress_dispatch_mixed<UNPACK_N_VECTORS, UNPACK_N_VALUES, WRITE_OUT, DELTA_DECODER>
 			    <<<grid, block, 0, stream>>>(exprs_i8, exprs_i16, slots, n_slots);
 			CUDA_SAFE_CALL(cudaGetLastError());
@@ -92,7 +92,7 @@ inline void launch_strategy_once(ExecutionWorkset& workset, const ExecutionConfi
 
 inline size_t typed_launches_per_sample(const ExecutionWorkset& workset) {
 	size_t launches = 0;
-	fastlens::execution::for_each_type(fastlens::execution::SupportedTypes {}, [&](auto tag) {
+	fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
 		using T = typename decltype(tag)::type;
 		auto& d = workset.buffers.device_batches.template get<T>();
 		if (d.d_exprs != nullptr && d.d_items != nullptr) {
@@ -107,7 +107,7 @@ inline size_t typed_launches_per_sample(const ExecutionWorkset& workset) {
 
 inline size_t typed_total_items_per_sample(const ExecutionWorkset& workset) {
 	size_t items = 0;
-	fastlens::execution::for_each_type(fastlens::execution::SupportedTypes {}, [&](auto tag) {
+	fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
 		using T       = typename decltype(tag)::type;
 		const auto& d = workset.buffers.device_batches.template get<T>();
 		items += d.n_items + d.n_scalar_tail_items;
@@ -117,7 +117,7 @@ inline size_t typed_total_items_per_sample(const ExecutionWorkset& workset) {
 
 inline bool has_any_expr(const ExecutionWorkset& workset) {
 	bool has_any = false;
-	fastlens::execution::for_each_type(fastlens::execution::SupportedTypes {}, [&](auto tag) {
+	fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
 		using T = typename decltype(tag)::type;
 		auto& d = workset.buffers.device_batches.template get<T>();
 		has_any = has_any || (d.d_exprs != nullptr);
@@ -176,9 +176,9 @@ AsyncWorksetRun run_workset_async(ExecutionWorkset&      workset,
 	}
 
 	if (!workset.transfer.h2d_stream) {
-		fastlens::memory::sync_h2d();
+		fastlanes::gpu::memory::sync_h2d();
 	} else if (!use_async_h2d()) {
-		fastlens::memory::sync_h2d(workset.transfer.h2d_stream.get());
+		fastlanes::gpu::memory::sync_h2d(workset.transfer.h2d_stream.get());
 	}
 	handle.stream                 = ensure_workset_compute_stream(workset);
 	const auto event_create_start = std::chrono::steady_clock::now();
@@ -282,4 +282,4 @@ double run_workset(ExecutionWorkset&      workset,
 	return handle.elapsed_ms;
 }
 
-} // namespace fastlens::runtime
+} // namespace fastlanes::gpu::runtime

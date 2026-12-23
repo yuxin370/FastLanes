@@ -1,0 +1,30 @@
+name: FastLanes GPU SDK
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  gpu:
+    runs-on: [self-hosted, linux, x64, president]
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        toolkit: ['12.8', '13.0']
+    env:
+      CUDA_HOME: /usr/local/cuda-${{ matrix.toolkit }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build shared CPU and GPU libraries
+        run: |
+          export FASTLANES_DATA_DIR="$PWD/data"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DFLS_BUILD_GPU=ON -DFLS_BUILD_TESTING=ON -DINSTALL_GTEST=OFF \
+            -DCMAKE_CUDA_ARCHITECTURES=native -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++ \
+            -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc" -DCUDAToolkit_ROOT="$CUDA_HOME" \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdk"
+          cmake --build build --parallel 8 --target fls_gpu_transfer_tests fls_gpu_tests
+          cmake --install build
+      - name: Test device resources, physical selection and decode
+        run: |
+          nvidia-smi
+          ctest --test-dir build/gpu --no-tests=error --output-on-failure

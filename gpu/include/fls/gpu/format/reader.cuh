@@ -1,17 +1,17 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/reader.cuh
+// gpu/reader.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_READER_CUH
 #define FLS_READER_CUH
 
-#include "format/rowgroup_io.cuh"
-#include "format/schema_plan.cuh"
+#include "fls/gpu/format/rowgroup_io.cuh"
+#include "fls/gpu/format/schema_plan.cuh"
 #include "fls/footer/table_descriptor.hpp"
 #include "fls/io/file.hpp"
-#include "fastlens/sparse_read_recipe.hpp"
-#include "fastlens/sparse_vector_bundle.hpp"
+#include "fls/gpu/sparse_read_recipe.hpp"
+#include "fls/gpu/sparse_vector_bundle.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -20,7 +20,7 @@
 #include <utility>
 #include <vector>
 
-namespace fastlens::format {
+namespace fastlanes::gpu::format {
 
 struct SparseReaderInitializationStats {
 	double descriptor_open_ms          = 0.0;
@@ -104,7 +104,6 @@ struct SparseVectorBundleIndex;
 
 } // namespace detail
 
-class EncodedVectorSource;
 
 struct FlsReaderOptions {
 	// Return null for a standard FLS table. Called only on initial open.
@@ -295,6 +294,6 @@ private:
 	std::shared_ptr<const FlsReaderStaticMetadata>          m_static_metadata;
 };
 
-} // namespace fastlens::format
+} // namespace fastlanes::gpu::format
 
 #endif // FLS_READER_CUH

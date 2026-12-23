@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/format/schema_plan.cu
+// gpu/format/schema_plan.cu
 // ────────────────────────────────────────────────────────
 #include "format/schema_plan.cuh"
 #include "fls/expression/rpn.hpp"
@@ -9,7 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace fastlens::format::detail {
+namespace fastlanes::gpu::format::detail {
 
 std::vector<ZeroCopyColumnPlan> build_zero_copy_column_plan(const fastlanes::RowgroupDescriptor& rg,
                                                             const bool                           load_column_names) {
@@ -122,4 +122,4 @@ std::vector<size_t> build_zero_copy_column_order(const std::vector<ZeroCopyColum
 	return order;
 }
 
-} // namespace fastlens::format::detail
+} // namespace fastlanes::gpu::format::detail

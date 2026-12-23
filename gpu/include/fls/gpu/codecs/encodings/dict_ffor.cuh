@@ -1,21 +1,21 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/codecs/encodings/dict_ffor.cuh
+// gpu/codecs/encodings/dict_ffor.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_COMPRESSION_COLUMNS_DICT_FFOR_CUH
-#define FASTLENS_COMPRESSION_COLUMNS_DICT_FFOR_CUH
+#ifndef FLS_GPU_COMPRESSION_COLUMNS_DICT_FFOR_CUH
+#define FLS_GPU_COMPRESSION_COLUMNS_DICT_FFOR_CUH
 
-#include "codecs/encodings/ffor.cuh"
+#include "fls/gpu/codecs/encodings/ffor.cuh"
 #include <type_traits>
 #include <utility>
 
-namespace fastlens::codec {
+namespace fastlanes::gpu::codec {
 namespace device {
 
-template <typename T, typename IndexT = typename fastlens::codec::utils::same_width_uint<T>::type>
+template <typename T, typename IndexT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>
 struct DICTFFORColumn {
-	using UINT_T  = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using UINT_T  = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	using INDEX_T = IndexT;
 	using KEY_T   = UINT_T;
 	size_t             n_values;
@@ -29,9 +29,9 @@ struct DICTFFORColumn {
 
 namespace host {
 
-template <typename T, typename IndexT = typename fastlens::codec::utils::same_width_uint<T>::type>
+template <typename T, typename IndexT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>
 struct DICTFFORColumn {
-	using KEY_T         = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using KEY_T         = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	using INDEX_T       = IndexT;
 	using UINT_T        = KEY_T;
 	using DeviceColumnT = typename device::DICTFFORColumn<T, IndexT>;
@@ -52,9 +52,9 @@ struct DICTFFORColumn {
 		    get_n_values(), ffor.copy_to_device(), GPUArray<KEY_T>(key_count, keys).release(), key_count};
 	}
 
-	void copy_to_device(fastlens::memory::DeviceArena& arena, device::DICTFFORColumn<T, IndexT>& out) const {
-		using UINT_IDX               = typename fastlens::codec::utils::same_width_uint<IndexT>::type;
-		const size_t bp_buffer_elems = fastlens::codec::utils::get_n_lanes<IndexT>() * 4;
+	void copy_to_device(fastlanes::gpu::memory::DeviceArena& arena, device::DICTFFORColumn<T, IndexT>& out) const {
+		using UINT_IDX               = typename fastlanes::gpu::codec::utils::same_width_uint<IndexT>::type;
+		const size_t bp_buffer_elems = fastlanes::gpu::codec::utils::get_n_lanes<IndexT>() * 4;
 		auto i_packed = arena.template add<UINT_IDX>(ffor.bp.n_packed_values, ffor.bp.packed_array, bp_buffer_elems);
 		auto i_bw     = arena.template add<vbw_t>(ffor.bp.get_n_vecs(), ffor.bp.bit_widths);
 		auto i_bp_off = arena.template add<uint32_t>(ffor.bp.get_n_vecs(), ffor.bp.vector_offsets);
@@ -86,38 +86,38 @@ void free_column(device::DICTFFORColumn<T, IndexT> column) {
 }
 
 template <typename IndexT, typename SourceT>
-fastlens::codec::host::FFORColumn<IndexT>
-make_index_ffor_from_ffor(const fastlens::codec::host::FFORColumn<SourceT>& col) {
+fastlanes::gpu::codec::host::FFORColumn<IndexT>
+make_index_ffor_from_ffor(const fastlanes::gpu::codec::host::FFORColumn<SourceT>& col) {
 	static_assert(std::is_unsigned_v<IndexT>, "dictionary indexes must be unsigned");
 	static_assert(sizeof(IndexT) == sizeof(SourceT), "dictionary index conversion must preserve width");
-	using SourceUInt = typename fastlens::codec::utils::same_width_uint<SourceT>::type;
+	using SourceUInt = typename fastlanes::gpu::codec::utils::same_width_uint<SourceT>::type;
 	static_assert(std::is_same_v<IndexT, SourceUInt>, "dictionary index storage types must match");
 
-	auto* packed = fastlens::codec::utils::copy_array(col.bp.packed_array.get(), col.bp.n_packed_values);
-	auto* bws    = fastlens::codec::utils::copy_array(col.bp.bit_widths.get(), col.bp.get_n_vecs());
-	auto* offs   = fastlens::codec::utils::copy_array(col.bp.vector_offsets.get(), col.bp.get_n_vecs());
-	fastlens::codec::host::BPColumn<IndexT> bp {col.bp.n_values, col.bp.n_packed_values, packed, bws, offs};
-	auto* bases = fastlens::codec::utils::copy_array(col.bases.get(), col.get_n_vecs());
-	return fastlens::codec::host::FFORColumn<IndexT> {std::move(bp), bases};
+	auto* packed = fastlanes::gpu::codec::utils::copy_array(col.bp.packed_array.get(), col.bp.n_packed_values);
+	auto* bws    = fastlanes::gpu::codec::utils::copy_array(col.bp.bit_widths.get(), col.bp.get_n_vecs());
+	auto* offs   = fastlanes::gpu::codec::utils::copy_array(col.bp.vector_offsets.get(), col.bp.get_n_vecs());
+	fastlanes::gpu::codec::host::BPColumn<IndexT> bp {col.bp.n_values, col.bp.n_packed_values, packed, bws, offs};
+	auto* bases = fastlanes::gpu::codec::utils::copy_array(col.bases.get(), col.get_n_vecs());
+	return fastlanes::gpu::codec::host::FFORColumn<IndexT> {std::move(bp), bases};
 }
 
 template <typename IndexT, typename SourceT>
-fastlens::codec::host::FFORColumn<IndexT>
-make_index_ffor_from_bp(const fastlens::codec::host::BPColumn<SourceT>& col) {
+fastlanes::gpu::codec::host::FFORColumn<IndexT>
+make_index_ffor_from_bp(const fastlanes::gpu::codec::host::BPColumn<SourceT>& col) {
 	static_assert(std::is_unsigned_v<IndexT>, "dictionary indexes must be unsigned");
 	static_assert(sizeof(IndexT) == sizeof(SourceT), "dictionary index conversion must preserve width");
-	using SourceUInt = typename fastlens::codec::utils::same_width_uint<SourceT>::type;
+	using SourceUInt = typename fastlanes::gpu::codec::utils::same_width_uint<SourceT>::type;
 	static_assert(std::is_same_v<IndexT, SourceUInt>, "dictionary index storage types must match");
 
-	auto* packed = fastlens::codec::utils::copy_array(col.packed_array.get(), col.n_packed_values);
-	auto* bws    = fastlens::codec::utils::copy_array(col.bit_widths.get(), col.get_n_vecs());
-	auto* offs   = fastlens::codec::utils::copy_array(col.vector_offsets.get(), col.get_n_vecs());
-	fastlens::codec::host::BPColumn<IndexT> bp {col.n_values, col.n_packed_values, packed, bws, offs};
+	auto* packed = fastlanes::gpu::codec::utils::copy_array(col.packed_array.get(), col.n_packed_values);
+	auto* bws    = fastlanes::gpu::codec::utils::copy_array(col.bit_widths.get(), col.get_n_vecs());
+	auto* offs   = fastlanes::gpu::codec::utils::copy_array(col.vector_offsets.get(), col.get_n_vecs());
+	fastlanes::gpu::codec::host::BPColumn<IndexT> bp {col.n_values, col.n_packed_values, packed, bws, offs};
 	auto* bases = new IndexT[bp.get_n_vecs()] {};
-	return fastlens::codec::host::FFORColumn<IndexT> {std::move(bp), bases};
+	return fastlanes::gpu::codec::host::FFORColumn<IndexT> {std::move(bp), bases};
 }
 
 } // namespace host
-} // namespace fastlens::codec
+} // namespace fastlanes::gpu::codec
 
-#endif // FASTLENS_COMPRESSION_COLUMNS_DICT_FFOR_CUH
+#endif // FLS_GPU_COMPRESSION_COLUMNS_DICT_FFOR_CUH

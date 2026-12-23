@@ -1,20 +1,20 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/codecs/encodings/rle.cuh
+// gpu/codecs/encodings/rle.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_COMPRESSION_COLUMNS_RLE_CUH
-#define FASTLENS_COMPRESSION_COLUMNS_RLE_CUH
+#ifndef FLS_GPU_COMPRESSION_COLUMNS_RLE_CUH
+#define FLS_GPU_COMPRESSION_COLUMNS_RLE_CUH
 
-#include "codecs/encodings/ffor.cuh"
-#include "codecs/encodings/slpatch.cuh"
-#include "cuda/memory/device_arena.cuh"
-#include "cuda/memory/gpu_array.cuh"
+#include "fls/gpu/codecs/encodings/ffor.cuh"
+#include "fls/gpu/codecs/encodings/slpatch.cuh"
+#include "fls/gpu/cuda/memory/device_arena.cuh"
+#include "fls/gpu/cuda/memory/gpu_array.cuh"
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 
-namespace fastlens::codec {
+namespace fastlanes::gpu::codec {
 namespace device {
 
 template <typename T, typename IndexT>
@@ -64,20 +64,20 @@ struct RLEColumn {
 		    n_values,
 		    n_vecs,
 		    ffor.copy_to_device(),
-		    GPUArray<IndexT>(n_vecs * fastlens::codec::utils::get_n_lanes<IndexT>(), rsum_bases).release(),
+		    GPUArray<IndexT>(n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<IndexT>(), rsum_bases).release(),
 		    GPUArray<T>(n_rle_values, rle_values).release(),
 		    GPUArray<uint32_t>(n_vecs, rle_offsets).release(),
 		    n_rle_values};
 	}
 
-	void copy_to_device(fastlens::memory::DeviceArena& arena, device::RLEColumn<T, IndexT>& out) const {
-		using UINT_IDX               = typename fastlens::codec::utils::same_width_uint<IndexT>::type;
-		const size_t bp_buffer_elems = fastlens::codec::utils::get_n_lanes<IndexT>() * 4;
+	void copy_to_device(fastlanes::gpu::memory::DeviceArena& arena, device::RLEColumn<T, IndexT>& out) const {
+		using UINT_IDX               = typename fastlanes::gpu::codec::utils::same_width_uint<IndexT>::type;
+		const size_t bp_buffer_elems = fastlanes::gpu::codec::utils::get_n_lanes<IndexT>() * 4;
 		auto i_packed    = arena.template add<UINT_IDX>(ffor.bp.n_packed_values, ffor.bp.packed_array, bp_buffer_elems);
 		auto i_bw        = arena.template add<vbw_t>(ffor.bp.get_n_vecs(), ffor.bp.bit_widths);
 		auto i_bp_off    = arena.template add<uint32_t>(ffor.bp.get_n_vecs(), ffor.bp.vector_offsets);
 		auto i_bases     = arena.template add<UINT_IDX>(ffor.bp.get_n_vecs(), ffor.bases);
-		auto i_rsum      = arena.template add<IndexT>(n_vecs * fastlens::codec::utils::get_n_lanes<IndexT>(), rsum_bases);
+		auto i_rsum      = arena.template add<IndexT>(n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<IndexT>(), rsum_bases);
 		auto i_vals      = arena.template add<T>(n_rle_values, rle_values);
 		auto i_offs      = arena.template add<uint32_t>(n_vecs, rle_offsets);
 		out.n_values     = n_values;
@@ -117,15 +117,15 @@ struct RLESLPATCHColumn {
 		    n_values,
 		    n_vecs,
 		    index.copy_to_device(),
-		    GPUArray<IndexT>(n_vecs * fastlens::codec::utils::get_n_lanes<IndexT>(), rsum_bases).release(),
+		    GPUArray<IndexT>(n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<IndexT>(), rsum_bases).release(),
 		    GPUArray<T>(n_rle_values, rle_values).release(),
 		    GPUArray<uint32_t>(n_vecs, rle_offsets).release(),
 		    n_rle_values};
 	}
 
-	void copy_to_device(fastlens::memory::DeviceArena& arena, device::RLESLPATCHColumn<T, IndexT>& out) const {
+	void copy_to_device(fastlanes::gpu::memory::DeviceArena& arena, device::RLESLPATCHColumn<T, IndexT>& out) const {
 		index.copy_to_device(arena, out.index);
-		auto i_rsum      = arena.template add<IndexT>(n_vecs * fastlens::codec::utils::get_n_lanes<IndexT>(), rsum_bases);
+		auto i_rsum      = arena.template add<IndexT>(n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<IndexT>(), rsum_bases);
 		auto i_vals      = arena.template add<T>(n_rle_values, rle_values);
 		auto i_offs      = arena.template add<uint32_t>(n_vecs, rle_offsets);
 		out.n_values     = n_values;
@@ -170,6 +170,6 @@ void free_column(device::RLESLPATCHColumn<T, IndexT> column) {
 }
 
 } // namespace host
-} // namespace fastlens::codec
+} // namespace fastlanes::gpu::codec
 
-#endif // FASTLENS_COMPRESSION_COLUMNS_RLE_CUH
+#endif // FLS_GPU_COMPRESSION_COLUMNS_RLE_CUH

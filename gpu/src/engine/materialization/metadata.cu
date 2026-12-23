@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/engine/materialization/metadata.cu
+// gpu/engine/materialization/metadata.cu
 // ────────────────────────────────────────────────────────
 #include "engine/materialization/metadata.cuh"
 #include <chrono>
@@ -10,16 +10,16 @@
 #include <stdexcept>
 #include <utility>
 
-namespace fastlens::runtime {
+namespace fastlanes::gpu::runtime {
 
-size_t column_n_values(const fastlens::expression::Expression& expression) {
+size_t column_n_values(const fastlanes::gpu::expression::Expression& expression) {
 	if (!expression.column) {
 		throw std::runtime_error("null expression column");
 	}
 	return std::visit([](auto&& host_col) -> size_t { return host_col.get_n_values(); }, expression.column->host);
 }
 
-size_t resolve_alias(const std::vector<fastlens::expression::Expression>& expressions, const size_t idx) {
+size_t resolve_alias(const std::vector<fastlanes::gpu::expression::Expression>& expressions, const size_t idx) {
 	if (idx >= expressions.size()) {
 		throw std::out_of_range("alias index out of range");
 	}
@@ -49,7 +49,7 @@ size_t resolve_alias(const std::vector<fastlens::expression::Expression>& expres
 }
 
 void apply_aliases(RowgroupData&                                    data,
-                   const std::vector<fastlens::expression::Expression>& expressions,
+                   const std::vector<fastlanes::gpu::expression::Expression>& expressions,
                    const ExecutionConfig&                           cfg) {
 	for (size_t i = 0; i < expressions.size(); ++i) {
 		const auto* col = expressions[i].column;
@@ -80,7 +80,7 @@ void apply_aliases(RowgroupData&                                    data,
 }
 
 void populate_materialized_metadata(RowgroupData&                                    data,
-                                    const std::vector<fastlens::expression::Expression>& expressions,
+                                    const std::vector<fastlanes::gpu::expression::Expression>& expressions,
                                     const ExecutionConfig&                           cfg) {
 	for (size_t i = 0; i < expressions.size(); ++i) {
 		const auto* col = expressions[i].column;
@@ -94,7 +94,7 @@ void populate_materialized_metadata(RowgroupData&                               
 }
 
 RowgroupData materialize_workset(ExecutionWorkset&                                workset,
-                                 const std::vector<fastlens::expression::Expression>& expressions,
+                                 const std::vector<fastlanes::gpu::expression::Expression>& expressions,
                                  const ExecutionConfig&                           cfg) {
 	RowgroupData result {};
 	result.columns.resize(expressions.size());
@@ -119,7 +119,7 @@ void release_workset(ExecutionWorkset& workset,
                      const bool        preserve_resources,
                      const bool        h2d_already_complete,
                      double*           timing_event_destroy_ms) {
-	fastlens::execution::for_each_type(fastlens::execution::SupportedTypes {}, [&](auto tag) {
+	fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
 		using T          = typename decltype(tag)::type;
 		auto& host_batch = workset.buffers.host_batches.template get<T>();
 		host_batch.device_exprs.clear();
@@ -152,9 +152,9 @@ void release_workset(ExecutionWorkset& workset,
 	workset.buffers.d_device_scatter_copies = nullptr;
 	if (workset.transfer.h2d_stream) {
 		if (h2d_already_complete) {
-			fastlens::memory::complete_h2d(workset.transfer.h2d_stream.get());
+			fastlanes::gpu::memory::complete_h2d(workset.transfer.h2d_stream.get());
 		} else {
-			fastlens::memory::sync_h2d(workset.transfer.h2d_stream.get());
+			fastlanes::gpu::memory::sync_h2d(workset.transfer.h2d_stream.get());
 		}
 	}
 	if (workset.buffers.chunk_arena != nullptr) {
@@ -204,4 +204,4 @@ void ExecutionWorksetGuard::dismiss() {
 	active = false;
 }
 
-} // namespace fastlens::runtime
+} // namespace fastlanes::gpu::runtime

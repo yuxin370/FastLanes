@@ -1,14 +1,14 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/cuda/memory/device_arena.cuh
+// gpu/cuda/memory/device_arena.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_MEMORY_DEVICE_ARENA_CUH
-#define FASTLENS_MEMORY_DEVICE_ARENA_CUH
+#ifndef FLS_GPU_MEMORY_DEVICE_ARENA_CUH
+#define FLS_GPU_MEMORY_DEVICE_ARENA_CUH
 
-#include "cuda/cuda_macros.cuh"
-#include "cuda/memory/device_pool.cuh"
-#include "cuda/memory/upload_metrics.cuh"
+#include "fls/gpu/cuda/cuda_macros.cuh"
+#include "fls/gpu/memory.hpp"
+#include "fls/gpu/cuda/memory/upload_metrics.cuh"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -18,7 +18,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace fastlens::memory {
+namespace fastlanes::gpu::memory {
 
 class DeviceArena {
 	struct Entry {
@@ -209,6 +209,6 @@ private:
 	std::vector<std::function<void()>> deferred_frees_;
 };
 
-} // namespace fastlens::memory
+} // namespace fastlanes::gpu::memory
 
-#endif // FASTLENS_MEMORY_DEVICE_ARENA_CUH
+#endif // FLS_GPU_MEMORY_DEVICE_ARENA_CUH

@@ -1,7 +1,8 @@
+#include "cuda/memory/device_pool.cuh"
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/cuda/memory/device_arena.cu
+// gpu/cuda/memory/device_arena.cu
 // ────────────────────────────────────────────────────────
 #include "cuda/memory/device_arena.cuh"
 #include <algorithm>
@@ -13,7 +14,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace fastlens::memory {
+namespace fastlanes::gpu::memory {
 
 size_t DeviceArena::checked_add(const size_t a, const size_t b, const char* field) {
 	if (b > std::numeric_limits<size_t>::max() - a) {
@@ -488,8 +489,8 @@ size_t DeviceArena::round_up_pow2(size_t bytes, size_t min_bucket) {
 }
 
 bool DeviceArena::should_measure_h2d() {
-	static const bool enabled = (std::getenv("FASTLENS_MEASURE_H2D") != nullptr);
+	static const bool enabled = (std::getenv("FLS_GPU_MEASURE_H2D") != nullptr);
 	return enabled;
 }
 
-} // namespace fastlens::memory
+} // namespace fastlanes::gpu::memory

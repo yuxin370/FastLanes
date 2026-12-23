@@ -1,19 +1,19 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/codecs/encodings/ffor.cuh
+// gpu/codecs/encodings/ffor.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_COMPRESSION_COLUMNS_FFOR_CUH
-#define FASTLENS_COMPRESSION_COLUMNS_FFOR_CUH
+#ifndef FLS_GPU_COMPRESSION_COLUMNS_FFOR_CUH
+#define FLS_GPU_COMPRESSION_COLUMNS_FFOR_CUH
 
-#include "codecs/encodings/bp.cuh"
+#include "fls/gpu/codecs/encodings/bp.cuh"
 
-namespace fastlens::codec {
+namespace fastlanes::gpu::codec {
 namespace device {
 
 template <typename T>
 struct FFORColumn {
-		using UINT_T = typename fastlens::codec::utils::same_width_uint<T>::type;
+		using UINT_T = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 		size_t      n_values;
 		BPColumn<T>        bp;
 		UINT_T*            bases;
@@ -25,7 +25,7 @@ namespace host {
 
 template <typename T>
 struct FFORColumn {
-	using UINT_T        = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using UINT_T        = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	using DeviceColumnT = typename device::FFORColumn<T>;
 
 		BPColumn<T> bp;
@@ -43,8 +43,8 @@ struct FFORColumn {
 		    get_n_values(), bp.copy_to_device(), GPUArray<UINT_T>(bp.get_n_vecs(), bases).release()};
 	}
 
-	void copy_to_device(fastlens::memory::DeviceArena& arena, device::FFORColumn<T>& out) const {
-		const size_t bp_buffer_elems = fastlens::codec::utils::get_n_lanes<T>() * 4;
+	void copy_to_device(fastlanes::gpu::memory::DeviceArena& arena, device::FFORColumn<T>& out) const {
+		const size_t bp_buffer_elems = fastlanes::gpu::codec::utils::get_n_lanes<T>() * 4;
 		auto         i_packed        = arena.template add<UINT_T>(bp.n_packed_values, bp.packed_array, bp_buffer_elems);
 		auto         i_bw            = arena.template add<vbw_t>(bp.get_n_vecs(), bp.bit_widths);
 		auto         i_offsets       = arena.template add<uint32_t>(bp.get_n_vecs(), bp.vector_offsets);
@@ -72,6 +72,6 @@ void free_column(device::FFORColumn<T> column) {
 }
 
 } // namespace host
-} // namespace fastlens::codec
+} // namespace fastlanes::gpu::codec
 
-#endif // FASTLENS_COMPRESSION_COLUMNS_FFOR_CUH
+#endif // FLS_GPU_COMPRESSION_COLUMNS_FFOR_CUH

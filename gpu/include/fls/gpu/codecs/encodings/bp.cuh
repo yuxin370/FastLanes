@@ -1,23 +1,23 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/codecs/encodings/bp.cuh
+// gpu/codecs/encodings/bp.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_COMPRESSION_COLUMNS_BP_CUH
-#define FASTLENS_COMPRESSION_COLUMNS_BP_CUH
+#ifndef FLS_GPU_COMPRESSION_COLUMNS_BP_CUH
+#define FLS_GPU_COMPRESSION_COLUMNS_BP_CUH
 
-#include "codecs/encodings/base.cuh"
-#include "cuda/memory/device_arena.cuh"
-#include "cuda/memory/gpu_array.cuh"
+#include "fls/gpu/codecs/encodings/base.cuh"
+#include "fls/gpu/cuda/memory/device_arena.cuh"
+#include "fls/gpu/cuda/memory/gpu_array.cuh"
 #include <cstddef>
 #include <cstdint>
 
-namespace fastlens::codec {
+namespace fastlanes::gpu::codec {
 namespace device {
 
 template <typename T>
 struct BPColumn {
-	using UINT_T = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using UINT_T = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	size_t n_values;
 	size_t n_vecs;
 
@@ -32,7 +32,7 @@ namespace host {
 
 template <typename T>
 struct BPColumn {
-	using UINT_T        = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using UINT_T        = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	using DeviceColumnT = typename device::BPColumn<T>;
 
 	size_t n_values;
@@ -42,7 +42,7 @@ struct BPColumn {
 		return n_values;
 	}
 	size_t get_n_vecs() const {
-		return fastlens::codec::utils::get_n_vecs_from_size(n_values);
+		return fastlanes::gpu::codec::utils::get_n_vecs_from_size(n_values);
 	}
 
 	HostArray<UINT_T>   packed_array;
@@ -50,7 +50,7 @@ struct BPColumn {
 	HostArray<uint32_t> vector_offsets;
 
 	device::BPColumn<T> copy_to_device() const {
-		const size_t branchless_extra_access_buffer = sizeof(T) * fastlens::codec::utils::get_n_lanes<T>() * 4;
+		const size_t branchless_extra_access_buffer = sizeof(T) * fastlanes::gpu::codec::utils::get_n_lanes<T>() * 4;
 		return device::BPColumn<T> {
 		    n_values,
 		    get_n_vecs(),
@@ -59,8 +59,8 @@ struct BPColumn {
 		    GPUArray<uint32_t>(get_n_vecs(), vector_offsets).release()};
 	}
 
-	void copy_to_device(fastlens::memory::DeviceArena& arena, device::BPColumn<T>& out) const {
-		const size_t buffer_elems = fastlens::codec::utils::get_n_lanes<T>() * 4;
+	void copy_to_device(fastlanes::gpu::memory::DeviceArena& arena, device::BPColumn<T>& out) const {
+		const size_t buffer_elems = fastlanes::gpu::codec::utils::get_n_lanes<T>() * 4;
 		auto         i_packed     = arena.template add<UINT_T>(n_packed_values, packed_array, buffer_elems);
 		auto         i_bw         = arena.template add<vbw_t>(get_n_vecs(), bit_widths);
 		auto         i_offsets    = arena.template add<uint32_t>(get_n_vecs(), vector_offsets);
@@ -87,6 +87,6 @@ void free_column(device::BPColumn<T> column) {
 }
 
 } // namespace host
-} // namespace fastlens::codec
+} // namespace fastlanes::gpu::codec
 
-#endif // FASTLENS_COMPRESSION_COLUMNS_BP_CUH
+#endif // FLS_GPU_COMPRESSION_COLUMNS_BP_CUH

@@ -1,14 +1,14 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/engine/pipeline/rowgroup_prefetch_queue.cuh
+// gpu/engine/pipeline/rowgroup_prefetch_queue.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_EXECUTION_INTERNAL_ROWGROUP_PREFETCH_QUEUE_CUH
 #define ENGINE_EXECUTION_INTERNAL_ROWGROUP_PREFETCH_QUEUE_CUH
 
-#include "engine/pipeline/pinned_rowgroup_pool.cuh"
-#include "engine/pipeline/rowgroup_prefetch_types.cuh"
-#include "format/reader.cuh"
+#include "fls/gpu/engine/pipeline/pinned_rowgroup_pool.cuh"
+#include "fls/gpu/engine/pipeline/rowgroup_prefetch_types.cuh"
+#include "fls/gpu/format/reader.cuh"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -24,7 +24,7 @@
 #include <utility>
 #include <vector>
 
-namespace fastlens::runtime {
+namespace fastlanes::gpu::runtime {
 
 inline std::vector<size_t> make_contiguous_rowgroup_schedule(const size_t start, const size_t end) {
 	std::vector<size_t> rowgroups;
@@ -39,7 +39,7 @@ inline std::vector<size_t> make_contiguous_rowgroup_schedule(const size_t start,
 // consumer while slots_[schedule_pos % depth] provides back-pressure.
 class RowgroupPrefetchQueue {
 public:
-	RowgroupPrefetchQueue(std::shared_ptr<fastlens::format::FlsReader>  shared_reader,
+	RowgroupPrefetchQueue(std::shared_ptr<fastlanes::gpu::format::FlsReader>  shared_reader,
 	                      const size_t                              start,
 	                      const size_t                              end,
 	                      const size_t                              depth,
@@ -56,7 +56,7 @@ public:
 	                            std::move(selected_vectors)) {
 	}
 
-	RowgroupPrefetchQueue(std::shared_ptr<fastlens::format::FlsReader>  shared_reader,
+	RowgroupPrefetchQueue(std::shared_ptr<fastlanes::gpu::format::FlsReader>  shared_reader,
 	                      std::vector<size_t>                       rowgroups,
 	                      const size_t                              depth,
 	                      const size_t                              num_workers,
@@ -94,7 +94,7 @@ public:
 		for (size_t w = 0; w < worker_count_; ++w) {
 			workers_.emplace_back([this, pinned_pool, w]() {
 				try {
-					fastlens::format::FlsReader& rdr = *shared_reader_;
+					fastlanes::gpu::format::FlsReader& rdr = *shared_reader_;
 					while (true) {
 						const size_t schedule_pos = next_claim_.fetch_add(1, std::memory_order_relaxed);
 						if (schedule_pos >= rowgroups_.size()) {
@@ -139,8 +139,8 @@ public:
 
 						RowgroupReadResult                    prefetched {};
 						const auto                            read_start = std::chrono::steady_clock::now();
-						fastlens::format::ZeroCopyRowgroup        zero_copy {};
-						fastlens::format::ZeroCopyReadTiming      io_timing {};
+						fastlanes::gpu::format::ZeroCopyRowgroup        zero_copy {};
+						fastlanes::gpu::format::ZeroCopyReadTiming      io_timing {};
 						std::chrono::steady_clock::time_point file_read_start {};
 						prefetched.rowgroup_index      = rg_idx;
 						prefetched.full_storage_bytes = storage_bytes;
@@ -154,7 +154,7 @@ public:
 						                           ? nullptr
 						                           : &selected_vectors_[schedule_pos];
 						const bool use_packed_device_scatter =
-						    selected != nullptr && std::getenv("FASTLENS_VECTOR_BUNDLE_DEVICE_SCATTER") != nullptr;
+						    selected != nullptr && std::getenv("FLS_GPU_VECTOR_BUNDLE_DEVICE_SCATTER") != nullptr;
 						if (use_packed_device_scatter) {
 							file_read_start = std::chrono::steady_clock::now();
 							zero_copy = rdr.read_rowgroup_zero_copy_selected_vectors_packed(
@@ -341,9 +341,9 @@ private:
 	bool                                           stop_    = false;
 	double                                         wait_ms_ = 0.0;
 	std::shared_ptr<PinnedRowgroupBufferPool>      pinned_pool_;
-	std::shared_ptr<fastlens::format::FlsReader>       shared_reader_;
+	std::shared_ptr<fastlanes::gpu::format::FlsReader>       shared_reader_;
 };
 
-} // namespace fastlens::runtime
+} // namespace fastlanes::gpu::runtime
 
 #endif // ENGINE_EXECUTION_INTERNAL_ROWGROUP_PREFETCH_QUEUE_CUH

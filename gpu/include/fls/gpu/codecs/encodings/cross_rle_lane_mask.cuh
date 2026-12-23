@@ -1,22 +1,22 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/codecs/encodings/cross_rle_lane_mask.cuh
+// gpu/codecs/encodings/cross_rle_lane_mask.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_COMPRESSION_COLUMNS_CROSS_RLE_LANE_MASK_CUH
-#define FASTLENS_COMPRESSION_COLUMNS_CROSS_RLE_LANE_MASK_CUH
+#ifndef FLS_GPU_COMPRESSION_COLUMNS_CROSS_RLE_LANE_MASK_CUH
+#define FLS_GPU_COMPRESSION_COLUMNS_CROSS_RLE_LANE_MASK_CUH
 
-#include "codecs/encodings/base.cuh"
-#include "codecs/consts.cuh"
-#include "cuda/memory/device_arena.cuh"
-#include "cuda/memory/gpu_array.cuh"
+#include "fls/gpu/codecs/encodings/base.cuh"
+#include "fls/gpu/codecs/consts.cuh"
+#include "fls/gpu/cuda/memory/device_arena.cuh"
+#include "fls/gpu/cuda/memory/gpu_array.cuh"
 
-namespace fastlens::codec {
+namespace fastlanes::gpu::codec {
 namespace device {
 
 template <typename T>
 struct CROSSRLELaneMaskColumn {
-	using UINT_T = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using UINT_T = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 
 	size_t n_values;
 		size_t n_vecs;
@@ -33,7 +33,7 @@ namespace host {
 
 template <typename T>
 struct CROSSRLELaneMaskColumn {
-	using UINT_T        = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using UINT_T        = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	using DeviceColumnT = typename device::CROSSRLELaneMaskColumn<T>;
 
 		size_t n_values;
@@ -47,12 +47,12 @@ struct CROSSRLELaneMaskColumn {
 		return n_values;
 	}
 	size_t get_n_vecs() const {
-		return fastlens::codec::utils::get_n_vecs_from_size(n_values);
+		return fastlanes::gpu::codec::utils::get_n_vecs_from_size(n_values);
 	}
 
 	device::CROSSRLELaneMaskColumn<T> copy_to_device() const {
 		const size_t n_vecs     = get_n_vecs();
-		const size_t total_runs = n_vecs * fastlens::codec::utils::get_n_lanes<T>();
+		const size_t total_runs = n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<T>();
 		return device::CROSSRLELaneMaskColumn<T> {
 		    get_n_values(),
 		    n_vecs,
@@ -63,9 +63,9 @@ struct CROSSRLELaneMaskColumn {
 		};
 	}
 
-	void copy_to_device(fastlens::memory::DeviceArena& arena, device::CROSSRLELaneMaskColumn<T>& out) const {
+	void copy_to_device(fastlanes::gpu::memory::DeviceArena& arena, device::CROSSRLELaneMaskColumn<T>& out) const {
 		const size_t nv         = get_n_vecs();
-		const size_t total_runs = nv * fastlens::codec::utils::get_n_lanes<T>();
+		const size_t total_runs = nv * fastlanes::gpu::codec::utils::get_n_lanes<T>();
 		auto         i_base     = arena.template add<uint32_t>(total_runs + 1, lane_run_base);
 		auto         i_vals     = arena.template add<UINT_T>(n_lane_runs, lane_run_values);
 		auto         i_mask     = arena.template add<uint64_t>(total_runs, lane_boundary_mask);
@@ -93,6 +93,6 @@ void free_column(device::CROSSRLELaneMaskColumn<T> column) {
 }
 
 } // namespace host
-} // namespace fastlens::codec
+} // namespace fastlanes::gpu::codec
 
-#endif // FASTLENS_COMPRESSION_COLUMNS_CROSS_RLE_LANE_MASK_CUH
+#endif // FLS_GPU_COMPRESSION_COLUMNS_CROSS_RLE_LANE_MASK_CUH

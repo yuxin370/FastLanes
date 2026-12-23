@@ -1,19 +1,19 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/codecs/encodings/dict_ref.cuh
+// gpu/codecs/encodings/dict_ref.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_COMPRESSION_COLUMNS_DICT_REF_CUH
-#define FASTLENS_COMPRESSION_COLUMNS_DICT_REF_CUH
+#ifndef FLS_GPU_COMPRESSION_COLUMNS_DICT_REF_CUH
+#define FLS_GPU_COMPRESSION_COLUMNS_DICT_REF_CUH
 
-#include "codecs/encodings/base.cuh"
+#include "fls/gpu/codecs/encodings/base.cuh"
 #include <cstring>
 
-namespace fastlens::codec::host {
+namespace fastlanes::gpu::codec::host {
 
-template <typename T, typename IndexT = typename fastlens::codec::utils::same_width_uint<T>::type>
+template <typename T, typename IndexT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>
 struct DICTREFColumn {
-	using KEY_T   = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using KEY_T   = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	using INDEX_T = IndexT;
 
 	size_t   n_values;
@@ -25,7 +25,7 @@ struct DICTREFColumn {
 		return n_values;
 	}
 	size_t get_n_vecs() const {
-		return fastlens::codec::utils::get_n_vecs_from_size(n_values);
+		return fastlanes::gpu::codec::utils::get_n_vecs_from_size(n_values);
 	}
 };
 
@@ -34,6 +34,6 @@ void free_column(DICTREFColumn<T, IndexT>& column) {
 	column.keys.reset();
 }
 
-} // namespace fastlens::codec::host
+} // namespace fastlanes::gpu::codec::host
 
-#endif // FASTLENS_COMPRESSION_COLUMNS_DICT_REF_CUH
+#endif // FLS_GPU_COMPRESSION_COLUMNS_DICT_REF_CUH

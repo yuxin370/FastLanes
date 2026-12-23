@@ -1,14 +1,14 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/core/expression.cu
+// gpu/core/expression.cu
 // ────────────────────────────────────────────────────────
 #include "core/expression.cuh"
 #include <stdexcept>
 
-namespace fastlens::expression {
+namespace fastlanes::gpu::expression {
 
-std::vector<Expression> assemble(fastlens::execution::Rowgroup& rowgroup) {
+std::vector<Expression> assemble(fastlanes::gpu::execution::Rowgroup& rowgroup) {
 	std::vector<Expression> out;
 	out.reserve(rowgroup.columns.size());
 	for (auto& col : rowgroup.columns) {
@@ -20,4 +20,4 @@ std::vector<Expression> assemble(fastlens::execution::Rowgroup& rowgroup) {
 	return out;
 }
 
-} // namespace fastlens::expression
+} // namespace fastlanes::gpu::expression

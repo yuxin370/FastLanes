@@ -1,13 +1,13 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/engine/table/table.cu
+// gpu/engine/table/table.cu
 // ────────────────────────────────────────────────────────
 #include "engine/pipeline/pipeline.cuh"
 #include "engine/table/table.cuh"
 #include <optional>
 
-namespace fastlens::execution {
+namespace fastlanes::gpu::execution {
 
 TableData decompress_table(const std::filesystem::path& fls_path, const TableDecompressionConfig& cfg) {
 	return decompress_table(fls_path, cfg, std::nullopt);
@@ -28,7 +28,7 @@ TableData decompress_table(const std::filesystem::path&    fls_path,
 	    fls_path,
 	    request,
 	    [](size_t) { return true; },
-	    [](size_t, Rowgroup&, const std::vector<fastlens::expression::Expression>&, const RowgroupData*) {},
+	    [](size_t, Rowgroup&, const std::vector<fastlanes::gpu::expression::Expression>&, const RowgroupData*) {},
 	    observer);
 }
 
@@ -49,7 +49,7 @@ TableData decompress_table(const std::filesystem::path&    fls_path,
 	    should_decompress,
 	    [&](const size_t                                     rowgroup_index,
 	        Rowgroup&                                        rowgroup,
-	        const std::vector<fastlens::expression::Expression>& expressions,
+	        const std::vector<fastlanes::gpu::expression::Expression>& expressions,
 	        const RowgroupData*                              materialized) {
 		    if (materialized == nullptr) {
 			    throw std::runtime_error("table pipeline did not materialize rowgroup output");
@@ -59,4 +59,4 @@ TableData decompress_table(const std::filesystem::path&    fls_path,
 	    observer);
 }
 
-} // namespace fastlens::execution
+} // namespace fastlanes::gpu::execution

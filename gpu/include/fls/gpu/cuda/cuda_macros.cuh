@@ -1,17 +1,17 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/cuda/cuda_macros.cuh
+// gpu/cuda/cuda_macros.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_CUDA_CUDA_MACROS_CUH
-#define FASTLENS_CUDA_CUDA_MACROS_CUH
+#ifndef FLS_GPU_CUDA_CUDA_MACROS_CUH
+#define FLS_GPU_CUDA_CUDA_MACROS_CUH
 
 #include <cstdio>
 #include <cuda_runtime.h>
 #include <stdexcept>
 #include <string>
 
-namespace fastlens::memory {
+namespace fastlanes::gpu::memory {
 
 // Exception type raised by CUDA_SAFE_CALL when a CUDA Runtime API call fails.
 // Carries the raw cudaError_t so callers can distinguish recoverable
@@ -40,26 +40,26 @@ private:
 	cudaError_t code_;
 };
 
-} // namespace fastlens::memory
+} // namespace fastlanes::gpu::memory
 
-// CUDA_SAFE_CALL throws fastlens::memory::CudaError on failure.
+// CUDA_SAFE_CALL throws fastlanes::gpu::memory::CudaError on failure.
 // Use CUDA_LOG_CALL in destructors and other noexcept cleanup paths.
 #define CUDA_SAFE_CALL(call)                                                                                           \
 	do {                                                                                                               \
-		cudaError_t _fastlens_cuda_err = (call);                                                                           \
-		if (_fastlens_cuda_err != cudaSuccess) {                                                                           \
-			throw ::fastlens::memory::CudaError(_fastlens_cuda_err, #call, __FILE__, __LINE__);                                      \
+		cudaError_t _fls_cuda_err = (call);                                                                           \
+		if (_fls_cuda_err != cudaSuccess) {                                                                           \
+			throw ::fastlanes::gpu::memory::CudaError(_fls_cuda_err, #call, __FILE__, __LINE__);                                      \
 		}                                                                                                              \
 	} while (0)
 
 // CUDA_LOG_CALL logs failures to stderr without throwing.
 #define CUDA_LOG_CALL(call)                                                                                            \
 	do {                                                                                                               \
-		cudaError_t _fastlens_cuda_err = (call);                                                                           \
-		if (_fastlens_cuda_err != cudaSuccess) {                                                                           \
+		cudaError_t _fls_cuda_err = (call);                                                                           \
+		if (_fls_cuda_err != cudaSuccess) {                                                                           \
 			std::fprintf(stderr, "CUDA error in file '%s' at line %d: %s (call: %s)\n", __FILE__, __LINE__,            \
-			             cudaGetErrorString(_fastlens_cuda_err), #call);                                                   \
+			             cudaGetErrorString(_fls_cuda_err), #call);                                                   \
 		}                                                                                                              \
 	} while (0)
 
-#endif // FASTLENS_CUDA_CUDA_MACROS_CUH
+#endif // FLS_GPU_CUDA_CUDA_MACROS_CUH

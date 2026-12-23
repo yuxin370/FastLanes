@@ -1,17 +1,17 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/codecs/encodings/constant.cuh
+// gpu/codecs/encodings/constant.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_COMPRESSION_COLUMNS_CONSTANT_CUH
-#define FASTLENS_COMPRESSION_COLUMNS_CONSTANT_CUH
+#ifndef FLS_GPU_COMPRESSION_COLUMNS_CONSTANT_CUH
+#define FLS_GPU_COMPRESSION_COLUMNS_CONSTANT_CUH
 
-#include "codecs/encodings/base.cuh"
-#include "cuda/memory/device_arena.cuh"
+#include "fls/gpu/codecs/encodings/base.cuh"
+#include "fls/gpu/cuda/memory/device_arena.cuh"
 #include <cstddef>
 #include <cstdint>
 
-namespace fastlens::codec {
+namespace fastlanes::gpu::codec {
 namespace device {
 
 template <typename T>
@@ -34,14 +34,14 @@ struct CONSTANTColumn {
 		return n_values;
 	}
 	size_t get_n_vecs() const {
-		return fastlens::codec::utils::get_n_vecs_from_size(n_values);
+		return fastlanes::gpu::codec::utils::get_n_vecs_from_size(n_values);
 	}
 
 	device::CONSTANTColumn<T> copy_to_device() const {
 		return device::CONSTANTColumn<T> {n_values, value};
 	}
 
-	void copy_to_device(fastlens::memory::DeviceArena& /*arena*/, device::CONSTANTColumn<T>& out) const {
+	void copy_to_device(fastlanes::gpu::memory::DeviceArena& /*arena*/, device::CONSTANTColumn<T>& out) const {
 		out = copy_to_device();
 	}
 };
@@ -57,6 +57,6 @@ void free_column(device::CONSTANTColumn<T> column) {
 }
 
 } // namespace host
-} // namespace fastlens::codec
+} // namespace fastlanes::gpu::codec
 
-#endif // FASTLENS_COMPRESSION_COLUMNS_CONSTANT_CUH
+#endif // FLS_GPU_COMPRESSION_COLUMNS_CONSTANT_CUH

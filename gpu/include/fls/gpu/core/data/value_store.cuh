@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/data/value_store.cuh
+// gpu/data/value_store.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_DATA_VALUE_STORE_CUH
 #define ENGINE_DATA_VALUE_STORE_CUH
@@ -11,7 +11,7 @@
 #include <type_traits>
 #include <variant>
 
-namespace fastlens::execution {
+namespace fastlanes::gpu::execution {
 
 template <typename... Ts>
 struct TypeList {};
@@ -47,6 +47,6 @@ inline void for_each_type(TypeList<Ts...>, F&& f) {
 	(f(std::type_identity<Ts> {}), ...);
 }
 
-} // namespace fastlens::execution
+} // namespace fastlanes::gpu::execution
 
 #endif // ENGINE_DATA_VALUE_STORE_CUH

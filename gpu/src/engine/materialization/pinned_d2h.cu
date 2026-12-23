@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/engine/materialization/pinned_d2h.cu
+// gpu/engine/materialization/pinned_d2h.cu
 // ────────────────────────────────────────────────────────
 #include "cuda/memory/device_pool.cuh"
 #include "engine/materialization/pinned_d2h.cuh"
@@ -9,7 +9,7 @@
 #include <exception>
 #include <limits>
 
-namespace fastlens::runtime {
+namespace fastlanes::gpu::runtime {
 
 void validate_output_view_bounds(
     const size_t offset, const size_t n_values, const size_t elem_size, const size_t total_bytes, const char* context) {
@@ -26,7 +26,7 @@ void validate_output_view_bounds(
 }
 
 void clear_materialize_workset_state(ExecutionWorkset& workset) {
-	fastlens::execution::for_each_type(fastlens::execution::SupportedTypes {}, [&](auto tag) {
+	fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
 		using T     = typename decltype(tag)::type;
 		auto& batch = workset.buffers.host_batches.template get<T>();
 		batch.device_exprs.clear();
@@ -55,7 +55,7 @@ void clear_materialize_workset_state(ExecutionWorkset& workset) {
 }
 
 void snapshot_materialize_entries(ExecutionWorkset& workset, PendingMaterialize& pending) {
-	fastlens::execution::for_each_type(fastlens::execution::SupportedTypes {}, [&](auto tag) {
+	fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
 		using T     = typename decltype(tag)::type;
 		auto& batch = workset.buffers.host_batches.template get<T>();
 		pending.entries.reserve(pending.entries.size() + batch.device_exprs.size());
@@ -66,7 +66,7 @@ void snapshot_materialize_entries(ExecutionWorkset& workset, PendingMaterialize&
 			entry.n_values          = dev_expr.output_n_values;
 			entry.output_offset     = batch.output_offsets[idx];
 			entry.elem_size         = sizeof(T);
-			entry.value_type        = fastlens::format::ToDataType<T>::value;
+			entry.value_type        = fastlanes::gpu::format::ToDataType<T>::value;
 			pending.entries.push_back(entry);
 		}
 	});
@@ -110,14 +110,14 @@ PendingMaterialize kick_pinned_d2h_materialize(ExecutionWorkset& workset, const 
 
 	constexpr size_t kPinnedBucket = 2U * 1024U * 1024U;
 	const size_t     alloc_bytes   = ((total_bytes + kPinnedBucket - 1U) / kPinnedBucket) * kPinnedBucket;
-	void*            pinned_raw    = fastlens::memory::DevicePool::instance().alloc_pinned(alloc_bytes);
+	void*            pinned_raw    = fastlanes::gpu::memory::DevicePool::instance().alloc_pinned(alloc_bytes);
 	if (pinned_raw == nullptr) {
 		throw std::runtime_error("kick_pinned_d2h_materialize: pinned alloc returned null");
 	}
 	pending.pinned_owner = std::shared_ptr<void>(pinned_raw, [](void* p) {
 		if (p != nullptr) {
 			try {
-				fastlens::memory::DevicePool::instance().release_pinned(p);
+				fastlanes::gpu::memory::DevicePool::instance().release_pinned(p);
 			} catch (const std::exception& e) {
 				std::fprintf(stderr, "pinned-D2H slot release failed: %s\n", e.what());
 			}
@@ -127,7 +127,7 @@ PendingMaterialize kick_pinned_d2h_materialize(ExecutionWorkset& workset, const 
 	pending.d2h_stream = ensure_workset_d2h_stream(workset);
 
 	if (workset.transfer.compute_stream) {
-		fastlens::memory::CudaEvent kernel_done(cudaEventDisableTiming);
+		fastlanes::gpu::memory::CudaEvent kernel_done(cudaEventDisableTiming);
 		kernel_done.record(workset.transfer.compute_stream.get());
 		CUDA_SAFE_CALL(cudaStreamWaitEvent(pending.d2h_stream, kernel_done.get(), 0));
 	}
@@ -157,4 +157,4 @@ void discard_pinned_d2h_materialize(PendingMaterialize& pending) noexcept {
 	pending.active      = false;
 }
 
-} // namespace fastlens::runtime
+} // namespace fastlanes::gpu::runtime

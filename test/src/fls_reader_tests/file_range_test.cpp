@@ -11,12 +11,6 @@
 #include "fls/footer/table_descriptor.hpp"
 #include "fls/io/io.hpp"
 #include "fls/io/read_source.hpp"
-#if defined(__linux__)
-#include <cerrno>
-#include <linux/io_uring.h>
-#include <sys/syscall.h>
-#include <unistd.h>
-#endif
 #include <array>
 #include <chrono>
 #include <cstring>
@@ -230,15 +224,6 @@ TEST(ReadSourceTest, EmptyBatchesDoNotOpenTheFile) {
 }
 
 TEST(ReadSourceTest, BatchedRangesReuseBuffersAndHandleScatterLimits) {
-#if defined(__linux__)
-	io_uring_params params {};
-	const auto      ring = ::syscall(SYS_io_uring_setup, 2U, &params);
-	if (ring < 0 && (errno == ENOSYS || errno == EPERM || errno == EACCES)) {
-		GTEST_SKIP() << "io_uring unavailable on this runner: " << std::strerror(errno);
-	}
-	ASSERT_GE(ring, 0) << std::strerror(errno);
-	::close(static_cast<int>(ring));
-#endif
 	TempDirectory     temp;
 	const auto        name = temp.dir / "batch.bin";
 	std::vector<char> data(2048);

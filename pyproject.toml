@@ -16,7 +16,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pyfastlanes"
-version = "0.1.4.dev0+cu131"
+version = "0.1.4.dev1"
 description = "FastLanes File Format"
 readme = { file = "README.md", content-type = "text/markdown" }
 authors = [{ name = "Azim Afroozeh", email = "azim@cwi.nl" }]
@@ -25,13 +25,13 @@ license = { file = "LICENSE" }
 keywords = ["fastlanes", "file-format"]
 
 [project.optional-dependencies]
-fastlens = ["pyfastlanes-fastlens==0.1.0.dev0+cu131"]
+gpu = ["pyfastlanes-gpu==0.1.4.dev1"]
+fastlens = ["pyfastlanes-fastlens==0.1.0.dev1"]
 
 [tool.scikit-build]
 cmake.args = [
     "-DFLS_BUILD_PYTHON=ON",
     "-DFLS_BUILD_SHARED_LIBS=ON",
-    "-DFLS_BUILD_GPU=ON",
     "-DCMAKE_INSTALL_LIBDIR=pyfastlanes/lib",
     "-DCMAKE_INSTALL_INCLUDEDIR=pyfastlanes/include",
 ]
@@ -41,13 +41,14 @@ sdist.exclude = ["**/*"]
 sdist.include = [
     "python/pyfastlanes/**",
     "python/bindings/**",
-    "README.md",
-    "LICENSE",
-    "pyproject.toml",
-    "CMakeLists.txt",
+    "/README.md",
+    "/LICENSE",
+    "/pyproject.toml",
+    "/CMakeLists.txt",
+    "python/CMakeLists.txt",
     "cmake/**",
     "src/**",
-    "gpu/**",
+    "!src/**/*_bench.cpp",
 ]
 
 [tool.scikit-build.wheel]

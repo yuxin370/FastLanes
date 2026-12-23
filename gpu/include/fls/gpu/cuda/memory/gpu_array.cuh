@@ -1,22 +1,24 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/cuda/memory/gpu_array.cuh
+// gpu/cuda/memory/gpu_array.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_MEMORY_GPU_ARRAY_CUH
-#define FASTLENS_MEMORY_GPU_ARRAY_CUH
+#ifndef FLS_GPU_MEMORY_GPU_ARRAY_CUH
+#define FLS_GPU_MEMORY_GPU_ARRAY_CUH
 
-#include "cuda/cuda_macros.cuh"
-#include "cuda/memory/device_pool.cuh"
+#include "fls/gpu/cuda/cuda_macros.cuh"
+#include "fls/gpu/memory.hpp"
 #include <cstddef>
 #include <cuda_runtime.h>
 #include <limits>
 #include <stdexcept>
 
+namespace fastlanes::gpu {
+
 template <typename T>
 void free_device_pointer(T*& device_ptr) {
 	if (device_ptr != nullptr) {
-		fastlens::memory::device_free(device_ptr);
+		fastlanes::gpu::memory::device_free(device_ptr);
 	}
 	device_ptr = nullptr;
 }
@@ -37,18 +39,18 @@ private:
 	}
 
 	void allocate() {
-		device_ptr = reinterpret_cast<T*>(fastlens::memory::device_malloc(allocation_size));
+		device_ptr = reinterpret_cast<T*>(fastlanes::gpu::memory::device_malloc(allocation_size));
 	}
 	void allocate(cudaStream_t stream) {
-		device_ptr = reinterpret_cast<T*>(fastlens::memory::device_malloc_on_stream(allocation_size, stream));
+		device_ptr = reinterpret_cast<T*>(fastlanes::gpu::memory::device_malloc_on_stream(allocation_size, stream));
 	}
 
 	void copy_from_host(const T* host_p, cudaStream_t stream) {
 		try {
 			if (stream == nullptr) {
-				fastlens::memory::device_memcpy_h2d(device_ptr, host_p, memory_size);
+				fastlanes::gpu::memory::device_memcpy_h2d(device_ptr, host_p, memory_size);
 			} else {
-				fastlens::memory::device_memcpy_h2d_async(device_ptr, host_p, memory_size, stream);
+				fastlanes::gpu::memory::device_memcpy_h2d_async(device_ptr, host_p, memory_size, stream);
 			}
 		} catch (...) {
 			// The pool alone owns DMA completion. A failed synchronization keeps
@@ -155,4 +157,6 @@ public:
 	}
 };
 
-#endif // FASTLENS_MEMORY_GPU_ARRAY_CUH
+} // namespace fastlanes::gpu
+
+#endif // FLS_GPU_MEMORY_GPU_ARRAY_CUH

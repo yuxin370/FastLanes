@@ -216,16 +216,16 @@ cudaError_t CUDARTAPI cudaEventElapsedTime(float* elapsed, cudaEvent_t, cudaEven
 }
 
 namespace {
-using fastlens::memory::CudaError;
-using fastlens::memory::DeviceArena;
-using fastlens::memory::DevicePool;
-using fastlens::memory::PinnedHostPool;
-using fastlens::memory::TransferTracker;
+using fastlanes::gpu::memory::CudaError;
+using fastlanes::gpu::memory::DeviceArena;
+using fastlanes::gpu::memory::DevicePool;
+using fastlanes::gpu::memory::PinnedHostPool;
+using fastlanes::gpu::memory::TransferTracker;
 
 class CudaTransferFailure : public ::testing::Test {
 	void SetUp() override {
 		// Set before the first singleton access; keep eviction tests small.
-		setenv("FASTLENS_DEVICE_POOL_CACHE_LIMIT_BYTES", "4096", 1);
+		setenv("FLS_GPU_DEVICE_POOL_CACHE_LIMIT_BYTES", "4096", 1);
 		current_device = 0;
 		before_copy = before_sync = {};
 		before_free               = {};
@@ -583,7 +583,7 @@ TEST_F(CudaTransferFailure, ArenaRegistrationFailureWaitsBeforeReleasingBacking)
 TEST_F(CudaTransferFailure, GpuArrayFailedConstructorUsesOneCleanupOwner) {
 	int source  = 42;
 	fail_record = true;
-	EXPECT_THROW((GPUArray<int>(1, &source, stream(1))), CudaError);
+	EXPECT_THROW((fastlanes::gpu::GPUArray<int>(1, &source, stream(1))), CudaError);
 	EXPECT_EQ(synchronize_calls, 1);
 	EXPECT_EQ(DevicePool::instance().stats().in_use_bytes, 0U);
 	EXPECT_EQ(DevicePool::instance().pinned_stats().in_use_bytes, 0U);

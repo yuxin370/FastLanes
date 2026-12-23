@@ -1,23 +1,23 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// fastlens/src/codecs/encodings/freq_extended.cuh
+// gpu/codecs/encodings/freq_extended.cuh
 // ────────────────────────────────────────────────────────
-#ifndef FASTLENS_COMPRESSION_COLUMNS_FREQ_EXTENDED_CUH
-#define FASTLENS_COMPRESSION_COLUMNS_FREQ_EXTENDED_CUH
+#ifndef FLS_GPU_COMPRESSION_COLUMNS_FREQ_EXTENDED_CUH
+#define FLS_GPU_COMPRESSION_COLUMNS_FREQ_EXTENDED_CUH
 
-#include "codecs/encodings/base.cuh"
-#include "codecs/consts.cuh"
-#include "cuda/memory/device_arena.cuh"
-#include "cuda/memory/gpu_array.cuh"
+#include "fls/gpu/codecs/encodings/base.cuh"
+#include "fls/gpu/codecs/consts.cuh"
+#include "fls/gpu/cuda/memory/device_arena.cuh"
+#include "fls/gpu/cuda/memory/gpu_array.cuh"
 #include <limits>
 
-namespace fastlens::codec {
+namespace fastlanes::gpu::codec {
 namespace device {
 
 template <typename T>
 struct FREQExtendedColumn {
-	using UINT_T = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using UINT_T = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	size_t n_values;
 	size_t n_vecs;
 
@@ -36,7 +36,7 @@ namespace host {
 
 template <typename T>
 struct FREQExtendedColumn {
-	using UINT_T        = typename fastlens::codec::utils::same_width_uint<T>::type;
+	using UINT_T        = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	using DeviceColumnT = typename device::FREQExtendedColumn<T>;
 
 	size_t n_values;
@@ -58,7 +58,7 @@ struct FREQExtendedColumn {
 	}
 
 	device::FREQExtendedColumn<T> copy_to_device() const {
-		size_t branchless_and_prefetch_buffer = fastlens::codec::consts::MAX_UNPACK_N_VECS;
+		size_t branchless_and_prefetch_buffer = fastlanes::gpu::codec::consts::MAX_UNPACK_N_VECS;
 		return device::FREQExtendedColumn<T> {
 		    n_values,
 		    n_vecs,
@@ -67,16 +67,16 @@ struct FREQExtendedColumn {
 		    GPUArray<uint32_t>(n_vecs, exceptions_offsets).release(),
 		    GPUArray<T>(n_exceptions, branchless_and_prefetch_buffer, exceptions).release(),
 		    GPUArray<uint16_t>(n_exceptions, branchless_and_prefetch_buffer, positions).release(),
-		    GPUArray<uint16_t>(n_vecs * fastlens::codec::utils::get_n_lanes<T>(), offsets_counts).release(),
+		    GPUArray<uint16_t>(n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<T>(), offsets_counts).release(),
 		};
 	}
 
-	void copy_to_device(fastlens::memory::DeviceArena& arena, device::FREQExtendedColumn<T>& out) const {
-		const size_t buf       = fastlens::codec::consts::MAX_UNPACK_N_VECS;
+	void copy_to_device(fastlanes::gpu::memory::DeviceArena& arena, device::FREQExtendedColumn<T>& out) const {
+		const size_t buf       = fastlanes::gpu::codec::consts::MAX_UNPACK_N_VECS;
 		auto         i_exc_off = arena.template add<uint32_t>(n_vecs, exceptions_offsets);
 		auto         i_exc     = arena.template add<T>(n_exceptions, exceptions, buf);
 		auto         i_pos     = arena.template add<uint16_t>(n_exceptions, positions, buf);
-		auto         i_oc      = arena.template add<uint16_t>(n_vecs * fastlens::codec::utils::get_n_lanes<T>(), offsets_counts);
+		auto         i_oc      = arena.template add<uint16_t>(n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<T>(), offsets_counts);
 		out.n_values           = n_values;
 		out.n_vecs             = n_vecs;
 		out.frequent_value     = frequent_value;
@@ -105,6 +105,6 @@ void free_column(device::FREQExtendedColumn<T> column) {
 }
 
 } // namespace host
-} // namespace fastlens::codec
+} // namespace fastlanes::gpu::codec
 
-#endif // FASTLENS_COMPRESSION_COLUMNS_FREQ_EXTENDED_CUH
+#endif // FLS_GPU_COMPRESSION_COLUMNS_FREQ_EXTENDED_CUH
