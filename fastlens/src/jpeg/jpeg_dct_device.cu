@@ -28,6 +28,7 @@
 #include <mutex>
 #include <numeric>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -4689,7 +4690,12 @@ void execute_decoded_rowgroup_batch(std::vector<DecodedRowgroupWork>&       work
 		work.expr_index_base = requests.size() * kJpegDctCoefficientCount;
 		const auto* vectors = work.decodes_full_rowgroup
 		    ? nullptr : (work.decode_vectors ? work.decode_vectors : work.selected_vectors);
-		requests.push_back({work.rowgroup, work.expr_index_base, work.active_physical_coefficients, vectors});
+		// Physical indices are unique. The SDK uses an empty selection for all columns.
+		std::span<const uint8_t> columns = work.active_physical_coefficients;
+		if (columns.size() == work.rowgroup.columns.size()) {
+			columns = {};
+		}
+		requests.push_back({work.rowgroup, work.expr_index_base, columns, vectors});
 	}
 	auto batch = scratch.decode_context.decode_async(requests, {
 	    unpack_width,
