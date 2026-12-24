@@ -168,7 +168,6 @@ void add_expression_to_batch(const size_t                 expr_index,
 	const size_t n_vecs = fastlanes::gpu::codec::utils::get_n_vecs_from_size(expr.n_values);
 	if (selected_vectors != nullptr) {
 		batch.work_items_explicit = true;
-		batch.work_items.reserve(batch.work_items.size() + selected_vectors->size());
 		for (size_t idx = 0; idx < selected_vectors->size(); ++idx) {
 			const uint32_t vec = (*selected_vectors)[idx];
 			if (vec >= n_vecs) {
