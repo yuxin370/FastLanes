@@ -32,9 +32,23 @@ jobs:
           import sys
           import xml.etree.ElementTree as ET
 
+          required = {
+              "CudaTransferFailure.RecordFailureRetainsDeviceAndPinnedUntilStreamCompletes",
+              "DecodeContext.RejectsEmptySelectionsAndInconsistentPhysicalLengths",
+              "DecodeContext.PaddedTailAndSelectedChunksPreserveAdjacentOutputs",
+              "DecodeContext.BatchRetainsStreamAndBuffersUntilRelease",
+              "DecodeContext.DestructionJoinsAnUnclaimedBatchAndAllowsReuse",
+              "DevicePool.CachedAllocationsStayOnTheirDevice",
+              "Reader.RejectsInvalidFileHeaderBeforeLoadingDescriptors",
+              "Reader.SparseVectorBundlePackedDeviceRangesDecodeSelectedVectorsOnGpu",
+          }
           cases = ET.parse(sys.argv[1]).findall(".//testcase")
-          skipped = [case.get("name") for case in cases if case.find("skipped") is not None]
+          missing = required.difference(case.get("name") for case in cases)
+          skipped = [
+              case.get("name") for case in cases
+              if case.find("skipped") is not None or case.get("status") in ("disabled", "notrun")
+          ]
           print(f"GPU tests discovered={len(cases)} executed={len(cases)-len(skipped)} skipped={len(skipped)}")
-          if not cases or skipped:
-              raise SystemExit(f"Mandatory GPU suite incomplete, skipped={skipped}")
+          if missing or skipped:
+              raise SystemExit(f"Mandatory GPU suite incomplete, missing={sorted(missing)} skipped={skipped}")
           PY
