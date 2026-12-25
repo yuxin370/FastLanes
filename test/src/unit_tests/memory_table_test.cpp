@@ -8,12 +8,14 @@
 #include "fls/table/memory_table.hpp"
 #include "fls/table/rowgroup.hpp"
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -73,6 +75,83 @@ void check_string_roundtrip(const std::vector<std::string>&                    v
 	}
 	EXPECT_EQ(row, values.size());
 	std::filesystem::remove(path);
+}
+
+template <typename T>
+void check_float_bits(const std::vector<T>& input, std::span<const fastlanes::n_t> groups, size_t workers) {
+	const auto name =
+	    std::filesystem::temp_directory_path() /
+	    ("fls-float-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".fls");
+	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span(input)}}};
+	fastlanes::Connection                        writer, reader;
+	writer.read_memory(columns, groups).inline_footer().to_fls(name, workers);
+	auto table = reader.read_fls(name)->materialize();
+	std::filesystem::remove(name);
+	size_t offset = 0;
+	for (const auto& group : table->m_rowgroups) {
+		const auto& data = std::get<fastlanes::up<fastlanes::TypedCol<T>>>(group->internal_rowgroup.at(0))->data;
+		ASSERT_LE(offset + group->n_tup, input.size());
+		ASSERT_LE(group->n_tup, data.size());
+		for (size_t i = 0; i < group->n_tup; ++i) {
+			using Bits = std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>;
+			ASSERT_EQ(std::bit_cast<Bits>(data[i]), std::bit_cast<Bits>(input[offset + i])) << "row " << offset + i;
+		}
+		offset += group->n_tup;
+	}
+	EXPECT_EQ(offset, input.size());
+}
+
+template <typename T>
+void check_special_floats() {
+	const T inf = std::numeric_limits<T>::infinity();
+	const T nan = std::numeric_limits<T>::quiet_NaN();
+	check_float_bits<T>({-inf, -inf}, {}, 1);
+	check_float_bits<T>({T(0), -T(0)}, {}, 1);
+	check_float_bits<T>({inf, inf}, {}, 1);
+	check_float_bits<T>({nan, nan}, {}, 1);
+
+	// A run of equal-looking zeros crosses a vector boundary in the second group.
+	std::vector<T> input {T(1.25), T(2.5)};
+	input.resize(1026, T(0));
+	input.insert(input.end(), {-T(0), inf, -inf, nan, -nan, T(9), -T(0), -T(0)});
+	const std::array<fastlanes::n_t, 4> groups {2, 1025, 5, 2};
+	check_float_bits<T>(input, groups, 2);
+}
+
+TEST(MemoryTable, FloatBitsRoundTrip) {
+	check_special_floats<float>();
+}
+
+TEST(MemoryTable, DoubleBitsRoundTrip) {
+	check_special_floats<double>();
+}
+
+TEST(MemoryTable, SignedZeroColumnsAreDistinctAndUnsafeForcedEncodingsFailBeforeWriting) {
+	using Token = fastlanes::OperatorToken;
+	const std::array<double, 3>                  negative {1.5, -0.0, 0.0};
+	const std::array<double, 3>                  positive {1.5, 0.0, 0.0};
+	const std::array<fastlanes::MemoryColumn, 2> columns {
+	    {{"a", std::span<const double>(negative)}, {"b", std::span<const double>(positive)}}};
+	const auto path =
+	    std::filesystem::temp_directory_path() /
+	    ("fls-zeros-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".fls");
+	fastlanes::Connection forced, pool;
+	forced.force_schema({Token::EXP_RLE_DBL_U16, Token::EXP_UNCOMPRESSED_DBL}).read_memory(columns);
+	EXPECT_THROW(forced.inline_footer().to_fls(path), std::invalid_argument);
+	EXPECT_FALSE(std::filesystem::exists(path));
+	pool.force_schema_pool({Token::EXP_RLE_DBL_U16}).read_memory(columns);
+	EXPECT_THROW(pool.inline_footer().to_fls(path), std::invalid_argument);
+	EXPECT_FALSE(std::filesystem::exists(path));
+
+	fastlanes::Connection writer, reader;
+	writer.read_memory(columns).inline_footer().to_fls(path);
+	auto table = reader.read_fls(path)->materialize();
+	std::filesystem::remove(path);
+	const auto& decoded = table->m_rowgroups.at(0)->internal_rowgroup;
+	for (size_t i = 0; i < columns.size(); ++i) {
+		const auto& data = std::get<fastlanes::up<fastlanes::TypedCol<double>>>(decoded.at(i))->data;
+		EXPECT_EQ(std::bit_cast<uint64_t>(data.at(1)), std::bit_cast<uint64_t>(i == 0 ? -0.0 : 0.0));
+	}
 }
 
 TEST(MemoryTable, EmptyStringsRoundTrip) {

@@ -30,6 +30,7 @@
 #include <cstring>
 #include <limits>        // std::numeric_limits
 #include <memory>        // for unique_ptr, make_unique
+#include <stdexcept>
 #include <type_traits>   // std::conditional_t
 #include <unordered_map> // std::unordered_map
 #include <utility>       // std::move
@@ -158,12 +159,6 @@ void constant_visit(const col_pt& col, ColumnDescriptorT& column_descriptor) {
 	visit(constant_visitor {column_descriptor}, col);
 }
 
-void constant_check(const rowgroup_pt& rowgroup, vector<up<ColumnDescriptorT>>& column_descriptors) {
-	for (n_t col_idx {0}; col_idx < rowgroup.size(); col_idx++) {
-		constant_visit(rowgroup[col_idx], *column_descriptors[col_idx]);
-	}
-}
-
 /*--------------------------------------------------------------------------------------------------------------------*/
 struct null_visitor {
 	ColumnDescriptorT& column_descriptor;
@@ -233,6 +228,9 @@ struct col_equality_visitor {
 		if (lhs->data.size() != rhs->data.size())
 			return false;
 
+		if constexpr (std::is_floating_point_v<PT>) {
+			return std::memcmp(lhs->data.data(), rhs->data.data(), lhs->data.size() * sizeof(PT)) == 0;
+		}
 		return std::equal(lhs->data.begin(), lhs->data.end(), rhs->data.begin());
 	}
 
@@ -1367,34 +1365,73 @@ void map_1t1_check(const rowgroup_pt& rowgroup, vector<up<ColumnDescriptorT>>& f
 	}
 }
 
-void set_schema(ColumnDescriptors& column_descriptors, const Connection& fls) {
-	auto& forced_schema = fls.get_forced_schema();
-	for (n_t col_idx {0}; col_idx < column_descriptors.size(); ++col_idx) {
-		auto& column_descriptor = column_descriptors[col_idx];
-		column_descriptor->encoding_rpn->operator_tokens.emplace_back(forced_schema[col_idx]);
+// A numeric codec may merge signed zeros or change a NaN payload. Select a
+// byte-preserving representation before trying equality, RLE or dictionaries.
+template <typename T>
+void select_float_encoding(const TypedCol<T>& col, ColumnDescriptorT& descriptor, const Connection& fls) {
+	constexpr auto raw =
+	    std::is_same_v<T, float> ? OperatorToken::EXP_UNCOMPRESSED_FLT : OperatorToken::EXP_UNCOMPRESSED_DBL;
+	constexpr auto constant =
+	    std::is_same_v<T, float> ? OperatorToken::EXP_CONSTANT_FLT : OperatorToken::EXP_CONSTANT_DBL;
+	const bool forced_constant = fls.is_forced_schema() && fls.get_forced_schema()[descriptor.idx] == constant;
+	if (!col.m_stats.requires_bitwise_encoding && !forced_constant) {
+		return;
+	}
+
+	const auto allowed = [&](OperatorToken token) {
+		if (fls.is_forced_schema()) {
+			return fls.get_forced_schema()[descriptor.idx] == token;
+		}
+		const auto& pool = fls.get_forced_schema_pool();
+		return !fls.is_forced_schema_pool() || std::find(pool.begin(), pool.end(), token) != pool.end();
+	};
+	const auto& data = col.data;
+	if (allowed(constant) && !data.empty() &&
+	    std::memcmp(data.data(), data.data() + 1, (data.size() - 1) * sizeof(T)) == 0) {
+		// The constant decoder reads its payload from the descriptor's max field.
+		descriptor.max->binary_data.resize(sizeof(T));
+		std::memcpy(descriptor.max->binary_data.data(), data.data(), sizeof(T));
+		descriptor.encoding_rpn->operator_tokens.push_back(constant);
+	} else if (allowed(raw)) {
+		descriptor.encoding_rpn->operator_tokens.push_back(raw);
+	} else {
+		throw std::invalid_argument("Forced encoding cannot preserve floating-point bits for column " +
+		                            descriptor.name);
 	}
 }
 
 void rowgroup_check(const rowgroup_pt& rowgroup, RowgroupDescriptorT& footer, const Connection& fls) {
-
 	auto& column_descriptors = footer.m_column_descriptors;
-
-	if (fls.is_forced_schema()) {
-		set_schema(column_descriptors, fls);
+	const bool forced             = fls.is_forced_schema();
+	const bool pool               = fls.is_forced_schema_pool();
+	if (!forced && !pool) {
+		init(column_descriptors);
+		gather_statistics(rowgroup, column_descriptors);
+	}
+	for (n_t i = 0; i < column_descriptors.size(); ++i) {
+		auto& descriptor = *column_descriptors[i];
+		if (descriptor.data_type == DataType::FLOAT) {
+			select_float_encoding(*std::get<up<flt_col_t>>(rowgroup[i]), descriptor, fls);
+		} else if (descriptor.data_type == DataType::DOUBLE) {
+			select_float_encoding(*std::get<up<dbl_col_t>>(rowgroup[i]), descriptor, fls);
+		}
+		if (IsDetermined(descriptor)) {
+			continue;
+		}
+		if (forced) {
+			descriptor.encoding_rpn->operator_tokens.push_back(fls.get_forced_schema()[i]);
+		} else if (!pool) {
+			constant_visit(rowgroup[i], descriptor);
+		}
+	}
+	if (forced) {
 		return;
 	}
-
-	if (fls.is_forced_schema_pool()) {
-		expression_check(rowgroup, footer, fls);
-		return;
+	if (!pool) {
+		equality_check(rowgroup, column_descriptors);
+		null_check(rowgroup, column_descriptors);
+		map_1t1_check(rowgroup, column_descriptors);
 	}
-
-	init(column_descriptors);
-	gather_statistics(rowgroup, column_descriptors);
-	constant_check(rowgroup, column_descriptors);
-	equality_check(rowgroup, column_descriptors);
-	null_check(rowgroup, column_descriptors);
-	map_1t1_check(rowgroup, column_descriptors);
 	expression_check(rowgroup, footer, fls); // all left over columns are expression encoded.
 }
 

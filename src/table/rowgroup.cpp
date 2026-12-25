@@ -24,6 +24,7 @@
 #include "fls/table/chunk.hpp"
 #include <array>
 #include <cassert>     // if you use asserts, or your macros depend on it
+#include <cmath>
 #include <cstddef>     // ptrdiff_t
 #include <cstdint>     // int8_t, int16_t, int32_t, uint8_t, uint16_t, uint32_t, uint64_t
 #include <cstring>
@@ -199,9 +200,20 @@ struct finalize_visitor {
 	void operator()(up<TypedCol<PT>>& typed_column) const {
 		auto min = typed_column->m_stats.min;
 		auto max = typed_column->m_stats.max;
+		if constexpr (std::is_floating_point_v<PT>) {
+			if (!typed_column->data.empty()) {
+				min = max = typed_column->data.front();
+			}
+		}
 
 		for (n_t val_idx {0}; val_idx < typed_column->data.size(); val_idx++) {
 			const auto current_val = typed_column->data[val_idx];
+			if constexpr (std::is_floating_point_v<PT>) {
+				if (!std::isfinite(current_val) || (current_val == 0 && std::signbit(current_val))) {
+					typed_column->m_stats.requires_bitwise_encoding = true;
+					typed_column->m_stats.is_double_castable        = false;
+				}
+			}
 			min                    = std::min(min, current_val);
 			max                    = std::max(max, current_val);
 		}
@@ -263,6 +275,12 @@ struct populate_bimap_visitor {
 		auto& max             = typed_column->m_stats.max;
 		auto& bimap_frequency = typed_column->m_stats.bimap_frequency;
 
+		if constexpr (std::is_floating_point_v<PT>) {
+			// Numeric keys merge signed zeros and cannot look up NaNs.
+			if (typed_column->m_stats.requires_bitwise_encoding) {
+				return;
+			}
+		}
 		if constexpr (sizeof(PT) <= 2) {
 			constexpr size_t bins = sizeof(PT) == 1 ? 256 : CFG::VEC_SZ;
 			// Finalize supplies the range unless the column was cast. Low bits
