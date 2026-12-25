@@ -16,17 +16,17 @@
 
 | 本地目录 | 公开分支 | 本次审查的提交 | 本分支的比较起点 |
 | --- | --- | --- | --- |
-| `FastLanes/` | [simulate/sdk](https://github.com/yuxin370/FastLanes/tree/simulate/sdk) | [70b11e9](https://github.com/yuxin370/FastLanes/tree/70b11e99a672aa0eb3b58eb49529d7c0ec00fceb) | `9162863`，模拟合并前的上游 dev |
-| `FastLens/` | [simulate/fastlens](https://github.com/yuxin370/FastLanes/tree/simulate/fastlens) | [a1eba08](https://github.com/yuxin370/FastLanes/tree/a1eba081d9d58b69e9fdbd5f604ad3b518920afe) | `5586851`，双布局与 SDK 接入前的 Release v1 |
+| `FastLanes/` | [simulate/sdk](https://github.com/yuxin370/FastLanes/tree/simulate/sdk) | [a4c5576](https://github.com/yuxin370/FastLanes/tree/a4c557634605823cf8ba06a012aa213e6288b374) | `9162863`，模拟合并前的上游 dev |
+| `FastLens/` | [simulate/fastlens](https://github.com/yuxin370/FastLanes/tree/simulate/fastlens) | [ba0b449](https://github.com/yuxin370/FastLanes/tree/ba0b449ce0c3aa1a7d38b5d2ad35bfb520fa8733) | `5586851`，双布局与 SDK 接入前的 Release v1 |
 | `kit/` | [simulate/review](https://github.com/yuxin370/FastLanes/tree/simulate/review) | 本教程与示例 | 独立文档分支 |
 
 ```bash
-export ROOT="$HOME/fastlens-check-70b11e9"
+export ROOT="$HOME/fastlens-check-a4c5576"
 mkdir -p "$ROOT"
 cd "$ROOT"
 URL=https://github.com/yuxin370/FastLanes.git
-SDK=70b11e99a672aa0eb3b58eb49529d7c0ec00fceb
-LENS=a1eba081d9d58b69e9fdbd5f604ad3b518920afe
+SDK=a4c557634605823cf8ba06a012aa213e6288b374
+LENS=ba0b449ce0c3aa1a7d38b5d2ad35bfb520fa8733
 git clone --single-branch --depth 1 -b simulate/review "$URL" kit
 git clone --single-branch --depth 16 -b simulate/sdk "$URL" FastLanes
 git clone --single-branch --depth 16 -b simulate/fastlens "$URL" FastLens
@@ -43,20 +43,22 @@ git -C FastLens rev-parse HEAD
 
 ### 2.1 复审本次修复
 
-初审使用 [旧教程](https://github.com/yuxin370/FastLanes/tree/7f5ca4b467414358009e137e0c4bd1bbacf4af25)。直接查看 [SDK 修复差异](https://github.com/yuxin370/FastLanes/compare/aec9dd41b0f0451f72632faeda82166e2a1108c9...70b11e99a672aa0eb3b58eb49529d7c0ec00fceb) 和 [FastLens 修复差异](https://github.com/yuxin370/FastLanes/compare/32b48c0e38b4108a413c119f0f8584d9d2f2f0e5...a1eba081d9d58b69e9fdbd5f604ad3b518920afe)，或在第 1 节的工作目录执行
+本轮只更新公开预览。先看[上轮教程](https://github.com/yuxin370/FastLanes/tree/4f1d4fd5898641bd640e9d801ec3f9f4c2dfb937)、[本轮 SDK 增量](https://github.com/yuxin370/FastLanes/compare/70b11e99a672aa0eb3b58eb49529d7c0ec00fceb...a4c557634605823cf8ba06a012aa213e6288b374)和[本轮 FastLens 增量](https://github.com/yuxin370/FastLanes/compare/a1eba081d9d58b69e9fdbd5f604ad3b518920afe...ba0b449ce0c3aa1a7d38b5d2ad35bfb520fa8733)。在第 1 节的工作目录可直接核对
 
 ```bash
 cd "$ROOT"
-git -C FastLanes log --reverse --oneline aec9dd4..HEAD
-git -C FastLens log --reverse --oneline 32b48c0..HEAD
-git -C FastLanes diff --check aec9dd4 HEAD
-git -C FastLens diff --check 32b48c0 HEAD
-git -C FastLanes diff aec9dd4 HEAD -- src/wizard/wizard.cpp gpu/src/api/decode.cu
-git -C FastLens diff 32b48c0 HEAD -- fastlens/src/jpeg fastlens/torch/tests
+git -C FastLanes log --reverse --oneline 70b11e9..HEAD
+git -C FastLens log --reverse --oneline a1eba08..HEAD
+git -C FastLanes diff --check 70b11e9 HEAD
+git -C FastLens diff --check a1eba08 HEAD
+git -C FastLanes diff 70b11e9 HEAD -- src/connection.cpp src/wizard/wizard.cpp src/expression/decoding_operator.cpp
+git -C FastLens diff a1eba08 HEAD -- fastlens/torch/tests/run_cuda_smoke.py
 ```
 
 | 提交 | 复审要点 | 回归测试 |
 | --- | --- | --- |
+| SDK `98e54eb` | 显式 `spell()` 与直接写入共用一次数据准备。每列、每个行组独立判断常量资格。缺少定长常量载荷或长度错误时，解码器报错 | `MemoryTable.*PlanningAndConstantPool`、`MemoryTable.Replanning*`、`MemoryTable.ConstantPool*`、`MemoryTable.RejectsMissing*` |
+| SDK `a4c5576`、FastLens `ba0b449` | 按测试 ID 核对 8 项 SDK 测试和 7 项 wheel 测试。新增用例可以执行，删除必测项并以其他测试补足数量仍会失败 | 第 9.1、9.2 节 |
 | SDK `5913539` | `float`、`double` 的无穷、NaN、负零按位往返。含特殊值的列在位模式一致时使用真实样本作为常量，混合值走原始存储。强制编码无法保真时在创建文件前报错 | `MemoryTable.*BitsRoundTrip` 和 `MemoryTable.SignedZero*` |
 | SDK `c5bf57a` | 文件和内存读取在解析描述符前校验魔数、版本。每次范围读取只取一次长度，零长度不计入 `pread_count` | `ReadSourceTest.*` 和 `Reader.RejectsInvalidFileHeader*` |
 | SDK `6d4837e` | 显式空选择和不一致的物理长度在提交内核前失败。检查批首、批尾、单独请求及相邻输出 | `DecodeContext.*` 和 `WorksetSelectedVectors.*` |
@@ -78,16 +80,16 @@ git -C FastLens diff --shortstat 5586851 HEAD -- third_party/fastlanes
 git -C FastLens ls-files third_party/fastlanes
 ```
 
-最后一条应无输出。单独看被删除的内嵌依赖，避免几十万行删除淹没图像逻辑。`diff --check` 只查空白等补丁问题。在线可看 [SDK 完整对比](https://github.com/yuxin370/FastLanes/compare/916286313e0c0a43ee6f990a098b1727b36e1a76...70b11e99a672aa0eb3b58eb49529d7c0ec00fceb) 和 [FastLens 完整对比](https://github.com/yuxin370/FastLanes/compare/55868518b6b5e5ca0649dcd869fe5d1954702218...a1eba081d9d58b69e9fdbd5f604ad3b518920afe)。GitHub 截断大 diff 时，以本地命令为准。
+最后一条应无输出。单独看被删除的内嵌依赖，避免几十万行删除淹没图像逻辑。`diff --check` 只查空白等补丁问题。在线可看 [SDK 完整对比](https://github.com/yuxin370/FastLanes/compare/916286313e0c0a43ee6f990a098b1727b36e1a76...a4c557634605823cf8ba06a012aa213e6288b374) 和 [FastLens 完整对比](https://github.com/yuxin370/FastLanes/compare/55868518b6b5e5ca0649dcd869fe5d1954702218...ba0b449ce0c3aa1a7d38b5d2ad35bfb520fa8733)。GitHub 截断大 diff 时，以本地命令为准。
 
 ### 2.3 按功能审查，从写入追到模型输入
 
 | 顺序 | 先看哪些提交和文件 | 审查时具体问什么 |
 | --- | --- | --- |
 | 1. CPU 接口与编码 | FastLanes `ee0d589`、`6d56533`、`f6bf92d` 分别模拟 PR #74、#75、#76，随后是 `4c5c494`。从 `src/include/fls/connection.hpp` 追到 `src/table/memory_table.cpp`、`src/encoder/encoder.cpp`、`src/reader/range_reader.cpp` | 内存列、显式行组、越界与尾组如何处理？并行写入是否保持顺序？文件和内存的范围读取是否一致？ |
-| 2. GPU 的通用接口 | FastLanes `647509b`、`6371d3f`、`74ed6a8`、`aec9dd4`。先读 [decode.hpp](https://github.com/yuxin370/FastLanes/blob/70b11e99a672aa0eb3b58eb49529d7c0ec00fceb/gpu/include/fls/gpu/decode.hpp)，再读 `gpu/src/api/decode.cu`、`gpu/src/cuda/memory/device_pool.cpp` | 全列、稀疏列、向量选择和字典引用是否保留物理下标？工作区何时可复用？不同 GPU 的池是否隔离？ |
+| 2. GPU 的通用接口 | FastLanes `647509b`、`6371d3f`、`74ed6a8`、`aec9dd4`。先读 [decode.hpp](https://github.com/yuxin370/FastLanes/blob/a4c557634605823cf8ba06a012aa213e6288b374/gpu/include/fls/gpu/decode.hpp)，再读 `gpu/src/api/decode.cu`、`gpu/src/cuda/memory/device_pool.cpp` | 全列、稀疏列、向量选择和字典引用是否保留物理下标？工作区何时可复用？不同 GPU 的池是否隔离？ |
 | 3. 两种布局和容器 | FastLens `77ef22f`、`5fae863`、`886161a`、`ef55061`。看 `fastlens/src/jpeg/jpeg_dct_container.cpp`、`jpeg_dct_shard_writer.cpp` 和 `fastlens/src/format/compact_descriptor_v3.cpp` | Block-major 是否仍默认？Image-major 的图像目录、几何、紧凑列大小和选中的编码表达式能否正确恢复？损坏的索引是否被拒绝？ |
-| 4. 图像请求交给 GPU | FastLens `fastlens/src/jpeg/jpeg_dct_planner.cpp` → [jpeg_dct_device.cu](https://github.com/yuxin370/FastLanes/blob/a1eba081d9d58b69e9fdbd5f604ad3b518920afe/fastlens/src/jpeg/jpeg_dct_device.cu#L4489) → `jpeg_dct_gather_kernels.cu`。重点看 `32b48c0` | Crop 与源频率如何转成列和向量？是否先解析依赖？全列如何进入 SDK 快速路径？稀疏读取、重复 ID、跨分区结果是否仍按请求顺序？ |
+| 4. 图像请求交给 GPU | FastLens `fastlens/src/jpeg/jpeg_dct_planner.cpp` → [jpeg_dct_device.cu](https://github.com/yuxin370/FastLanes/blob/ba0b449ce0c3aa1a7d38b5d2ad35bfb520fa8733/fastlens/src/jpeg/jpeg_dct_device.cu#L4489) → `jpeg_dct_gather_kernels.cu`。重点看 `32b48c0` | Crop 与源频率如何转成列和向量？是否先解析依赖？全列如何进入 SDK 快速路径？稀疏读取、重复 ID、跨分区结果是否仍按请求顺序？ |
 | 5. Tensor、调度与训练 | FastLens `fastlens/torch/direct_dct.py`、`direct_dct_torch.cpp`、`fastlens/src/direct_dct/native_logical_batch_pipeline.cpp`、`fastlens/src/api/direct_dct_pls.cpp` | 生产者事件由谁等待？Tensor 被保留或交给另一条流时存储是否仍有效？PLS 排序与标签、增强是否匹配？ |
 | 6. 发布边界 | FastLens `f138143`、`8163013`、`6b612ab`。对照两边的 `CMakeLists.txt`、`cmake/FLSConfig.cmake.in`、`fastlens/cmake/FastLensConfig.cmake.in` 和三个 `pyproject.toml` | 只装 CPU 能否转换？独立进程能否找到安装后的库？原生接口与 Python 是否共享 GPU 解码器？已存在的论文目录有无进入 wheel？ |
 
@@ -153,7 +155,7 @@ export SM=90
 
 ### 4.1 构建一次基础 wheel
 
-GPU 两种版本都复用这个文件。**这次修复保留了预览版本号，务必在新目录重建三个包和虚拟环境。** 旧 wheel 的文件名相同，混用旧 SDK 可能缺少本次新增的 `FileHeader::Validate()`。使用单独的构建环境，避免将构建工具误认作运行时依赖。系统已提供 CMake 和 Ninja。
+GPU 两种版本都复用这个文件。**这次修复保留了预览版本号，务必在新目录重建三个包和虚拟环境。** 旧 wheel 的文件名相同。本轮 `Connection` 的 C++ 对象布局有变化，原生客户端也要用配套头文件和共享库重新编译。使用单独的构建环境，避免将构建工具误认作运行时依赖。系统已提供 CMake 和 Ninja。
 
 ```bash
 cd "$ROOT"
@@ -201,6 +203,10 @@ cmake --build build-cpu-example
 ```
 
 [程序](examples/cpu_write.cpp) 通过 `read_memory(columns, groups)` 输入两组各 1,024 个 `int16_t`，`to_fls("signal.fls", 2)` 使用两个编码 worker。它还检查范围读取和 CPU 解压后的全部值。预期 `CPU rows 2048, first -300`。示例强制使用 FFOR I16，以便同一份文件也可被 GPU 读取。CPU 支持的类型和编码范围更广。
+
+**C++ 编码规划。** 可以在 `read_memory(columns)` 和 `to_fls(path)` 之间调用 `spell()`。重新加载表或修改编码策略、采样大小会使旧规划失效。自动规划已把某列收窄到另一物理类型时，先设置新策略，再重新读入原始数据。直接对已转换的表强制编码会在创建文件前抛出 `std::invalid_argument`。
+
+对 `float` 和 `double`，强制普通或跨向量 RLE 遇到负零会在写前失败。使用常量与原始编码组成的候选池时，只有位模式相同的值才能选常量，载荷从样本复制 4 或 8 字节。无可用候选时写前报错。`verify_fls` 检查文件头尾，验证列值还需实际读回。
 
 ### 4.3 不装 CUDA、Torch 或 FastLens wheel，使用 JPEG 工具
 
@@ -415,7 +421,7 @@ cmake --build build-wheel-example
 <a id="convert"></a>
 ## 7　转换 JPEG 并检查两种布局
 
-使用 6.2 的完整安装。四张[样图](https://github.com/yuxin370/FastLanes/tree/a1eba081d9d58b69e9fdbd5f604ad3b518920afe/fastlens/data/example-jpegs) 都是 512×512、RGB、4:2:0。示例将每分区上限设为 2，方便检验跨分区、乱序和重复读取。真实转换的默认上限为 1,024。
+使用 6.2 的完整安装。四张[样图](https://github.com/yuxin370/FastLanes/tree/ba0b449ce0c3aa1a7d38b5d2ad35bfb520fa8733/fastlens/data/example-jpegs) 都是 512×512、RGB、4:2:0。示例将每分区上限设为 2，方便检验跨分区、乱序和重复读取。真实转换的默认上限为 1,024。
 
 ```bash
 cd "$ROOT"
@@ -433,7 +439,7 @@ fastlens inspect image
 
 - `--verify full` 对照源 JPEG 的全部量化 DCT 系数、几何、采样与量化表。`inspect` 默认检查结构与索引。若需要事后验证载荷，可在转换时加 `--record-payload-crc`，检查时加 `--check-payload`。
 - 转换保留量化系数，不做缩放或重编码。存储可能大于源 JPEG，尤其是这种小分区。一般转换支持的图像比本教程使用的模型 profile 更广。
-- 用自己的目录时，图像 ID 默认按相对路径排序从 0 开始。需要指定顺序时用 `--input-list`。分类标签可用 `--labels-from-folders` 或 `--labels-csv`。训练时应据真实物理顺序生成映射，详见[标签说明](https://github.com/yuxin370/FastLanes/blob/a1eba081d9d58b69e9fdbd5f604ad3b518920afe/fastlens/docs/guides/ANNOTATIONS.md)。
+- 用自己的目录时，图像 ID 默认按相对路径排序从 0 开始。需要指定顺序时用 `--input-list`。分类标签可用 `--labels-from-folders` 或 `--labels-csv`。训练时应据真实物理顺序生成映射，详见[标签说明](https://github.com/yuxin370/FastLanes/blob/ba0b449ce0c3aa1a7d38b5d2ad35bfb520fa8733/fastlens/docs/guides/ANNOTATIONS.md)。
 
 <a id="python"></a>
 ## 8　Python 读取、裁剪、训练和推理
@@ -520,7 +526,7 @@ image PLS order [2, 3, 0, 1] logits [4, 4]
 Train and inference agree
 ```
 
-实际训练请使用真实类别、与转换顺序一致的映射及已确认的摘要。示例只取三个分量的平均 DC 系数，验证整个训练循环，不评估分类准确率。更多细节见 [Direct-DCT](https://github.com/yuxin370/FastLanes/blob/a1eba081d9d58b69e9fdbd5f604ad3b518920afe/fastlens/docs/guides/DIRECT_DCT.md) 和 [增强语义](https://github.com/yuxin370/FastLanes/blob/a1eba081d9d58b69e9fdbd5f604ad3b518920afe/fastlens/docs/guides/DCT_AUGMENTATIONS.md)。
+实际训练请使用真实类别、与转换顺序一致的映射及已确认的摘要。示例只取三个分量的平均 DC 系数，验证整个训练循环，不评估分类准确率。更多细节见 [Direct-DCT](https://github.com/yuxin370/FastLanes/blob/ba0b449ce0c3aa1a7d38b5d2ad35bfb520fa8733/fastlens/docs/guides/DIRECT_DCT.md) 和 [增强语义](https://github.com/yuxin370/FastLanes/blob/ba0b449ce0c3aa1a7d38b5d2ad35bfb520fa8733/fastlens/docs/guides/DCT_AUGMENTATIONS.md)。
 
 <a id="checks"></a>
 ## 9　怎样判断审查通过
@@ -538,7 +544,7 @@ ctest --test-dir build-lens --no-tests=error --output-on-failure \
   -R '^(CompactDescriptorV3\.|ContainerV1\.|JpegDct\.TransformedGridSupportsArbitraryCoefficientSelections$|JpegDctMixedExpressions\.|FastLensPublicApi|FastLensPackageConsumerSmoke$|FastLensDirectDctRuntime(NoD2H|RejectsD2H)$)'
 ```
 
-上面三个入口在本次固定版本分别通过 **37/37、128/128、16/16**。检查调度时，另行运行下面两项。第一项是常规的分组等价性测试，第二项是默认关闭的 1,000 图微基准。
+上面三个入口在本次固定版本分别通过 **42/42、128/128、16/16**。检查调度时，另行运行下面两项。第一项是常规的分组等价性测试，第二项是默认关闭的 1,000 图微基准。
 
 ```bash
 cd "$ROOT"
@@ -552,7 +558,7 @@ build-lens/fastlens/tests/fastlens_block_major_access_tests \
 
 本机微基准的 4,704,000 次逻辑贡献对应 939,232 次实际访问。按每图 1,176 块展开，1,203,489 项工作集归属和偏移与参考实现完全一致。临时内存峰值为 904,612 字节，参考实现为 17,163,308 字节。
 
-单卡时 `DevicePool.CachedAllocationsStayOnTheirDevice` 会跳过，手动触发的 GPU SDK 工作流会把跳过判为未通过。要复现双卡检查，选两张已获分配的卡，按需替换下面的编号。第一张要匹配原生编译架构。
+单卡时 `DevicePool.CachedAllocationsStayOnTheirDevice` 会跳过，手动触发的 [GPU SDK 工作流](https://github.com/yuxin370/FastLanes/blob/a4c557634605823cf8ba06a012aa213e6288b374/.github/workflows/gpu-sdk.yml) 会把跳过、禁用、未执行或缺少指定测试 ID 判为未通过。要复现双卡检查，选两张已获分配的卡，按需替换下面的编号。第一张要匹配原生编译架构。
 
 ```bash
 FIRST=$(nvidia-smi -i 0 --query-gpu=uuid --format=csv,noheader)
@@ -563,7 +569,7 @@ CUDA_VISIBLE_DEVICES="$FIRST,$SECOND" ctest --test-dir build-sdk/gpu \
 
 ### 9.2 真实安装包的测试
 
-使用第 6.2 节的完整环境，在源码目录之外运行。`-I` 让解释器从已安装的环境加载 FastLens，测试文件来自源码目录。运行器会自动设置 `FASTLENS_REQUIRE_CUDA_SMOKE=1`，逐组核对发现、执行、跳过、失败和错误数。
+使用第 6.2 节的完整环境，在源码目录之外运行。`-I` 让解释器从已安装的环境加载 FastLens，测试文件来自源码目录。运行器会自动设置 `FASTLENS_REQUIRE_CUDA_SMOKE=1`，核对两组必测 ID 以及发现、执行、跳过、失败和错误数。
 
 ```bash
 cd "$ROOT"
@@ -574,23 +580,34 @@ unset FASTLENS_BUILD_DIR
 python -I "$ROOT/FastLens/fastlens/torch/tests/run_cuda_smoke.py"
 ```
 
-两组都应满足下列计数。第一组还在两种布局上检查 `record_stream`、释放上一批引用和读取下一批。第二组用 Pillow、torchvision 作像素对照，覆盖翻转、双三次插值和非法输入。
+本次固定版本应得到下列结果，增加通过的测试不影响判定。第一组还在两种布局上检查 `record_stream`、释放上一批引用和读取下一批。第二组用 Pillow、torchvision 作像素对照，覆盖翻转、双三次插值和非法输入。
 
 ```text
 test_image_major.py discovered=4 executed=4 skipped=0 failures=0 errors=0
 test_rgb_imagenet.py discovered=3 executed=3 skipped=0 failures=0 errors=0
 ```
 
-**本次固定提交的本机复核**使用 Linux x86-64、Clang 18、CPython 3.11、H100 80 GB。SDK 双卡测试另用 RTX PRO 6000 Blackwell。以下是本地实际执行记录，公开分支推送不会自动运行远端 GPU 矩阵。
+**本次固定提交的本机复核**使用 Linux x86-64、Clang 18、CPython 3.11、H100 80 GB。SDK 双卡测试在 CUDA 12.8 使用 H100 和 RTX PRO 6000 Blackwell，在 13.0 使用 RTX PRO 6000 Blackwell 和 RTX 4090。以下是本地实际执行记录，公开分支推送不会自动运行远端 GPU 矩阵。
 
 | Toolkit 与 Torch | SDK GPU 目录 | 双布局及跨流 | RGB | 跳过 / 失败 | 每进程共享库 |
 | --- | ---: | ---: | ---: | ---: | --- |
 | 12.8 / 2.11.0+cu128 | 128/128 | 4/4 | 3/3 | 0 / 0 | CPU、GPU、CUDA runtime 各 1 份 |
 | 13.0 / 2.11.0+cu130 | 128/128 | 4/4 | 3/3 | 0 / 0 | CPU、GPU、CUDA runtime 各 1 份 |
 
-两套 wheel 均在独立虚拟环境通过 `pip check`、双布局 `--verify full`、C++ 解码、DCT 裁剪与频率选择、PLS 训练和推理。纯 CPU 转换器未链接 CUDA 或 Torch。CPU 单元测试通过 121/121，另用 Release 模式编译外部消费者，从基础 wheel 运行内存表和读取测试通过 25/25。FastLens 的 CLI 等 Python 测试通过 64/64，模拟接口测试通过 20/20。各入口有重叠。
+两套 wheel 均在独立虚拟环境通过 `pip check`、双布局 `--verify full`、C++ 解码、DCT 裁剪与频率选择、PLS 训练和推理。纯 CPU 转换器未链接 CUDA 或 Torch。CPU 单元测试通过 126/126，另用 Release 模式编译外部消费者，从基础 wheel 运行内存表和读取测试通过 30/30。FastLens 的 CLI 等 Python 测试通过 64/64，模拟接口测试通过 20/20。各入口有重叠。
 
-额外运行 FastLens 原生 CTest 时，170 个注册用例中 168 个通过，调度微基准独立运行通过。可选的 `Reader.CompactV3Strict1kMetadataOnlyIntegration` 要求特定的历史分片，本机同名样本的零载荷行组不同，这项跳过。
+额外启用 `FASTLENS_BUILD_TORCH=ON`，提供完整训练集、映射和测试分片后，FastLens 原生 CTest 通过 174/174，另有一个默认关闭的调度微基准独立通过。`FastLensDirectDctLifetimeTorchPython` 的 4 项检查包含显式等待消费流完成的测试，能验证仍有在途工作时不会提前回收缓冲区。
+
+**零载荷分片。** 本轮按 ImageNet 训练索引顺序，每类取第一张采样为 4:4:4 或 4:2:0 的兼容 JPEG，使用这 1,000 张图的重建样本。6 个零载荷行组落在图像 6、106、286、917，原断言通过。按源 JPEG 核对 7,875,509 个块，缺失、额外和系数差异均为 0。原始历史分片的身份仍未验证。重建容器 `partitions/000000.container` 的 SHA-256 为 `cf227a46ca6d69053b023a1002f6730b4d4dc70d34850e884b5828eaf1203d76`，同名文件可能对应不同的输入。
+
+```bash
+cd "$ROOT"
+# 将路径改为上面核对过的重建分片。未设置该环境变量时测试会跳过。
+export FASTLENS_COMPACT_V3_ZERO_PAYLOAD_TEST_FILE="$ROOT/strict-1k/dct/partitions/000000.container"
+sha256sum "$FASTLENS_COMPACT_V3_ZERO_PAYLOAD_TEST_FILE"
+ctest --test-dir build-lens --no-tests=error --output-on-failure \
+  -R '^Reader\.CompactV3Strict1kMetadataOnlyIntegration$'
+```
 
 ### 9.3 检查共享运行库和打包内容
 
@@ -632,7 +649,7 @@ done
 
 ### 9.4 性能复核和问题反馈
 
-**小范围读取复测**使用同一台 Xeon Gold 5318Y 的固定逻辑核，两个 SDK 都读取同一个 307,512 字节的 Image-major 容器。每版 5 个独立进程，交替运行。每种方式预热 1,000 次，轮换顺序计时 5 轮，每轮 50,000 次。先取各进程轮均耗时的中位数，再取 5 个进程的中位数。
+**首轮小范围读取复测**使用同一台 Xeon Gold 5318Y 的固定逻辑核，两个 SDK 都读取同一个 307,512 字节的 Image-major 容器。每版 5 个独立进程，交替运行。每种方式预热 1,000 次，轮换顺序计时 5 轮，每轮 50,000 次。先取各进程轮均耗时的中位数，再取 5 个进程的中位数。
 
 | 热缓存读取 | 初审 SDK `aec9dd4` | 修复 SDK `70b11e9` | 耗时变化 |
 | --- | ---: | ---: | ---: |
@@ -642,15 +659,15 @@ done
 两次构建中，文件版 `ReadSource::ReadRange` 对照耗时变化分别为 +0.26% 和 +0.16%。这项测量只覆盖热缓存读取。训练和推理吞吐须单独测量。
 
 <a id="h100"></a>
-#### H100 上的训练与推理
+#### 首轮修复与初审版的 H100 训练和推理
 
-**八组测试的采样峰值显存都与初审版相同。** 四组训练和 SwinV2 Image-major 推理的吞吐中位数提高。其余三组推理低了 0.033%–0.285%，其中 MobileNet24 Image-major 有 4 轮低于配对的初审版。每组新旧版本的五轮吞吐范围都有重叠，这些结果不足以宣称没有性能回退。
+以下为首轮修复的历史结果。**八组测试的采样峰值显存都与初审版相同。** 四组训练和 SwinV2 Image-major 推理的吞吐中位数提高。SwinV2 Block-major 训练有 3/5 轮低于初审版，同轮变化率的中位数为 −0.190%。其余三组推理低了 0.033%–0.285%，其中 MobileNet24 Image-major 有 4 轮低于配对的初审版。每组新旧版本的五轮吞吐范围都有重叠，这些结果不足以宣称没有性能回退。
 
 2026-12-25 在同一张 H100 80 GB 上交替运行两套已安装的 wheel，分别为初审版（SDK `aec9dd4`、FastLens `32b48c0`）和修复版（SDK `70b11e9`、FastLens `a1eba08`）。使用同一套 ImageNet-512 数据、预处理、模型、CPython 3.11、Torch 2.11.0+cu128、CUDA 12.8 和 512 MiB 解码工作区。每个进程都核对了 FastLens 扩展、`libFastLanes.so` 和 `libFlsGpu.so` 的实际加载路径。CUDA 13.0 的功能验证见第 9.2 节。
 
 - 训练使用 PLS、BF16 自动混合精度和 4,096 张图的准备池。每个微批 64 张，累积 16 次。预热 32 次参数更新后恢复初始状态，计时 64 次更新，共 65,536 张不同图像。
 - 推理使用 FP32。MobileNet24 取 448 × 448 中心裁剪，每批 64 张。SwinV2 在 DCT 域缩放整图，每批 50 张。模型预热 20 批。计时从创建读取器开始，直到完成 50,000 张图的预测回传和指标计算。
-- 每个版本的每项负载用 5 个独立进程计时，表中吞吐和整段耗时均取中位数。用原始吞吐计算 `100 × (修复版 / 初审版 − 1)%`。另起进程约每 100 ms 采样一次显存，短时峰值可能漏采。一次中断的计时已补跑，只计完整轮次。
+- 每个版本的每项负载用 5 个独立进程计时，表中吞吐和整段耗时均取中位数。用原始吞吐计算 `100 × (修复版 / 初审版 − 1)%`。另起进程记录显存，每次查询后等待 100 毫秒。加上查询开销，16 次运行的采样间隔中位数在 138 至 149 毫秒之间，短时峰值可能漏采。一次中断的计时已补跑，只计完整轮次。两版合计 116 个完成进程，含 80 个计时、16 个检查、16 个显存采样和 4 个训练输入核对进程。
 
 | 模型 | 任务 | 布局 | 初审版（图/秒） | 修复版（图/秒） | 变化 | 耗时（秒，初审 → 修复） | 峰值显存（MiB，初审 → 修复） |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -687,7 +704,7 @@ done
 
 </details>
 
-#### 正确性与 I/O 核对
+#### 首轮正确性与 I/O 核对
 
 每个模型先在两种布局间逐项比较 4,096 张图的输入张量、标签和顺序，再核对两个版本的结果。训练初始状态和计时段的样本顺序一致，损失有限，参数发生更新。SwinV2 的训练损失有微小波动，没有逐位比较训练后的权重。推理每轮的 50,000 个样本 ID 和前五项预测一致。MobileNet24 和 SwinV2 的 Top-1 准确率分别为 67.704% 和 79.370%。
 
@@ -702,6 +719,126 @@ done
 | 两种模型各自 | Image-major | 0 | 6 | 6 |
 
 推理首批的 `sparse_read_fallback_rowgroup_count` 均为 0。这些计数只覆盖检查阶段，不能据此判定完整计时期间的回退次数。
+
+#### 第二轮 H100 推理专项复测
+
+**MobileNet24 Image-major 的吞吐负差在独立复测中再次出现。** 相对初审版，首轮修复低 0.661%，本轮修复低 0.850%，处理 50,000 张图的中位耗时分别增加约 144 和 186 毫秒。两组比较各自重测基线，不能将两项百分比相减来估计本轮改动的影响。
+
+**MobileNet24 Image-major 直接比较同样出现负差。** 另取 20 对进程直接比较，吞吐中位数降低 0.657%，中位耗时增加约 145 毫秒，其中 18 对本轮较慢。先跑首轮和先跑本轮时，逐对变化中位数分别为 −0.540% 和 −0.619%。
+
+2026-12-26 在同一张 H100 上复测原先有负差的三项推理，沿用上面的 FP32 模型、数据、计时范围和 CUDA 12.8 环境。本轮使用 SDK `a4c5576` 与 FastLens `ba0b449`。每对串行运行两个独立进程，交替安排谁先跑，两种顺序各占一半。每项负载在各版本中的样本顺序和每张图的前五项预测一致。单独采样时，每个比较的 49 个分片所选向量数、读取和上传字节数均逐一相同。
+
+| 基线 → 候选 | 推理负载 | 对数 | 吞吐中位数（图/秒） | 中位数之比减一 | 配对 bootstrap 95% 区间 | 逐对变化中位数 | 候选较慢 | 采样峰值（MiB） |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 初审版 → 首轮修复 | MobileNet24 Image-major | 20 | 2306.02 → 2290.78 | −0.661% | −0.851% 至 −0.147% | −0.475% | 14/20 | 4,384 → 4,384 |
+| 初审版 → 首轮修复 | MobileNet24 Block-major | 6 | 5613.83 → 5618.96 | +0.091% | −0.646% 至 +0.226% | +0.049% | 3/6 | 4,384 → 4,384 |
+| 初审版 → 首轮修复 | SwinV2 Block-major | 6 | 1184.70 → 1183.50 | −0.101% | −0.198% 至 +0.164% | +0.024% | 3/6 | 3,570 → 3,570 |
+| 初审版 → 本轮修复 | MobileNet24 Image-major | 20 | 2305.35 → 2285.76 | −0.850% | −1.093% 至 −0.426% | −0.810% | 17/20 | 4,384 → 4,384 |
+| 初审版 → 本轮修复 | MobileNet24 Block-major | 6 | 5618.63 → 5627.79 | +0.163% | −0.242% 至 +0.391% | −0.001% | 3/6 | 4,384 → 4,384 |
+| 初审版 → 本轮修复 | SwinV2 Block-major | 6 | 1183.61 → 1184.69 | +0.091% | −0.047% 至 +0.208% | +0.089% | 2/6 | 3,570 → 3,570 |
+| 首轮修复 → 本轮修复 | MobileNet24 Image-major | 20 | 2284.50 → 2269.48 | −0.657% | −0.996% 至 −0.261% | −0.542% | 18/20 | 4,384 → 4,384 |
+
+区间按运行先后分层，每层等量、有放回地重采样整对数据，合并后计算候选与基线的吞吐中位数之比减一。每行重新初始化 NumPy `default_rng(20261226)`，先一次生成基线先跑的 100,000 组下标，再生成候选先跑的下标，取结果的 2.5% 和 97.5% 分位数。Block-major 每次只有 6 对，区间仅作描述。
+
+计时进程另记录温度和时钟。显存用独立进程采样，14 次运行中，相邻采样间隔的中位数在 137 至 149 毫秒之间，可能漏掉短峰。未预设可接受的吞吐损失和显存上限，不能据此判定等效或满足发布要求。
+
+<details>
+<summary>逐对吞吐（图/秒）和运行先后</summary>
+
+后四列并列展示两组比较。每组均按表中标注的先后顺序串行运行，每对的初审版独立重测。
+
+| 负载 | 第几对 | 先运行 | 初审版 | 首轮修复 | 初审版 | 本轮修复 |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| MobileNet24 Image-major | 1 | 初审版 | 2309.42028 | 2312.43961 | 2331.64872 | 2317.09953 |
+| MobileNet24 Image-major | 2 | 修复版 | 2301.21790 | 2313.57552 | 2327.61313 | 2296.01061 |
+| MobileNet24 Image-major | 3 | 初审版 | 2302.10175 | 2290.51994 | 2308.05183 | 2289.38844 |
+| MobileNet24 Image-major | 4 | 修复版 | 2309.74196 | 2312.72049 | 2320.48450 | 2292.21879 |
+| MobileNet24 Image-major | 5 | 初审版 | 2294.19630 | 2284.21388 | 2305.78485 | 2290.67676 |
+| MobileNet24 Image-major | 6 | 修复版 | 2305.49070 | 2289.12977 | 2300.08970 | 2286.44236 |
+| MobileNet24 Image-major | 7 | 初审版 | 2307.87700 | 2285.20151 | 2304.91602 | 2286.21395 |
+| MobileNet24 Image-major | 8 | 修复版 | 2304.73086 | 2285.04937 | 2320.07003 | 2287.58052 |
+| MobileNet24 Image-major | 9 | 初审版 | 2302.73508 | 2290.32596 | 2310.34531 | 2285.29776 |
+| MobileNet24 Image-major | 10 | 修复版 | 2307.53849 | 2314.20132 | 2308.95530 | 2287.44061 |
+| MobileNet24 Image-major | 11 | 初审版 | 2308.83644 | 2290.62461 | 2291.34650 | 2279.24320 |
+| MobileNet24 Image-major | 12 | 修复版 | 2299.47320 | 2297.60604 | 2308.64353 | 2283.25815 |
+| MobileNet24 Image-major | 13 | 初审版 | 2295.85443 | 2319.49589 | 2303.57251 | 2260.99261 |
+| MobileNet24 Image-major | 14 | 修复版 | 2308.97051 | 2291.60632 | 2290.86817 | 2267.09023 |
+| MobileNet24 Image-major | 15 | 初审版 | 2312.11246 | 2290.93850 | 2266.02875 | 2277.54777 |
+| MobileNet24 Image-major | 16 | 修复版 | 2320.75999 | 2280.24687 | 2279.67101 | 2283.90772 |
+| MobileNet24 Image-major | 17 | 初审版 | 2291.21702 | 2281.75470 | 2278.52191 | 2273.82781 |
+| MobileNet24 Image-major | 18 | 修复版 | 2313.97935 | 2282.54410 | 2293.63424 | 2298.05187 |
+| MobileNet24 Image-major | 19 | 初审版 | 2294.86810 | 2303.16534 | 2310.89026 | 2262.28941 |
+| MobileNet24 Image-major | 20 | 修复版 | 2306.54516 | 2296.21451 | 2276.62881 | 2273.79650 |
+| MobileNet24 Block-major | 1 | 初审版 | 5644.96478 | 5634.35850 | 5614.48238 | 5646.37681 |
+| MobileNet24 Block-major | 2 | 修复版 | 5609.36550 | 5617.43810 | 5627.21592 | 5632.06232 |
+| MobileNet24 Block-major | 3 | 初审版 | 5603.16612 | 5620.47236 | 5655.68298 | 5624.32277 |
+| MobileNet24 Block-major | 4 | 修复版 | 5612.37805 | 5623.67946 | 5619.99897 | 5631.25228 |
+| MobileNet24 Block-major | 5 | 初审版 | 5615.28806 | 5612.69546 | 5615.47521 | 5610.16534 |
+| MobileNet24 Block-major | 6 | 修复版 | 5646.26503 | 5583.97467 | 5617.26025 | 5612.31164 |
+| SwinV2 Block-major | 1 | 初审版 | 1185.26400 | 1186.36694 | 1186.94271 | 1184.58270 |
+| SwinV2 Block-major | 2 | 修复版 | 1185.55235 | 1188.61684 | 1183.57713 | 1186.74717 |
+| SwinV2 Block-major | 3 | 初审版 | 1186.94448 | 1183.61638 | 1186.63890 | 1184.79515 |
+| SwinV2 Block-major | 4 | 修复版 | 1182.29154 | 1183.38704 | 1183.64072 | 1185.22436 |
+| SwinV2 Block-major | 5 | 初审版 | 1184.12838 | 1181.78241 | 1181.82408 | 1182.34862 |
+| SwinV2 Block-major | 6 | 修复版 | 1180.90323 | 1180.38560 | 1176.93366 | 1181.31380 |
+
+直接比较首轮和本轮时，奇数对先跑首轮，偶数对先跑本轮。
+
+| MobileNet24 Image-major | 首轮修复 | 本轮修复 |
+| ---: | ---: | ---: |
+| 第 1 对 | 2286.22589 | 2290.21755 |
+| 第 2 对 | 2291.86143 | 2289.94961 |
+| 第 3 对 | 2304.93521 | 2283.10063 |
+| 第 4 对 | 2290.90953 | 2292.68400 |
+| 第 5 对 | 2302.41829 | 2290.09782 |
+| 第 6 对 | 2297.96703 | 2290.93866 |
+| 第 7 对 | 2266.10967 | 2230.36522 |
+| 第 8 对 | 2269.47464 | 2212.97553 |
+| 第 9 对 | 2255.36348 | 2251.74801 |
+| 第 10 对 | 2252.58267 | 2244.24231 |
+| 第 11 对 | 2255.90994 | 2254.19150 |
+| 第 12 对 | 2282.75242 | 2238.59832 |
+| 第 13 对 | 2288.71218 | 2266.83224 |
+| 第 14 对 | 2301.62153 | 2285.52208 |
+| 第 15 对 | 2278.74396 | 2261.89190 |
+| 第 16 对 | 2299.09534 | 2272.18244 |
+| 第 17 对 | 2280.36869 | 2267.92514 |
+| 第 18 对 | 2301.91960 | 2273.70671 |
+| 第 19 对 | 2279.63654 | 2268.50041 |
+| 第 20 对 | 2282.76642 | 2270.46486 |
+
+</details>
+
+<details>
+<summary>MobileNet24 Image-major 分段诊断（毫秒）</summary>
+
+每组比较另取 4 对进程，加入同步后计时。读取器构造单独计时。首批从流水线就绪到前 64 张图的预测回传完成，后续 781 批含尾批。模型、指标和预测回传列为全程累计，和批次计时有重叠。各列取 4 次中位数，分段数据不进入主吞吐统计。
+
+| 比较 | 版本 | 构造读取器 | 设置流水线 | 首批 | 后续每批均值 | 模型 | 指标 | 预测回传 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 首轮修复 | 初审版 | 2.463 | 51.298 | 1187.318 | 26.240 | 6786.871 | 296.744 | 37.570 |
+| 首轮修复 | 首轮修复 | 2.454 | 50.130 | 1179.261 | 26.439 | 6749.160 | 301.295 | 38.004 |
+| 本轮修复 | 初审版 | 2.441 | 50.092 | 1180.375 | 26.256 | 6800.219 | 296.732 | 36.750 |
+| 本轮修复 | 本轮修复 | 2.461 | 50.253 | 1124.080 | 26.387 | 6776.536 | 296.644 | 37.115 |
+| 直接比较 | 首轮修复 | 2.516 | 50.311 | 1180.389 | 26.556 | 6775.399 | 306.939 | 39.347 |
+| 直接比较 | 本轮修复 | 2.521 | 50.104 | 1186.174 | 26.726 | 6750.842 | 303.350 | 38.752 |
+
+每个进程另记录 49 个分片的原生计时。下表先对每个进程的分片求和，再取 4 次中位数。等待分片是调用方执行 `next(source)` 的累计耗时，工作集构建来自解码器的 `build_ms`。不同阶段可以重叠，不能把各列加总。
+
+| 比较 | 版本 | 等待分片 | 规划 | 打开描述符 | 主机 I/O 暂存 | 工作集构建 | 工作集上传 | 解码 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 首轮修复 | 初审版 | 14339.04 | 5951.59 | 2477.94 | 3730.65 | 3379.98 | 2332.73 | 194.07 |
+| 首轮修复 | 首轮修复 | 14498.50 | 5786.90 | 2429.29 | 3750.66 | 3542.34 | 2314.58 | 198.59 |
+| 本轮修复 | 初审版 | 14307.61 | 5961.07 | 2494.09 | 3714.16 | 3384.00 | 2294.30 | 184.68 |
+| 本轮修复 | 本轮修复 | 14359.25 | 6216.84 | 2598.60 | 3712.38 | 3479.47 | 2296.67 | 191.33 |
+| 直接比较 | 首轮修复 | 14576.00 | 5728.80 | 2382.18 | 3821.19 | 3623.07 | 2358.17 | 201.18 |
+| 直接比较 | 本轮修复 | 14765.13 | 6189.75 | 2568.97 | 3852.84 | 3663.89 | 2417.89 | 194.30 |
+
+在 4 对直接比较中，本轮等待分片、规划、打开描述符和构建工作集的累计时间都超过首轮。累计等待时间的中位数多约 189 毫秒，构造读取器的中位耗时只差 0.005 毫秒。与初审版比较的另外 8 对中，两轮修复的累计等待和构建工作集耗时都更长，规划耗时的变化方向则不同。
+
+每个进程选择 300,000 个向量，读取 3,471,730,624 字节，上传 8,374,996,821 字节，`pread` 和 `preadv` 各 293 次，`io_uring_fallback_count` 和 `sparse_read_fallback_rowgroup_count` 均为 0。同步会改变流水线重叠程度，以上结果只能缩小排查范围。
+
+</details>
 
 #### 复测和反馈
 
