@@ -62,7 +62,6 @@ jobs:
       CUDA_HOME: /usr/local/cuda-${{ matrix.toolkit }}
       WHEELS: ${{ vars.FLS_WHEELS }}
       CMAKE_BUILD_PARALLEL_LEVEL: '8'
-      FASTLENS_REQUIRE_CUDA_SMOKE: '1'
     steps:
       - uses: actions/checkout@v4
       - name: Build from the installed CPU and GPU wheels
@@ -84,6 +83,4 @@ jobs:
             dist/pyfastlanes_fastlens-*.whl "torchvision==0.26.0+$FLS_CUDA_VARIANT" numpy pillow
           python -m pip check
           fastlens --help
-          for test in test_image_major.py test_rgb_imagenet.py; do
-            python -I -m unittest discover -s "$GITHUB_WORKSPACE/fastlens/torch/tests" -p "$test" -v
-          done
+          python -I "$GITHUB_WORKSPACE/fastlens/torch/tests/run_cuda_smoke.py"

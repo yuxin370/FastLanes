@@ -12,12 +12,15 @@ from fastlens.torch import DirectDctPipeline, DirectDctReader
 
 
 @unittest.skipUnless(
-    os.environ.get("FASTLENS_BUILD_DIR") or (cli.PACKAGE_DIR / "bin").is_dir(),
+    os.environ.get("FASTLENS_REQUIRE_CUDA_SMOKE") == "1"
+    or os.environ.get("FASTLENS_BUILD_DIR")
+    or (cli.PACKAGE_DIR / "bin").is_dir(),
     "install the FastLens wheel or set FASTLENS_BUILD_DIR",
 )
 class ImageNetRgbTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        tools = cli.find_tools(None)
         import numpy as np
         import torch
         from PIL import Image
@@ -29,7 +32,6 @@ class ImageNetRgbTest(unittest.TestCase):
 
         build = os.environ.get("FASTLENS_BUILD_DIR")
         cls.module = Path(build).resolve() / "fastlens/torch" if build else None
-        tools = cli.find_tools(None)
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         root = Path(tmp.name)

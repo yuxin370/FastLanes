@@ -13,12 +13,15 @@ from fastlens.torch import DirectDctPipeline, DirectDctReader, TrainingPolicy
 
 
 @unittest.skipUnless(
-    os.environ.get("FASTLENS_BUILD_DIR") or (cli.PACKAGE_DIR / "bin").is_dir(),
+    os.environ.get("FASTLENS_REQUIRE_CUDA_SMOKE") == "1"
+    or os.environ.get("FASTLENS_BUILD_DIR")
+    or (cli.PACKAGE_DIR / "bin").is_dir(),
     "install the FastLens wheel or set FASTLENS_BUILD_DIR",
 )
 class ImageMajorTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        tools = cli.find_tools(None)
         import numpy as np
         import torch
         from PIL import Image
@@ -30,7 +33,6 @@ class ImageMajorTest(unittest.TestCase):
 
         build = os.environ.get("FASTLENS_BUILD_DIR")
         cls.module = Path(build).resolve() / "fastlens/torch" if build else None
-        tools = cli.find_tools(None)
         temporary = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -68,6 +70,25 @@ class ImageMajorTest(unittest.TestCase):
             self.assertEqual(batch.sample_ids, ids)
             outputs.append((batch.y.cpu(), batch.cbcr.cpu()))
         torch.testing.assert_close(*outputs, rtol=0, atol=0)
+
+    def test_consumer_stream_keeps_output_alive_across_reads(self):
+        import torch
+
+        for manifest in self.manifests:
+            reader = DirectDctReader(manifest, module_path=self.module)
+            batch = reader.read([4, 0], VALIDATION)
+            expected = (batch.y.cpu(), batch.cbcr.cpu())
+            consumer = torch.cuda.Stream(device=batch.y.device)
+            batch.record_stream(consumer)
+            with torch.cuda.stream(consumer):
+                # Keep the copy queued while the producer releases its batch.
+                torch.cuda._sleep(10_000_000)
+                copied = (batch.y.clone(), batch.cbcr.clone())
+            del batch
+            next_batch = reader.read([1, 2], VALIDATION)
+            self.assertEqual(next_batch.sample_ids, [1, 2])
+            torch.cuda.current_stream().wait_stream(consumer)
+            torch.testing.assert_close(tuple(t.cpu() for t in copied), expected, rtol=0, atol=0)
 
     def test_rgb_requires_block_major(self):
         from fastlens.profiles.rgb import IMAGENET_224
