@@ -27,4 +27,14 @@ jobs:
       - name: Test device resources, physical selection and decode
         run: |
           nvidia-smi
-          ctest --test-dir build/gpu --no-tests=error --output-on-failure
+          ctest --test-dir build/gpu --no-tests=error --output-on-failure --output-junit "$RUNNER_TEMP/gpu.xml"
+          python3 - "$RUNNER_TEMP/gpu.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          cases = ET.parse(sys.argv[1]).findall(".//testcase")
+          skipped = [case.get("name") for case in cases if case.find("skipped") is not None]
+          print(f"GPU tests discovered={len(cases)} executed={len(cases)-len(skipped)} skipped={len(skipped)}")
+          if not cases or skipped:
+              raise SystemExit(f"Mandatory GPU suite incomplete, skipped={skipped}")
+          PY
