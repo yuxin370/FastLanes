@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.22)
+project(ReviewFastLens LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(FLS 0.1.4 EXACT CONFIG REQUIRED COMPONENTS core)
+add_executable(cpu_write cpu_write.cpp)
+target_link_libraries(cpu_write PRIVATE FLS::core)
+
+if(WITH_GPU)
+  find_package(FLS 0.1.4 EXACT CONFIG REQUIRED COMPONENTS core gpu)
+  add_executable(gpu_decode gpu_decode.cpp)
+  target_link_libraries(gpu_decode PRIVATE FLS::gpu)
+endif()
+
+if(WITH_FASTLENS)
+  find_package(FastLens CONFIG REQUIRED)
+  add_executable(stable_read stable_read.cpp)
+  target_link_libraries(stable_read PRIVATE FastLens::core)
+endif()
