@@ -100,7 +100,8 @@ void append_selected_column(const fastlanes::col_pt&        column,
 	throw std::runtime_error("JPEG DCT FLS column materialized to an unsupported type");
 }
 
-fastlanes::up<fastlanes::Rowgroup> materialize_compact_rowgroup(const std::filesystem::path&                 fls_path,
+fastlanes::up<fastlanes::Rowgroup> materialize_compact_rowgroup(fastlanes::Connection&                       connection,
+                                                                const std::filesystem::path&                 fls_path,
                                                                 const fastlens::format::CompactDescriptorV3& descriptor,
                                                                 const uint32_t rowgroup_index) {
 	auto                           native = descriptor.unpack_rowgroup(rowgroup_index);
@@ -108,7 +109,6 @@ fastlanes::up<fastlanes::Rowgroup> materialize_compact_rowgroup(const std::files
 	const auto                     root = fastlanes::RowgroupDescriptor::Pack(builder, native.get());
 	fastlanes::FinishRowgroupDescriptorBuffer(builder, root);
 	const auto*               rowgroup_descriptor = fastlanes::GetRowgroupDescriptor(builder.GetBufferPointer());
-	fastlanes::Connection     connection;
 	fastlanes::RowgroupReader reader(fls_path, *rowgroup_descriptor, connection);
 	return reader.materialize();
 }
@@ -172,8 +172,12 @@ uint64_t JpegDctShardCpuReader::RowgroupStorageBytes(const uint32_t             
 		fastlanes::File       file(fls_path);
 		fastlanes::FileHeader header {};
 		fastlanes::FileFooter footer {};
-		fastlanes::FileHeader::Load(header, file);
-		fastlanes::FileFooter::Load(footer, file);
+		if (const auto status = fastlanes::FileHeader::Load(header, file); !status.success) {
+			throw std::runtime_error(std::string(fastlanes::Status::message_for(status.code)));
+		}
+		if (const auto status = fastlanes::FileFooter::Load(footer, file); !status.success) {
+			throw std::runtime_error(std::string(fastlanes::Status::message_for(status.code)));
+		}
 		if (header.settings.inline_footer) {
 			descriptor = std::make_shared<fastlanes::TableDescriptorHandle>(fastlanes::TableDescriptorHandle::FromSourceSlice(
 			    file, footer.table_descriptor_offset, footer.table_descriptor_size, true));
@@ -242,8 +246,9 @@ JpegDctShardCpuReader::MaterializeImage(const std::filesystem::path&            
 		if (found == rowgroups.end()) {
 			if (compact) {
 				found = rowgroups
-				            .emplace(rowgroup_index,
-				                     materialize_compact_rowgroup(fls_path, *compact_descriptor, rowgroup_index))
+				            .emplace(
+				                rowgroup_index,
+				                materialize_compact_rowgroup(connection, fls_path, *compact_descriptor, rowgroup_index))
 				            .first;
 			} else {
 				auto reader = table_reader->get_rowgroup_reader(rowgroup_index);
@@ -317,7 +322,8 @@ void JpegDctSelectedVectorProfileReader::AppendRowgroupSelectedVectors(
 		if (selected_vectors.size() != 1U || selected_vectors.front() != 0U) {
 			throw std::out_of_range("Compact v3 rowgroup contains exactly one vector");
 		}
-		rowgroup = materialize_compact_rowgroup(impl_->fls_path, *impl_->compact_descriptor, rowgroup_index);
+		rowgroup = materialize_compact_rowgroup(
+		    impl_->connection, impl_->fls_path, *impl_->compact_descriptor, rowgroup_index);
 	} else {
 		auto rowgroup_reader = impl_->table_reader->get_rowgroup_reader(rowgroup_index);
 		rowgroup             = rowgroup_reader->materialize();
@@ -351,7 +357,8 @@ uint32_t JpegDctSelectedVectorProfileReader::AppendFullRowgroup(
     std::array<std::vector<int16_t>, 64>& columns) const {
 	fastlanes::up<fastlanes::Rowgroup> rowgroup;
 	if (impl_->compact_descriptor) {
-		rowgroup = materialize_compact_rowgroup(impl_->fls_path, *impl_->compact_descriptor, rowgroup_index);
+		rowgroup = materialize_compact_rowgroup(
+		    impl_->connection, impl_->fls_path, *impl_->compact_descriptor, rowgroup_index);
 	} else {
 		auto rowgroup_reader = impl_->table_reader->get_rowgroup_reader(rowgroup_index);
 		rowgroup             = rowgroup_reader->materialize();

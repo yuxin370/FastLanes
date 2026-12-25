@@ -2,10 +2,12 @@
 #include "fastlens/jpeg_dct_block_major_plan.hpp"
 #include "fastlens/jpeg_dct_storage.hpp"
 #include "fastlens/profiles/rgbnomore.hpp"
+#include "format/compact_descriptor_v3.hpp"
 #include "jpeg/jpeg_dct_active_output_schedule.hpp"
 #include "jpeg/jpeg_dct_container.hpp"
 #include "jpeg/jpeg_dct_order.hpp"
 #include "jpeg/jpeg_dct_plan_types.hpp"
+#include "jpeg/jpeg_dct_shard_reader.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -1493,6 +1495,44 @@ TEST(JpegDctBlockMajorPlan, ActiveOutputScheduleSkipsNegativeCropCoordinatesDete
 	EXPECT_EQ(schedule.source_contribution_visit_count, 2U);
 	EXPECT_EQ(schedule.offsets, (std::vector<uint64_t> {0U, 1U}));
 	EXPECT_EQ(schedule.active_output_blocks, (std::vector<uint32_t> {1U}));
+}
+
+TEST(CompactDescriptorV3, RepeatedImageAndVectorReadsAcrossRowgroups) {
+	using namespace fastlens::jpeg::detail;
+	BlockMajorTemporaryDirectory temp;
+	const auto source = temp.path() / "two-groups.fls";
+	const auto compact = temp.path() / "compact.fls";
+	std::array<std::vector<int16_t>, 64> values;
+	std::array<fastlanes::MemoryColumn, 64> columns;
+	for (size_t i = 0; i < columns.size(); ++i) {
+		values[i].assign(1024, static_cast<int16_t>(i));
+		values[i].resize(1500, static_cast<int16_t>(i + 100));
+		columns[i] = {"dct_zz_" + std::to_string(i), std::span<const int16_t>(values[i])};
+	}
+	fastlanes::Connection writer;
+	writer.set_n_vectors_per_rowgroup(1).read_memory(columns).inline_footer().to_fls(source);
+	fastlens::format::compact_standard_fls_to_v3(source, compact);
+	JpegDctShardCpuReader reader;
+	JpegDctSelectedVectorProfileReader vectors(compact);
+	std::vector<JpegDctMaterializeBlockRef> refs(3);
+	for (auto& ref : refs)
+		ref.row.present = true;
+	refs[1].row.fls_rowgroup_index = 1;
+	refs[1].row.row_offset_in_block_group = 475;
+	for (int repeat = 0; repeat < 2; ++repeat) {
+		const auto image = reader.MaterializeImage(compact, 0, refs);
+		ASSERT_EQ(image.blocks.size(), 3U);
+		std::array<std::vector<int16_t>, 64> output;
+		ASSERT_EQ(vectors.AppendFullRowgroup(0, output), 1U);
+		vectors.AppendRowgroupSelectedVectors(1, std::array<uint32_t, 1> {0}, output);
+		for (size_t i = 0; i < columns.size(); ++i) {
+			ASSERT_EQ(output[i].size(), 2048U);
+			EXPECT_EQ(image.blocks[0].coefficients[i], values[i][0]);
+			EXPECT_EQ(image.blocks[1].coefficients[i], values[i][1499]);
+			EXPECT_EQ(image.blocks[2].coefficients[i], values[i][0]);
+			EXPECT_TRUE(std::equal(values[i].begin(), values[i].end(), output[i].begin()));
+		}
+	}
 }
 
 TEST(JpegDctBlockMajorPlan, DISABLED_RepresentativeActiveOutputScheduleMicrobenchmark) {

@@ -39,13 +39,16 @@ private:
 
 	fastlanes::TableDescriptorHandle load(uint64_t base, uint64_t length) {
 		using namespace fastlanes;
-		if (base > file.Size() || length > file.Size() - base)
+		const auto file_size = file.Size();
+		if (base > file_size || length > file_size - base)
 			throw std::runtime_error("FLS section bounds");
 		FileHeader header {};
 		FileFooter footer {};
 		if (length < sizeof(header) + sizeof(footer))
 			throw std::runtime_error("short FLS");
 		file.ReadRange(&header, base, sizeof(header));
+		if (const auto status = header.Validate(); !status.success)
+			throw std::runtime_error(std::string(Status::message_for(status.code)));
 		file.ReadRange(&footer, base + length - sizeof(footer), sizeof(footer));
 		auto at = footer.table_descriptor_offset;
 		auto n  = footer.table_descriptor_size;

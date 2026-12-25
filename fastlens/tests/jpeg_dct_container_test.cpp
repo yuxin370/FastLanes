@@ -56,6 +56,10 @@ TEST(ContainerV1, RejectsCorruptDirectoryGeometryAndMatrixReference) {
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 	};
+	bytes[8] ^= 0x40; // FLS version
+	write();
+	EXPECT_THROW(detail::read_container_directory(path), std::runtime_error);
+	bytes[8] ^= 0x40;
 	bytes[dir.file_size - 32] ^= 1;
 	write();
 	EXPECT_THROW(detail::read_container_directory(path), std::runtime_error);

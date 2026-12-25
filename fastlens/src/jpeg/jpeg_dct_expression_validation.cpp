@@ -16,8 +16,12 @@ void validate_jpeg_dct_fls_gpu_expressions(const std::filesystem::path& fls_path
 	fastlanes::File       file(fls_path);
 	fastlanes::FileHeader header {};
 	fastlanes::FileFooter footer {};
-	fastlanes::FileHeader::Load(header, file);
-	fastlanes::FileFooter::Load(footer, file);
+	if (const auto status = fastlanes::FileHeader::Load(header, file); !status.success) {
+		throw std::runtime_error(std::string(fastlanes::Status::message_for(status.code)));
+	}
+	if (const auto status = fastlanes::FileFooter::Load(footer, file); !status.success) {
+		throw std::runtime_error(std::string(fastlanes::Status::message_for(status.code)));
+	}
 	if (!header.settings.inline_footer) {
 		throw std::runtime_error("JPEG DCT GPU expression validation requires an inline footer: " + fls_path.string());
 	}

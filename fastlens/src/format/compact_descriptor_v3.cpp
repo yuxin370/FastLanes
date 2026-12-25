@@ -8,7 +8,6 @@
 #include "fls/footer/segment_descriptor.hpp"
 #include "fls/footer/table_descriptor.hpp"
 #include "fls/footer/table_descriptor_generated.h"
-#include "fls/info.hpp"
 #include "fls/io/file.hpp"
 #include <algorithm>
 #include <array>
@@ -846,7 +845,9 @@ CompactDescriptorV3MappingStats compact_descriptor_v3_mapping_stats() noexcept {
 
 CompactDescriptorV3 CompactDescriptorV3::Open(const std::filesystem::path& shard_path) {
 	fastlanes::File       file(shard_path);
+	fastlanes::FileHeader header {};
 	fastlanes::FileFooter footer {};
+	require_status(fastlanes::FileHeader::Load(header, file), "read FLS header");
 	require_status(fastlanes::FileFooter::Load(footer, file), "read FLS footer");
 	const uint64_t file_size = file.Size();
 	if (file_size < sizeof(fastlanes::FileFooter) ||
@@ -1470,10 +1471,6 @@ CompactV3Report compact_standard_fls_to_v3(const std::filesystem::path& input_pa
 	fastlanes::FileFooter footer {};
 	require_status(fastlanes::FileHeader::Load(header, input), "read FLS header");
 	require_status(fastlanes::FileFooter::Load(footer, input), "read FLS footer");
-	if (header.magic_bytes != fastlanes::Info::get_magic_bytes() ||
-	    footer.magic_bytes != fastlanes::Info::get_magic_bytes()) {
-		fail("input FLS header/footer magic mismatch");
-	}
 	if (!static_cast<bool>(header.settings.inline_footer)) {
 		fail("the offline compactor currently requires an inline standard TableDescriptor");
 	}

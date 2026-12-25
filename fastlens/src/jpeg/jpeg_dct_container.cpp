@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstring>
 #include <fls/connection.hpp>
+#include <fls/file/file_header.hpp>
 #include <fls/table/memory_table.hpp>
 #include <fls/table/rowgroup.hpp>
 #include <fstream>
@@ -62,8 +63,13 @@ ContainerDirectory read_container_directory(const std::filesystem::path& path) {
 	if (out.file_size < 144)
 		throw std::runtime_error("container: short file");
 	const auto directory = read_container_region(path, {out.file_size - 96, 96});
-	if (!magic(Bytes(directory).subspan(64), "FLXDIR01") || !magic(read_container_region(path, {0, 8}), "FastLane"))
+	if (!magic(Bytes(directory).subspan(64), "FLXDIR01"))
 		throw std::runtime_error("container: unsupported directory");
+	fastlanes::FileHeader header {};
+	const auto bytes = read_container_region(path, {0, sizeof(header)});
+	std::memcpy(&header, bytes.data(), sizeof(header));
+	if (const auto status = header.Validate(); !status.success)
+		throw std::runtime_error(std::string(fastlanes::Status::message_for(status.code)));
 	uint64_t end = 0;
 	for (size_t i = 0; i < 4; ++i) {
 		auto& r = out.sections[i];
