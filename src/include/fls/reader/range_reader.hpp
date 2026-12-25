@@ -11,7 +11,7 @@ namespace fastlanes {
 
 struct RangeReaderStats {
 	uint64_t bytes_read  = 0U;
-	uint64_t pread_count = 0U;
+	uint64_t pread_count = 0U; // Successful nonempty range reads.
 };
 
 class FLS_API RangeReader {

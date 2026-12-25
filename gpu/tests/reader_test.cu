@@ -3401,6 +3401,21 @@ TEST(Reader, PublicWriteOutputUsesLogicalTupleCountForPartialRowgroups) {
 	}
 }
 
+TEST(Reader, RejectsInvalidFileHeaderBeforeLoadingDescriptors) {
+	for (const auto offset : {0, 8}) {
+		const auto path = make_partial_rowgroup_fls_fixture();
+		std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+		file.seekg(offset);
+		const auto byte = file.get();
+		ASSERT_NE(byte, EOF);
+		file.seekp(offset);
+		file.put(static_cast<char>(byte ^ 0x40));
+		file.close();
+		ASSERT_TRUE(file.good());
+		EXPECT_THROW((void)fastlanes::gpu::Reader(path).rowgroup_count(), std::runtime_error);
+	}
+}
+
 TEST(Reader, RowgroupPrefetchQueueHonorsExplicitSchedule) {
 	const auto fls_path = make_partial_rowgroup_fls_fixture();
 

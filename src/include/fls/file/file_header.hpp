@@ -33,9 +33,10 @@ static_assert(sizeof(Setting) == 8);
 
 class FLS_API FileHeader {
 public:
-	static void   Write(const Connection& connection, const path& dir_path);
-	static Status Load(FileHeader& file_footer, const path& file_path);
-	static Status Load(FileHeader& file_footer, const ReadSource& source);
+	static void          Write(const Connection& connection, const path& dir_path);
+	static Status        Load(FileHeader& file_header, const path& file_path);
+	static Status        Load(FileHeader& file_header, const ReadSource& source);
+	[[nodiscard]] Status Validate() const;
 
 public:
 	uint64_t magic_bytes;

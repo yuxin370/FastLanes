@@ -8,9 +8,11 @@
 #include "flatbuffers/verifier.h"
 #include "fls/connection.hpp"
 #include "fls/cor/lyt/buf.hpp"
+#include "fls/file/file_header.hpp"
 #include "fls/footer/table_descriptor.hpp"
 #include "fls/io/io.hpp"
 #include "fls/io/read_source.hpp"
+#include "fls/reader/range_reader.hpp"
 #include <array>
 #include <chrono>
 #include <cstring>
@@ -141,6 +143,63 @@ std::vector<char> bytes_from(const path& name) {
 	return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 } // namespace
+
+TEST(ReadSourceTest, ValidatesHeaderBeforeReadingEitherDescriptor) {
+	TempDirectory                     temp;
+	const std::array<int16_t, 4>      values {1, 2, 3, 4};
+	const std::array<MemoryColumn, 1> columns {{{"value", std::span<const int16_t>(values)}}};
+	const std::array<n_t, 2>          groups {2, 2};
+	for (bool inlined : {false, true}) {
+		SCOPED_TRACE(inlined);
+		const auto name = temp.dir / (inlined ? "inline.fls" : "external.fls");
+		Connection writer, reader;
+		if (inlined)
+			writer.inline_footer();
+		writer.read_memory(columns, groups).to_fls(name);
+		auto                      data = bytes_from(name);
+		const auto                desc = inlined ? std::vector<char> {} : bytes_from(temp.dir / "table_descriptor.fbb");
+		std::optional<ReadSource> external;
+		if (!inlined)
+			external.emplace(std::as_bytes(std::span(desc)));
+
+		const ReadSource source(std::as_bytes(std::span(data)));
+		ASSERT_TRUE(reader.verify_fls(name).success);
+		ASSERT_TRUE(reader.verify_fls(source).success);
+		ASSERT_EQ(reader.read_fls(name)->materialize()->m_rowgroups.size(), 2U);
+		ASSERT_EQ(reader.read_fls(source, external)->materialize()->m_rowgroups.size(), 2U);
+
+		for (const size_t offset : {offsetof(FileHeader, magic_bytes), offsetof(FileHeader, version)}) {
+			data.at(offset) ^= 0x40;
+			std::ofstream(name, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
+			const auto code = offset == 0 ? Status::ErrorCode::ERR_5_INVALID_MAGIC_BYTES
+			                              : Status::ErrorCode::ERR_6_INVALID_VERSION_BYTES;
+			EXPECT_EQ(reader.verify_fls(name).code, code);
+			EXPECT_EQ(reader.verify_fls(source).code, code);
+			EXPECT_THROW(reader.read_fls(name), std::runtime_error);
+			EXPECT_THROW(reader.read_fls(source, external), std::runtime_error);
+			data.at(offset) ^= 0x40;
+		}
+	}
+}
+
+TEST(ReadSourceTest, RangeReaderTracksFileChangesAndNonemptyReads) {
+	TempDirectory temp;
+	const auto    name = temp.dir / "range.bin";
+	std::ofstream(name, std::ios::binary) << "ab";
+	RangeReader              reader(name);
+	std::array<std::byte, 2> bytes {};
+	reader.Read(2, 0, bytes.data(), bytes.size());
+	EXPECT_EQ(reader.stats().pread_count, 0U);
+	EXPECT_THROW(reader.Read(3, 0, bytes.data(), bytes.size()), std::out_of_range);
+	reader.Read(0, 2, bytes.data(), bytes.size());
+	std::ofstream(name, std::ios::binary | std::ios::app) << "cd";
+	reader.Read(2, 2, bytes.data(), bytes.size());
+	EXPECT_EQ(std::memcmp(bytes.data(), "cd", 2), 0);
+	fs::resize_file(name, 1);
+	EXPECT_THROW(reader.Read(0, 2, bytes.data(), bytes.size()), std::out_of_range);
+	EXPECT_EQ(reader.stats().pread_count, 2U);
+	EXPECT_EQ(reader.stats().bytes_read, 4U);
+}
 
 TEST(ReadSourceTest, SizeGrowthPartialEofAndSharedPositionalReads) {
 	TempDirectory     temp;

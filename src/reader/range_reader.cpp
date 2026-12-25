@@ -15,13 +15,17 @@ void RangeReader::Read(const uint64_t   file_offset,
 	if (destination == nullptr || size > destination_capacity) {
 		throw std::invalid_argument("FastLanes range reader destination is null or too small");
 	}
-	if (file_offset > file_->Size() || size > file_->Size() - file_offset) {
+	const auto file_size = file_->Size();
+	if (file_offset > file_size || size > file_size - file_offset) {
 		throw std::out_of_range("FastLanes range reader request exceeds file bounds");
 	}
-	file_->ReadRangeUnchecked(destination, file_offset, size);
+	if (size == 0) {
+		return;
+	}
 	if (size > std::numeric_limits<uint64_t>::max() - stats_.bytes_read) {
 		throw std::overflow_error("FastLanes range reader byte counter overflow");
 	}
+	file_->ReadRangeUnchecked(destination, file_offset, size);
 	stats_.bytes_read += size;
 	++stats_.pread_count;
 }

@@ -772,8 +772,12 @@ fastlanes::TableDescriptorHandle load_table_descriptor(fastlanes::File&         
 	fastlanes::FileHeader file_header {};
 	fastlanes::FileFooter file_footer {};
 
-	fastlanes::FileHeader::Load(file_header, file);
-	fastlanes::FileFooter::Load(file_footer, file);
+	if (const auto status = fastlanes::FileHeader::Load(file_header, file); !status.success) {
+		throw std::runtime_error(std::string(fastlanes::Status::message_for(status.code)));
+	}
+	if (const auto status = fastlanes::FileFooter::Load(file_footer, file); !status.success) {
+		throw std::runtime_error(std::string(fastlanes::Status::message_for(status.code)));
+	}
 
 	if (file_header.settings.inline_footer) {
 		return fastlanes::TableDescriptorHandle::FromSourceSlice(

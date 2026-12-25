@@ -25,7 +25,6 @@
 #include "fls/table/rowgroup.hpp"      // for Rowgroup
 #include "fls/table/table.hpp"         // for Table
 #include "fls/wizard/wizard.hpp"       // for Wizard
-#include <algorithm>                   // for std::ranges::none_of
 #include <cstdint>                     // for uint64_t
 #include <filesystem>
 #include <memory> // for std::make_unique, unique_ptr
@@ -161,25 +160,11 @@ Status Connection::verify_fls(const path& file_path) {
 
 Status Connection::verify_fls(const ReadSource& source) {
 	FileHeader file_header {};
-	FileHeader::Load(file_header, source);
-
-	if (file_header.magic_bytes != Info::get_magic_bytes()) {
-		return Status::Error(Status::ErrorCode::ERR_5_INVALID_MAGIC_BYTES);
+	if (const auto status = FileHeader::Load(file_header, source); !status.success) {
+		return status;
 	}
-
-	if (constexpr auto versions = Info::get_all_versions();
-	    std::none_of(versions.begin(), versions.end(), [&](uint64_t v) { return file_header.version == v; })) {
-		return Status::Error(Status::ErrorCode::ERR_6_INVALID_VERSION_BYTES);
-	}
-
 	FileFooter file_footer {};
-	FileFooter::Load(file_footer, source);
-
-	if (file_footer.magic_bytes != Info::get_magic_bytes()) {
-		return Status::Error(Status::ErrorCode::ERR_5_INVALID_MAGIC_BYTES);
-	}
-
-	return Status::Ok();
+	return FileFooter::Load(file_footer, source);
 }
 
 Connection& Connection::reset() {
