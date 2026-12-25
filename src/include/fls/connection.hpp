@@ -82,7 +82,8 @@ public:
 	///! read a fls file return a reader
 	up<TableReader> read_fls(const path& file_path);
 	up<TableReader> read_fls(ReadSource source, std::optional<ReadSource> external_descriptor = {});
-	///!
+	/// Prepare the loaded table and select encodings, as to_fls does implicitly.
+	/// After automatic type narrowing, reload the input to force a different schema or pool.
 	Connection& spell();
 	///!
 	Connection& to_fls(const path& dir_path);
@@ -137,13 +138,16 @@ public:
 	string_view get_version() const;
 
 private:
-	void prepare_table() const;
+	Connection& replace_table(up<Table> table);
 	void write_footer(const path& dir_path) const;
 
 private:
+	enum class Preparation { Unprepared, Ready, Cast };
+
 	up<Config>           m_config;
 	up<Table>            m_table;
 	up<TableDescriptorT> m_table_descriptor;
+	Preparation          m_preparation {Preparation::Unprepared};
 };
 
 constexpr static auto const* FASTLANES_FILE_NAME {"data.fls"};

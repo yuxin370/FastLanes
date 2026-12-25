@@ -753,7 +753,9 @@ n_t TryExpr(const rowgroup_pt&       col,
 }
 
 OperatorToken ChooseBestExpr(const vector<up<ExpressionResultT>>& options) {
-	FLS_ASSERT_FALSE(options.empty()); // make sure to add the semicolon
+	if (options.empty()) {
+		throw std::invalid_argument("No eligible encoding in the forced schema pool");
+	}
 
 	// Find the element with the smallest 'size' member
 	auto bestIt = std::min_element(
@@ -792,6 +794,24 @@ bool IsDictionaryChoosingRequired(const ColumnDescriptorT& column_descriptor) {
 	return false;
 }
 
+bool is_constant_encoding(OperatorToken token) {
+	using enum OperatorToken;
+	switch (token) {
+	case EXP_CONSTANT_FLT:
+	case EXP_CONSTANT_DBL:
+	case EXP_CONSTANT_I64:
+	case EXP_CONSTANT_I32:
+	case EXP_CONSTANT_I16:
+	case EXP_CONSTANT_I08:
+	case EXP_CONSTANT_U08:
+	case EXP_CONSTANT_BOOL:
+	case EXP_CONSTANT_STR:
+		return true;
+	default:
+		return false;
+	}
+}
+
 template <typename PT>
 void TypedDecide(const rowgroup_pt&   rowgroup,
                  ColumnDescriptorT&   column_descriptor,
@@ -800,6 +820,10 @@ void TypedDecide(const rowgroup_pt&   rowgroup,
 
 	auto evaluate_expressions = [&](const auto& operator_token_list) {
 		for (const auto& expr : operator_token_list) {
+			// Constants write no segments. Only rowgroup_check can select one and supply its payload.
+			if (is_constant_encoding(expr)) {
+				continue;
+			}
 			n_t  size = TryExpr(rowgroup, column_descriptor, expr, footer, fls);
 			auto res  = std::make_unique<ExpressionResultT>();
 
@@ -1365,6 +1389,14 @@ void map_1t1_check(const rowgroup_pt& rowgroup, vector<up<ColumnDescriptorT>>& f
 	}
 }
 
+bool encoding_allowed(const Connection& fls, n_t idx, OperatorToken token) {
+	if (fls.is_forced_schema()) {
+		return fls.get_forced_schema()[idx] == token;
+	}
+	const auto& pool = fls.get_forced_schema_pool();
+	return !fls.is_forced_schema_pool() || std::find(pool.begin(), pool.end(), token) != pool.end();
+}
+
 // A numeric codec may merge signed zeros or change a NaN payload. Select a
 // byte-preserving representation before trying equality, RLE or dictionaries.
 template <typename T>
@@ -1374,25 +1406,22 @@ void select_float_encoding(const TypedCol<T>& col, ColumnDescriptorT& descriptor
 	constexpr auto constant =
 	    std::is_same_v<T, float> ? OperatorToken::EXP_CONSTANT_FLT : OperatorToken::EXP_CONSTANT_DBL;
 	const bool forced_constant = fls.is_forced_schema() && fls.get_forced_schema()[descriptor.idx] == constant;
-	if (!col.m_stats.requires_bitwise_encoding && !forced_constant) {
+	const bool bitwise_only    = col.m_stats.requires_bitwise_encoding || forced_constant;
+	if (!bitwise_only && !fls.is_forced_schema_pool()) {
 		return;
 	}
 
-	const auto allowed = [&](OperatorToken token) {
-		if (fls.is_forced_schema()) {
-			return fls.get_forced_schema()[descriptor.idx] == token;
-		}
-		const auto& pool = fls.get_forced_schema_pool();
-		return !fls.is_forced_schema_pool() || std::find(pool.begin(), pool.end(), token) != pool.end();
-	};
 	const auto& data = col.data;
-	if (allowed(constant) && !data.empty() &&
+	if (encoding_allowed(fls, descriptor.idx, constant) && !data.empty() &&
 	    std::memcmp(data.data(), data.data() + 1, (data.size() - 1) * sizeof(T)) == 0) {
 		// The constant decoder reads its payload from the descriptor's max field.
 		descriptor.max->binary_data.resize(sizeof(T));
 		std::memcpy(descriptor.max->binary_data.data(), data.data(), sizeof(T));
 		descriptor.encoding_rpn->operator_tokens.push_back(constant);
-	} else if (allowed(raw)) {
+	} else if (!bitwise_only) {
+		// Finite, nonconstant columns can still use the other candidates in the pool.
+		return;
+	} else if (encoding_allowed(fls, descriptor.idx, raw)) {
 		descriptor.encoding_rpn->operator_tokens.push_back(raw);
 	} else {
 		throw std::invalid_argument("Forced encoding cannot preserve floating-point bits for column " +
@@ -1404,6 +1433,11 @@ void rowgroup_check(const rowgroup_pt& rowgroup, RowgroupDescriptorT& footer, co
 	auto& column_descriptors = footer.m_column_descriptors;
 	const bool forced             = fls.is_forced_schema();
 	const bool pool               = fls.is_forced_schema_pool();
+	if (forced && fls.get_forced_schema().size() != column_descriptors.size()) {
+		throw std::invalid_argument("Forced schema requires one token per column");
+	}
+	const auto& candidates     = fls.get_forced_schema_pool();
+	const bool  pool_constants = pool && std::any_of(candidates.begin(), candidates.end(), is_constant_encoding);
 	if (!forced && !pool) {
 		init(column_descriptors);
 		gather_statistics(rowgroup, column_descriptors);
@@ -1414,12 +1448,25 @@ void rowgroup_check(const rowgroup_pt& rowgroup, RowgroupDescriptorT& footer, co
 			select_float_encoding(*std::get<up<flt_col_t>>(rowgroup[i]), descriptor, fls);
 		} else if (descriptor.data_type == DataType::DOUBLE) {
 			select_float_encoding(*std::get<up<dbl_col_t>>(rowgroup[i]), descriptor, fls);
+		} else if (forced ? is_constant_encoding(fls.get_forced_schema()[i]) : pool_constants) {
+			constant_visit(rowgroup[i], descriptor);
+			auto& tokens = descriptor.encoding_rpn->operator_tokens;
+			if (!tokens.empty() && encoding_allowed(fls, i, tokens.front())) {
+				visit(gather_statistics_visitor {descriptor}, rowgroup[i]);
+				continue;
+			}
+			tokens.clear();
 		}
 		if (IsDetermined(descriptor)) {
 			continue;
 		}
 		if (forced) {
-			descriptor.encoding_rpn->operator_tokens.push_back(fls.get_forced_schema()[i]);
+			const auto token = fls.get_forced_schema()[i];
+			if (is_constant_encoding(token)) {
+				throw std::invalid_argument("Forced constant does not match type or values of column " +
+				                            descriptor.name);
+			}
+			descriptor.encoding_rpn->operator_tokens.push_back(token);
 		} else if (!pool) {
 			constant_visit(rowgroup[i], descriptor);
 		}

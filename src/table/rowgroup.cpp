@@ -524,18 +524,14 @@ void cast(rowgroup_pt& rowgroup, ColumnDescriptorT& column_descriptor) {
 	}
 }
 
-void cast_check(rowgroup_pt& rowgroup, RowgroupDescriptorT& footer) {
-	const auto n_col = rowgroup.size();
-
-	// brute_force
-	for (n_t col_idx {0}; col_idx < n_col; col_idx++) {
-		auto& column_descriptor = footer.m_column_descriptors[col_idx];
-		cast(rowgroup, *column_descriptor);
+bool Rowgroup::Cast() {
+	bool changed = false;
+	for (auto& column : m_descriptor.m_column_descriptors) {
+		const auto original = column->data_type;
+		cast(internal_rowgroup, *column);
+		changed |= column->data_type != original;
 	}
-}
-
-void Rowgroup::Cast() {
-	cast_check(internal_rowgroup, m_descriptor);
+	return changed;
 }
 
 void Rowgroup::Init() {

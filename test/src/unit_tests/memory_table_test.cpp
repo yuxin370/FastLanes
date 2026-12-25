@@ -77,14 +77,28 @@ void check_string_roundtrip(const std::vector<std::string>&                    v
 	std::filesystem::remove(path);
 }
 
+std::filesystem::path float_path() {
+	return std::filesystem::temp_directory_path() /
+	       ("fls-float-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".fls");
+}
+
 template <typename T>
-void check_float_bits(const std::vector<T>& input, std::span<const fastlanes::n_t> groups, size_t workers) {
-	const auto name =
-	    std::filesystem::temp_directory_path() /
-	    ("fls-float-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".fls");
+void check_float_bits(const std::vector<T>&                              input,
+                      std::span<const fastlanes::n_t>                    groups,
+                      size_t                                             workers,
+                      bool                                               explicit_plan = false,
+                      const fastlanes::vector<fastlanes::OperatorToken>& pool          = {}) {
+	const auto                                   name = float_path();
 	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span(input)}}};
 	fastlanes::Connection                        writer, reader;
-	writer.read_memory(columns, groups).inline_footer().to_fls(name, workers);
+	if (!pool.empty()) {
+		writer.force_schema_pool(pool);
+	}
+	writer.read_memory(columns, groups).inline_footer();
+	if (explicit_plan) {
+		writer.spell();
+	}
+	writer.to_fls(name, workers);
 	auto table = reader.read_fls(name)->materialize();
 	std::filesystem::remove(name);
 	size_t offset = 0;
@@ -124,6 +138,125 @@ TEST(MemoryTable, FloatBitsRoundTrip) {
 
 TEST(MemoryTable, DoubleBitsRoundTrip) {
 	check_special_floats<double>();
+}
+
+template <typename T>
+void check_float_plans() {
+	using Token                   = fastlanes::OperatorToken;
+	constexpr bool       single   = std::is_same_v<T, float>;
+	constexpr auto       rle      = single ? Token::EXP_RLE_FLT_U16 : Token::EXP_RLE_DBL_U16;
+	constexpr auto       cross    = single ? Token::EXP_CROSS_RLE_FLT : Token::EXP_CROSS_RLE_DBL;
+	constexpr auto       constant = single ? Token::EXP_CONSTANT_FLT : Token::EXP_CONSTANT_DBL;
+	constexpr auto       raw      = single ? Token::EXP_UNCOMPRESSED_FLT : Token::EXP_UNCOMPRESSED_DBL;
+	const std::vector<T> zeros {T(1.5), T(0), -T(0), T(2.5)};
+	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span(zeros)}}};
+	const std::array<fastlanes::n_t, 2>          groups {2, 2};
+	for (bool explicit_plan : {false, true}) {
+		SCOPED_TRACE(explicit_plan);
+		check_float_bits<T>(zeros, {}, 1, explicit_plan);
+		for (auto token : {rle, cross}) {
+			const auto            path = float_path();
+			fastlanes::Connection writer;
+			writer.force_schema({token}).read_memory(columns).inline_footer();
+			EXPECT_THROW((explicit_plan ? writer.spell() : writer).to_fls(path), std::invalid_argument);
+			EXPECT_FALSE(std::filesystem::exists(path));
+		}
+		check_float_bits<T>({T(1.5), T(1.5)}, {}, 1, explicit_plan, {constant, raw});
+		check_float_bits<T>({T(1.5), T(2.5)}, {}, 1, explicit_plan, {constant, raw});
+		check_float_bits<T>({T(0), -T(0), T(1.5), T(2.5)}, groups, 2, explicit_plan, {constant, raw});
+	}
+	check_float_bits<T>({T(1.5), T(1.5), T(1.5), T(2.5)}, groups, 2, true, {constant, rle});
+
+	const auto                                   path = float_path();
+	const std::array<T, 4>                       mixed {T(1.5), T(1.5), T(1.5), T(2.5)};
+	const std::array<fastlanes::MemoryColumn, 1> other {{{"value", std::span(mixed)}}};
+	fastlanes::Connection                        writer;
+	writer.read_memory(other, groups).inline_footer().spell().force_schema_pool({constant});
+	EXPECT_THROW(writer.to_fls(path, 2), std::invalid_argument);
+	EXPECT_FALSE(std::filesystem::exists(path));
+	writer.force_schema_pool({raw}).spell().read_memory(columns).spell().force_schema({rle});
+	EXPECT_THROW(writer.to_fls(path), std::invalid_argument);
+	EXPECT_FALSE(std::filesystem::exists(path));
+	writer.force_schema({raw}).spell().force_schema_pool({constant});
+	EXPECT_THROW(writer.to_fls(path), std::invalid_argument);
+	EXPECT_FALSE(std::filesystem::exists(path));
+}
+
+TEST(MemoryTable, FloatPlanningAndConstantPool) {
+	check_float_plans<float>();
+}
+
+TEST(MemoryTable, DoublePlanningAndConstantPool) {
+	check_float_plans<double>();
+}
+
+TEST(MemoryTable, ReplanningRejectsIncompatiblePhysicalTypesBeforeWriting) {
+	using Token                                       = fastlanes::OperatorToken;
+	const auto                                   path = float_path();
+	const std::array<int16_t, 2>                 small {1, 2};
+	const std::array<fastlanes::MemoryColumn, 1> integers {{{"i", std::span(small)}}};
+	fastlanes::Connection                        writer;
+	writer.read_memory(integers).inline_footer().spell().force_schema({Token::EXP_UNCOMPRESSED_I16});
+	EXPECT_THROW(writer.to_fls(path), std::invalid_argument);
+	EXPECT_FALSE(std::filesystem::exists(path));
+
+	const std::array<double, 2>                  values {1.5, 1.5};
+	const std::array<fastlanes::MemoryColumn, 1> doubles {{{"d", std::span(values)}}};
+	writer.read_memory(doubles);
+	for (auto token : {Token::EXP_CONSTANT_FLT, Token::EXP_CONSTANT_I64}) {
+		writer.force_schema({token});
+		EXPECT_THROW(writer.to_fls(path), std::invalid_argument);
+		EXPECT_FALSE(std::filesystem::exists(path));
+	}
+	writer.force_schema({Token::EXP_CONSTANT_DBL}).spell().to_fls(path);
+	fastlanes::Connection reader;
+	auto                  table = reader.read_fls(path)->materialize();
+	std::filesystem::remove(path);
+	EXPECT_EQ(std::get<fastlanes::up<fastlanes::dbl_col_t>>(table->GetRowgroup(0).internal_rowgroup[0])->data[0], 1.5);
+}
+
+TEST(MemoryTable, ConstantPoolChecksEachColumnsTypeAndValues) {
+	using Token                                       = fastlanes::OperatorToken;
+	const auto                                   path = float_path();
+	const std::array<double, 2>                  values {1.5, 2.5};
+	const std::array<int64_t, 2>                 integers {7, 7};
+	const std::array<fastlanes::MemoryColumn, 2> columns {{{"d", std::span(values)}, {"i", std::span(integers)}}};
+	fastlanes::Connection                        writer, reader;
+	writer.force_schema_pool({Token::EXP_CONSTANT_I64, Token::EXP_CONSTANT_DBL, Token::EXP_UNCOMPRESSED_DBL})
+	    .read_memory(columns)
+	    .inline_footer()
+	    .spell()
+	    .to_fls(path);
+	auto table = reader.read_fls(path)->materialize();
+	std::filesystem::remove(path);
+	const auto& group = table->GetRowgroup(0).internal_rowgroup;
+	for (size_t i = 0; i < values.size(); ++i) {
+		EXPECT_EQ(std::get<fastlanes::up<fastlanes::dbl_col_t>>(group[0])->data[i], values[i]);
+		EXPECT_EQ(std::get<fastlanes::up<fastlanes::TypedCol<int64_t>>>(group[1])->data[i], integers[i]);
+	}
+}
+
+TEST(MemoryTable, RejectsMissingOrWrongSizeConstantPayload) {
+	const std::array<double, 1>                  values {1.5};
+	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span(values)}}};
+	fastlanes::Connection                        reader;
+	auto  table                       = fastlanes::make_table_descriptor(reader.read_memory(columns).get_table());
+	auto& group                       = *table->m_rowgroup_descriptors.front();
+	group.m_size                      = 0;
+	auto& col                         = *group.m_column_descriptors.front();
+	col.encoding_rpn->operator_tokens = {fastlanes::OperatorToken::EXP_CONSTANT_DBL};
+	const fastlanes::ReadSource empty {std::span<const std::byte> {}};
+	const auto                  check = [&] {
+        const auto  descriptor = fastlanes::TableDescriptorHandle::FromNative(*table);
+        const auto& rowgroup   = *descriptor->m_rowgroup_descriptors()->Get(0);
+        EXPECT_THROW(fastlanes::RowgroupReader(empty, rowgroup, reader), std::runtime_error);
+	};
+	col.max->binary_data.resize(sizeof(float));
+	check();
+	col.max->binary_data.clear();
+	check();
+	col.max.reset();
+	check();
 }
 
 TEST(MemoryTable, SignedZeroColumnsAreDistinctAndUnsafeForcedEncodingsFailBeforeWriting) {

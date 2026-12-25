@@ -30,6 +30,7 @@
 #include <memory> // for std::make_unique, unique_ptr
 #include <optional>
 #include <stdexcept> // for std::runtime_error
+#include <utility>
 
 namespace fastlanes {
 
@@ -41,16 +42,19 @@ Connection::Connection(const Config& config) {
 	m_config = make_unique<Config>(config);
 }
 
-Connection& Connection::read_csv(const path& dir_path) {
-	m_table = CsvReader::Read(dir_path, *this);
-
+Connection& Connection::replace_table(up<Table> table) {
+	m_table       = std::move(table);
+	m_preparation = Preparation::Unprepared;
+	m_table_descriptor.reset();
 	return *this;
 }
 
-Connection& Connection::read_json(const path& dir_path) {
-	m_table = JsonReader::Read(dir_path, *this);
+Connection& Connection::read_csv(const path& dir_path) {
+	return replace_table(CsvReader::Read(dir_path, *this));
+}
 
-	return *this;
+Connection& Connection::read_json(const path& dir_path) {
+	return replace_table(JsonReader::Read(dir_path, *this));
 }
 
 up<TableReader> Connection::read_fls(const path& file_path) {
@@ -64,27 +68,18 @@ up<TableReader> Connection::read_fls(ReadSource source, std::optional<ReadSource
 	return make_unique<TableReader>(source, *this, external_descriptor);
 }
 
-void prepare_rowgroup(Rowgroup& rowgroup, const Config& config) {
+bool prepare_rowgroup(Rowgroup& rowgroup, const Config& config) {
 	// init
 	rowgroup.Init();
 
 	rowgroup.Finalize();
 	rowgroup.GetStatistics();
 
-	// Only cast if schema wasn’t forced
-	const bool shouldCast = !config.is_forced_schema && !config.is_forced_schema_pool;
-	if (shouldCast) {
-		rowgroup.Cast();
-	}
+	const bool cast = !config.is_forced_schema && !config.is_forced_schema_pool && rowgroup.Cast();
 
 	// Populate bimap after Cast, so it reflects the final (possibly cast) column types
 	rowgroup.PopulateBiMap();
-}
-
-void Connection::prepare_table() const {
-	for (auto& rowgroup : m_table->m_rowgroups) {
-		prepare_rowgroup(*rowgroup, *m_config);
-	}
+	return cast;
 }
 
 void Connection::write_footer(const path& file_path) const {
@@ -103,11 +98,23 @@ up<Connection> connect() {
 
 Connection& Connection::spell() {
 	if (m_table == nullptr) {
-		/**/
 		throw std::runtime_error("Data is not loaded.");
 	}
 
-	m_table_descriptor = Wizard::Spell(*this);
+	// Finalization and frequency counting modify the table. Replanning must not repeat them.
+	if (m_preparation == Preparation::Unprepared) {
+		bool cast = false;
+		for (auto& rowgroup : m_table->m_rowgroups) {
+			cast |= prepare_rowgroup(*rowgroup, *m_config);
+		}
+		m_preparation = cast ? Preparation::Cast : Preparation::Ready;
+	} else if (m_preparation == Preparation::Cast && (is_forced_schema() || is_forced_schema_pool())) {
+		throw std::invalid_argument("Reload the input before forcing an encoding after automatic type conversion");
+	}
+	// A completed write adds file-specific segment offsets and operands to the plan.
+	if (!m_table_descriptor || m_table_descriptor->m_table_binary_size != 0) {
+		m_table_descriptor = Wizard::Spell(*this);
+	}
 
 	return *this;
 }
@@ -124,18 +131,7 @@ Connection& Connection::to_fls(const path& file_path, n_t worker_count) {
 		throw std::runtime_error("Fastlanes file already exists at: " + file_path.string());
 	}
 
-	// check if data is loaded into memory
-	if (m_table == nullptr) {
-		throw std::runtime_error("data is not loaded.");
-	}
-
-	prepare_table();
-
-	//  make a rowgroup-get_descriptor if there is no rowgroup-get_descriptor .
-	if (m_table_descriptor == nullptr) {
-		spell();
-	}
-
+	spell();
 	FileHeader::Write(*this, file_path);
 
 	// encode
@@ -168,10 +164,7 @@ Status Connection::verify_fls(const ReadSource& source) {
 }
 
 Connection& Connection::reset() {
-	m_table_descriptor.reset();
-	m_table.reset();
-
-	return *this;
+	return replace_table(nullptr);
 }
 
 Connection& Connection::project(const vector<idx_t>& idxs) {
@@ -179,9 +172,7 @@ Connection& Connection::project(const vector<idx_t>& idxs) {
 		throw std::runtime_error("Data is not loaded.");
 	}
 
-	m_table = m_table->Project(idxs);
-
-	return *this;
+	return replace_table(m_table->Project(idxs));
 }
 
 bool Connection::is_forced_schema_pool() const {
@@ -198,6 +189,9 @@ const vector<OperatorToken>& Connection::get_forced_schema_pool() const {
 }
 
 Connection& Connection::force_schema_pool(const vector<OperatorToken>& operator_token) {
+	m_table_descriptor.reset();
+	// A new pool replaces any per-column override, which otherwise takes precedence.
+	m_config->is_forced_schema      = false;
 	m_config->is_forced_schema_pool = true;
 
 	m_config->forced_schema_pool = operator_token;
@@ -206,6 +200,7 @@ Connection& Connection::force_schema_pool(const vector<OperatorToken>& operator_
 }
 
 Connection& Connection::force_schema(const vector<OperatorToken>& operator_token) {
+	m_table_descriptor.reset();
 	m_config->is_forced_schema = true;
 
 	m_config->forced_schema = operator_token;
@@ -224,6 +219,7 @@ Connection& Connection::set_n_vectors_per_rowgroup(n_t n_vector_per_rowgroup) {
 }
 
 Connection& Connection::set_sample_size(n_t n_vecs) {
+	m_table_descriptor.reset();
 	m_config->sample_size = n_vecs;
 	return *this;
 }

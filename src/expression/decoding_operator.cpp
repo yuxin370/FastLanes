@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
 
 namespace fastlanes {
 /*--------------------------------------------------------------------------------------------------------------------*\
@@ -95,8 +96,12 @@ template struct dec_uncompressed_opr<str_pt>;
 \*--------------------------------------------------------------------------------------------------------------------*/
 template <typename PT>
 dec_constant_opr<PT>::dec_constant_opr(const ColumnView& column_view) {
-	FLS_ASSERT_E(column_view.column_descriptor.max()->binary_data()->size(), sizeof(PT));
-	value = *reinterpret_cast<const PT*>(column_view.column_descriptor.max()->binary_data()->data());
+	const auto* max  = column_view.column_descriptor.max();
+	const auto* data = max ? max->binary_data() : nullptr;
+	if (!data || data->size() != sizeof(PT)) {
+		throw std::runtime_error("Missing or invalid fixed-width constant payload");
+	}
+	std::memcpy(&value, data->data(), sizeof(PT));
 }
 
 dec_constant_str_opr::dec_constant_str_opr(const ColumnView& column_view) {

@@ -312,9 +312,7 @@ Connection& Connection::read_memory(std::span<const MemoryColumn> columns, std::
 			add_rowgroup(std::min(rowgroup_capacity, static_cast<n_t>(n_rows - offset)));
 		}
 	}
-	m_table_descriptor.reset();
-	m_table = std::move(loaded);
-	return *this;
+	return replace_table(std::move(loaded));
 }
 
 } // namespace fastlanes
