@@ -24,6 +24,7 @@ TEST(WorksetSelectedVectors, BuildsExplicitCompactChunks) {
 	const std::vector<uint32_t> selected_vectors {0, 8};
 	fastlanes::gpu::runtime::append_column_to_workset(workset,
 	                                                  column,
+	                                                  12U * vec_values,
 	                                                  cfg,
 	                                                  /*materialize_expr_index=*/11,
 	                                                  arena,
@@ -69,6 +70,7 @@ TEST(WorksetSelectedVectors, RejectsTailChunkOverrun) {
 	const std::vector<uint32_t> selected_vectors {2};
 	EXPECT_THROW(fastlanes::gpu::runtime::append_column_to_workset(workset,
 	                                                               column,
+	                                                               3U * vec_values,
 	                                                               cfg,
 	                                                               /*materialize_expr_index=*/0,
 	                                                               arena,
@@ -95,6 +97,7 @@ TEST(WorksetSelectedVectors, BuildsFullDecodeChunksForMultiVectorUnpack) {
 
 	fastlanes::gpu::runtime::append_column_to_workset(workset,
 	                                                  column,
+	                                                  12U * vec_values,
 	                                                  cfg,
 	                                                  /*materialize_expr_index=*/5,
 	                                                  arena,
@@ -130,6 +133,7 @@ TEST(WorksetSelectedVectors, BuildsFullDecodeScalarTailForMultiVectorUnpack) {
 
 	fastlanes::gpu::runtime::append_column_to_workset(workset,
 	                                                  column,
+	                                                  10U * vec_values,
 	                                                  cfg,
 	                                                  /*materialize_expr_index=*/5,
 	                                                  arena,
@@ -152,6 +156,85 @@ TEST(WorksetSelectedVectors, BuildsFullDecodeScalarTailForMultiVectorUnpack) {
 	EXPECT_EQ(batch.scalar_tail_work_items[1].vector_index, 9U);
 	EXPECT_EQ(batch.scalar_tail_work_items[1].output_vector_index, 9U);
 	EXPECT_EQ(fastlanes::gpu::runtime::count_work_items(workset), 4U);
+}
+
+namespace {
+fastlanes::gpu::execution::Rowgroup constant_group(size_t values, int16_t sentinel) {
+	using namespace fastlanes::gpu;
+	execution::Rowgroup group;
+	group.n_vecs   = (values + 1023) / 1024;
+	group.n_values = group.n_tuples = values;
+	group.columns.resize(1);
+	group.columns[0].host = codec::host::CONSTANTColumn<int16_t> {values, sentinel};
+	return group;
+}
+} // namespace
+
+TEST(DecodeContext, RejectsEmptySelectionsAndInconsistentPhysicalLengths) {
+	using namespace fastlanes::gpu;
+	auto first = constant_group(1024, -17);
+	auto last  = constant_group(1024, 29);
+	const std::vector<uint32_t> empty;
+	const RowgroupRequest head[] {{first, 0, {}, &empty}, {last, 1}};
+	const RowgroupRequest tail[] {{first}, {last, 1, {}, &empty}};
+	DecodeContext context;
+	EXPECT_THROW((void)context.decode_async(head), std::invalid_argument);
+	EXPECT_THROW((void)context.decode_async(tail), std::invalid_argument);
+	EXPECT_THROW((void)context.decode_async(std::span(head, 1)), std::invalid_argument);
+
+	auto malformed = constant_group(1025, 11);
+	const RowgroupRequest requests[] {{malformed}, {last, 1}};
+	EXPECT_THROW((void)context.decode_async(requests), std::invalid_argument);
+	malformed.n_values = 2048; // The physical column still has only 1025 values.
+	EXPECT_THROW((void)context.decode_async(requests), std::invalid_argument);
+	malformed = constant_group(2048, 11);
+	malformed.n_vecs = 1;
+	EXPECT_THROW((void)context.decode_async(requests), std::invalid_argument);
+	malformed.n_vecs = 2;
+	for (size_t count : {0U, 1024U, 2049U}) {
+		malformed.n_tuples = count;
+		EXPECT_THROW((void)context.decode_async(requests), std::invalid_argument);
+	}
+}
+
+TEST(DecodeContext, PaddedTailAndSelectedChunksPreserveAdjacentOutputs) {
+	using namespace fastlanes::gpu;
+	if (int count = 0; cudaGetDeviceCount(&count) != cudaSuccess || count == 0) {
+		GTEST_SKIP() << "CUDA device unavailable";
+	}
+	auto first = constant_group(2048, -17);
+	first.n_tuples = 1025;
+	auto middle = constant_group(5 * 1024, 11);
+	auto last = constant_group(5 * 1024, 29);
+	const std::vector<uint32_t> selected {1};
+	const RowgroupRequest requests[] {{first}, {middle, 1, {}, &selected}, {last, 2}};
+	DecodeContext context;
+	EXPECT_THROW((void)context.decode_async(requests, DecodeOptions {3}), std::invalid_argument);
+	for (unsigned width : {1U, 2U, 4U}) {
+		SCOPED_TRACE(width);
+		auto batch = context.decode_async(requests, DecodeOptions {width});
+		const auto columns = batch.i16();
+		ASSERT_EQ(columns.size(), 3U);
+		const size_t lengths[] {first.n_values, width * 1024U, last.n_values};
+		const int16_t expected[] {-17, 11, 29};
+		std::array<std::vector<int16_t>, 3> outputs;
+		for (size_t i = 0; i < columns.size(); ++i) {
+			EXPECT_EQ(columns[i].index, i);
+			if (i > 0) {
+				EXPECT_GE(reinterpret_cast<uintptr_t>(columns[i].data),
+				          reinterpret_cast<uintptr_t>(columns[i - 1].data) + lengths[i - 1] * sizeof(int16_t));
+			}
+			outputs[i].resize(lengths[i]);
+			ASSERT_EQ(cudaMemcpyAsync(outputs[i].data(), columns[i].data, lengths[i] * sizeof(int16_t),
+			                          cudaMemcpyDeviceToHost, batch.stream()), cudaSuccess);
+		}
+		ASSERT_EQ(cudaStreamSynchronize(batch.stream()), cudaSuccess);
+		batch.release_after_wait();
+		for (size_t i = 0; i < outputs.size(); ++i) {
+			EXPECT_TRUE(std::all_of(outputs[i].begin(), outputs[i].end(), [&](int16_t v) { return v == expected[i]; }))
+			    << "column " << i;
+		}
+	}
 }
 
 TEST(DecodeContext, BatchRetainsStreamAndBuffersUntilRelease) {

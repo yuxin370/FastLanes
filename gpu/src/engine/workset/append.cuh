@@ -270,6 +270,7 @@ inline void append_expressions(ExecutionWorkset&                          workse
 
 inline void append_column_to_workset(ExecutionWorkset&              workset,
                                      const fastlanes::gpu::execution::Column& column,
+                                     const size_t                   rowgroup_n_values,
                                      const ExecutionConfig&         cfg,
                                      const size_t                   materialize_expr_index,
                                      fastlanes::gpu::memory::DeviceArena&     active_chunk_arena,
@@ -294,6 +295,9 @@ inline void append_column_to_workset(ExecutionWorkset&              workset,
 		    using T             = typename fastlanes::gpu::execution::ColumnKindTraits<HostColT>::value_type;
 		    constexpr auto plan = fastlanes::gpu::execution::detail::plan_for_host_col<HostColT>();
 		    if constexpr (fastlanes::gpu::execution::is_supported_type_v<T>) {
+			    if (host_col.get_n_values() != rowgroup_n_values) {
+				    throw std::invalid_argument("GPU column length does not match the physical rowgroup length");
+			    }
 			    const uint32_t effective_vector_width =
 			        selected_vectors != nullptr ? selected_vector_width : std::max(1U, cfg.unpack_n_vectors);
 			    const size_t output_vector_width =
@@ -349,6 +353,7 @@ inline void append_rowgroup_columns(ExecutionWorkset&                workset,
 		const size_t materialize_expr_index = use_global_expr_index ? (expr_index_base + active_expr_count - 1U) : i;
 		append_column_to_workset(workset,
 		                         column,
+		                         rowgroup.n_values,
 		                         cfg,
 		                         materialize_expr_index,
 		                         *active_chunk_arena,
@@ -395,6 +400,7 @@ inline void append_rowgroup_columns_selected_vectors(ExecutionWorkset&          
 		const uint32_t selected_vector_width  = std::max(1U, cfg.unpack_n_vectors);
 		append_column_to_workset(workset,
 		                         column,
+		                         rowgroup.n_values,
 		                         cfg,
 		                         materialize_expr_index,
 		                         *active_chunk_arena,

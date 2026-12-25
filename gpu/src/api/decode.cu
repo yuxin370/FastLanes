@@ -1,11 +1,13 @@
 #include "cuda/launch/launch.cuh"
 #include "engine/materialization/metadata.cuh"
 #include "engine/operators/rowgroup.cuh"
+#include "engine/unpack_dispatch.cuh"
 #include "engine/workset/append.cuh"
 #include "engine/workset/upload.cuh"
 #include "fls/gpu/decode.hpp"
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <stdexcept>
 
 namespace fastlanes::gpu {
@@ -79,6 +81,7 @@ struct DecodedBatch::State {
             }
             runtime::append_column_to_workset(workset,
                                               column,
+                                              rowgroup.n_values,
                                               cfg,
                                               request.output_base + index,
                                               arena,
@@ -144,8 +147,8 @@ DecodedBatch DecodeContext::decode_async(std::span<const RowgroupRequest> reques
 	if (state_.use_count() != 1) {
 		throw std::logic_error("Previous GPU decode batch is still in use");
 	}
-	if (requests.empty() || options.unpack_n_vectors == 0) {
-		throw std::invalid_argument("GPU decode needs input and a nonzero unpack width");
+	if (requests.empty()) {
+		throw std::invalid_argument("GPU decode needs input");
 	}
 	using Clock                            = std::chrono::steady_clock;
 	const auto                     begin   = Clock::now();
@@ -154,10 +157,26 @@ DecodedBatch DecodeContext::decode_async(std::span<const RowgroupRequest> reques
 	runtime::ExecutionWorksetGuard guard(workset);
 	execution::ExecutionConfig     cfg;
 	cfg.unpack_n_vectors                   = options.unpack_n_vectors;
+	runtime::validate_unpack_config(cfg);
 	workset.outputs.minimum_capacity_bytes = options.minimum_output_bytes;
 	size_t columns = 0, scatters = 0;
 	for (const auto& request : requests) {
-		columns += request.rowgroup.columns.size();
+		// Kernels write complete physical vectors, including the padded logical tail.
+		const auto& group = request.rowgroup;
+		constexpr size_t width = codec::consts::VALUES_PER_VECTOR;
+		if (group.n_values % width != 0 || group.n_vecs != group.n_values / width ||
+		    group.n_tuples == 0 || group.n_tuples > group.n_values || group.n_values - group.n_tuples >= width) {
+			throw std::invalid_argument("GPU rowgroup needs complete physical vectors matching its logical tuple count");
+		}
+		if (request.vectors && request.vectors->empty()) {
+			throw std::invalid_argument("GPU vector selection cannot be empty");
+		}
+		constexpr auto max_vectors = std::numeric_limits<uint32_t>::max();
+		if (group.n_vecs > max_vectors ||
+		    (request.vectors && request.vectors->size() > max_vectors / cfg.unpack_n_vectors)) {
+			throw std::overflow_error("GPU vector index exceeds the work item capacity");
+		}
+		columns += group.columns.size();
 		if (request.rowgroup.packed_device_payload) {
 			scatters += request.rowgroup.packed_device_payload->ranges.size();
 		}

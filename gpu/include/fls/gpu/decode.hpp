@@ -20,12 +20,16 @@ void compact_selected_vectors(execution::Rowgroup& rowgroup, const std::vector<u
 void resolve_dependencies(execution::Rowgroup& rowgroup);
 
 struct RowgroupRequest {
+	// Each decoded column has n_values = n_vecs * 1024 physical values.
+	// n_tuples counts logical rows, with padding only in the final vector.
 	const execution::Rowgroup& rowgroup;
 	size_t                     output_base = 0;
 	// Empty selects all columns. Output indices retain the original physical
 	// column numbers. An alias uses the output of its source column.
 	std::span<const uint8_t>     columns {};
-	const std::vector<uint32_t>* vectors = nullptr; // null selects the whole rowgroup
+	// Null selects the whole rowgroup. A non-null list must contain at least
+	// one start index, each covering unpack_n_vectors complete vectors.
+	const std::vector<uint32_t>* vectors = nullptr;
 };
 
 struct DecodeOptions {
