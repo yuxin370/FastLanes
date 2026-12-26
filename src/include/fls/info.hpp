@@ -102,7 +102,7 @@ public:
 
 private:
 	static constexpr auto lib_name        = string_view("FastLanes");
-	static constexpr auto current_version = string_view("0.1.4"); // smart entry point
+	static constexpr auto current_version = string_view("0.1.5"); // SDK version, independent of the file version
 };
 
 } // namespace fastlanes

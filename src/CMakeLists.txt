@@ -85,6 +85,7 @@ if (FLS_BUILD_SHARED_LIBS)
             connection.cpp
             ${FASTLANES_OBJECT_FILES}
     )
+    set_target_properties(FastLanes PROPERTIES SOVERSION 1)
 else ()
     add_library(FastLanes STATIC
             connection.cpp
@@ -128,7 +129,7 @@ if (FLS_ENABLE_INSTALL)
             TARGETS FastLanes fls_headers
             EXPORT FLSTargets
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}   # .a / import-libs
-            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}   # .so / .dylib
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} NAMELINK_SKIP
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}   # Windows .dll / executables
             INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     )

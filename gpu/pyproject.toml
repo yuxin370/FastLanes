@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.11.3,<0.12", "pyfastlanes==0.1.4.dev1"]
+requires = ["scikit-build-core>=0.11.3,<0.12", "pyfastlanes==0.1.5.dev1"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -15,14 +15,14 @@ cmake.define.CMAKE_INSTALL_LIBDIR = "pyfastlanes/lib"
 cmake.define.CMAKE_INSTALL_INCLUDEDIR = "pyfastlanes/include"
 cmake.define.CMAKE_CUDA_ARCHITECTURES = "80;89-real;90-real;120-real"
 sdist.exclude = ["tests/"]
-metadata.version = { provider = "scikit_build_core.metadata.template", result = "0.1.4.dev1+cu128" }
+metadata.version = { provider = "scikit_build_core.metadata.template", result = "0.1.5.dev1+cu128" }
 metadata.dependencies = { provider = "scikit_build_core.metadata.template", result = [
-    "pyfastlanes==0.1.4.dev1", "nvidia-cuda-runtime-cu12==12.8.90"
+    "pyfastlanes==0.1.5.dev1", "nvidia-cuda-runtime-cu12==12.8.90"
 ] }
 
 [[tool.scikit-build.overrides]]
 if.env.FLS_CUDA_VARIANT = "^cu130$"
-metadata.version = { provider = "scikit_build_core.metadata.template", result = "0.1.4.dev1+cu130" }
+metadata.version = { provider = "scikit_build_core.metadata.template", result = "0.1.5.dev1+cu130" }
 metadata.dependencies = { provider = "scikit_build_core.metadata.template", result = [
-    "pyfastlanes==0.1.4.dev1", "nvidia-cuda-runtime==13.0.96.*"
+    "pyfastlanes==0.1.5.dev1", "nvidia-cuda-runtime==13.0.96.*"
 ] }

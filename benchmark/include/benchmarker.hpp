@@ -59,20 +59,6 @@ public:
 		con1.to_fls(thread_specific_fls_file_path);
 	}
 	// Method to write a table's data to a thread-specific FLS directory
-	void Write(const string_view file_path, const path& thread_specific_fls_dir_path, const vector<idx_t>& idxs) const {
-		const path dir_path = fastlanes_repo_data_path / string(file_path);
-
-		// Ensure the thread-specific directory exists
-		create_directories(thread_specific_fls_dir_path);
-
-		// Original rowgroup
-		Connection con1;
-		// Original rowgroup
-		const auto thread_specific_fls_file_path = thread_specific_fls_dir_path / "data.fls";
-		con1.reset().read_csv(dir_path).project(idxs);
-		con1.to_fls(thread_specific_fls_file_path);
-	}
-	// Method to write a table's data to a thread-specific FLS directory
 	void Write(const string_view file_path, const path& thread_specific_fls_dir_path, n_t sample_size) const {
 		const path dir_path = fastlanes_repo_data_path / string(file_path);
 

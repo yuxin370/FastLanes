@@ -20,16 +20,7 @@ n_t Table::get_n_rowgroups() const {
 	return m_rowgroups.size();
 }
 
-up<Table> Table::Project(const vector<idx_t>& idxs) {
-	auto result_table_up = make_unique<Table>(m_connection);
-	for (const auto& rowgroup : m_rowgroups) {
-		result_table_up->m_rowgroups.push_back(rowgroup->Project(idxs, m_connection));
-	}
-
-	return result_table_up;
-}
-
-Rowgroup& Table::GetRowgroup(const n_t idx) const {
+Rowgroup& Table::GetRowgroup(const n_t idx) {
 	return *m_rowgroups[idx];
 }
 

@@ -49,6 +49,8 @@ public:
 	void Append(const Buf& buf);
 	// Append
 	void Append(const char* pointer, n_t size);
+	// Finish buffered writes while a close error can still be reported.
+	void CloseOutput();
 	//
 	void ReadRange(Buf& buf, n_t offset, n_t size);
 	//

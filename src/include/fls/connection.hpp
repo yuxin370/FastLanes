@@ -85,7 +85,7 @@ public:
 	/// Prepare the loaded table and select encodings, as to_fls does implicitly.
 	/// After automatic type narrowing, reload the input to force a different schema or pool.
 	Connection& spell();
-	///!
+	/// Creates new outputs only, including any external table_descriptor.fbb and verbose JSON.
 	Connection& to_fls(const path& dir_path);
 	/// Encode with up to worker_count workers for this write. Zero is invalid.
 	Connection& to_fls(const path& dir_path, n_t worker_count);
@@ -98,14 +98,12 @@ public:
 	 */
 	Connection& reset();
 	///!
-	Connection& project(const vector<idx_t>& idxs);
-	///!
 	[[nodiscard]] bool is_forced_schema_pool() const;
 	///!
 	[[nodiscard]] bool is_forced_schema() const;
 	//
 	[[nodiscard]] const vector<OperatorToken>& get_forced_schema_pool() const;
-	//
+	/// Choose among standalone encodings compatible with each column in each rowgroup.
 	Connection& force_schema_pool(const vector<OperatorToken>& operator_token);
 	// API:
 	// If the specified sample size exceeds the row group size, it is capped at the row group size.
@@ -122,14 +120,15 @@ public:
 	Connection& enable_verbose();
 	//
 	[[nodiscard]] n_t get_sample_size() const;
-	//
+	/// Require one compatible encoding per column. Invalid assignments fail during planning.
 	Connection& force_schema(const vector<OperatorToken>& operator_token);
 	//
 	[[nodiscard]] const vector<OperatorToken>& get_forced_schema() const;
 	//
 	Connection& set_n_vectors_per_rowgroup(n_t n_vector_per_rowgroup);
-	///!
-	[[nodiscard]] Table& get_table() const;
+	/// Inspect the copied input. Select and order columns before read_memory().
+	/// Reload to change values. Reloading or resetting invalidates the view.
+	[[nodiscard]] InputTableView get_table() const;
 	//
 	[[nodiscard]] fls_bool is_footer_inlined() const;
 	//

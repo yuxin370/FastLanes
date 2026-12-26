@@ -25,11 +25,14 @@
 #include "fls/table/rowgroup.hpp"      // for Rowgroup
 #include "fls/table/table.hpp"         // for Table
 #include "fls/wizard/wizard.hpp"       // for Wizard
+#include <cerrno>
 #include <cstdint>                     // for uint64_t
+#include <cstdio>
 #include <filesystem>
 #include <memory> // for std::make_unique, unique_ptr
 #include <optional>
 #include <stdexcept> // for std::runtime_error
+#include <system_error>
 #include <utility>
 
 namespace fastlanes {
@@ -132,19 +135,48 @@ Connection& Connection::to_fls(const path& file_path, n_t worker_count) {
 	}
 
 	spell();
-	FileHeader::Write(*this, file_path);
-
-	// encode
-	Encoder::encode(*this, file_path, worker_count);
-
-	if (m_config->enable_verbose) {
-		fs::path json_file = file_path;
-		json_file += ".json";
-		JSON::write(*this, json_file, *m_table_descriptor);
+	// Claim each output exclusively before writing. Never remove a pre-existing
+	// file (including a descriptor belonging to another table) on failure.
+	vector<path> created;
+	const auto   create = [&](const path& output) {
+        created.push_back(output);
+#if defined(_WIN32)
+		auto* file = _wfopen(output.c_str(), L"wbx");
+#else
+		auto* file = std::fopen(output.c_str(), "wbx");
+#endif
+		if (!file) {
+			const int error = errno;
+			created.pop_back();
+			throw std::system_error(error, std::generic_category(), output.string());
+		}
+		if (std::fclose(file) != 0) {
+			throw std::system_error(errno, std::generic_category(), output.string());
+		}
+	};
+	try {
+		create(file_path);
+		FileHeader::Write(*this, file_path);
+		Encoder::encode(*this, file_path, worker_count);
+		if (m_config->enable_verbose) {
+			auto json_file = file_path;
+			json_file += ".json";
+			create(json_file);
+			JSON::write(*this, json_file, *m_table_descriptor);
+		}
+		if (!is_footer_inlined()) {
+			create(file_path.parent_path() / FlatBuffers::FOOTER_NAME);
+		}
+		write_footer(file_path);
+	} catch (...) {
+		// Encoding appends operands and offsets even when the write is incomplete.
+		m_table_descriptor.reset();
+		std::error_code ec;
+		for (const auto& output : created) {
+			fs::remove(output, ec);
+		}
+		throw;
 	}
-
-	// write the footer
-	write_footer(file_path);
 
 	return *this;
 }
@@ -165,14 +197,6 @@ Status Connection::verify_fls(const ReadSource& source) {
 
 Connection& Connection::reset() {
 	return replace_table(nullptr);
-}
-
-Connection& Connection::project(const vector<idx_t>& idxs) {
-	if (m_table == nullptr) {
-		throw std::runtime_error("Data is not loaded.");
-	}
-
-	return replace_table(m_table->Project(idxs));
 }
 
 bool Connection::is_forced_schema_pool() const {
@@ -234,9 +258,11 @@ n_t Connection::get_sample_size() const {
 	return m_config->sample_size;
 }
 
-Table& Connection::get_table() const {
-	//
-	return *m_table;
+InputTableView Connection::get_table() const {
+	if (!m_table) {
+		throw std::runtime_error("Data is not loaded.");
+	}
+	return InputTableView(*m_table);
 }
 
 fls_bool Connection::is_footer_inlined() const {

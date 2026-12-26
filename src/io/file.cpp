@@ -13,6 +13,7 @@
 #include <limits>
 #include <mutex>
 #include <span>
+#include <utility>
 #if !defined(_WIN32)
 #include <cerrno>
 #endif
@@ -24,7 +25,6 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
-#include <utility>
 #endif
 #include <cstddef>
 #include <cstdint> // for int64_t
@@ -439,9 +439,15 @@ File::File(const path& path) // NOLINT
 
 File::~File() {
 	close_read_handle();
+}
 
-	if (m_of_stream != nullptr) {
-		FileSystem::close(*m_of_stream);
+void File::CloseOutput() {
+	if (m_of_stream) {
+		auto stream = std::move(m_of_stream);
+		stream->close();
+		if (!*stream) {
+			throw std::runtime_error("close failed: " + m_path.string());
+		}
 	}
 }
 
@@ -679,6 +685,9 @@ void File::write(const path& dir_path, const string& dump) {
 	file << dump;
 
 	FileSystem::close(file);
+	if (!file) {
+		throw std::runtime_error("write failed: " + dir_path.string());
+	}
 }
 
 void File::append(const path& dir_path, const string& dump) {

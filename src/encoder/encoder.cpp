@@ -167,6 +167,7 @@ void Encoder::encode(const Connection& connection, const path& file_path, n_t wo
 			payload.Reset();
 		}
 	}
+	std::get<up<File>>(output)->CloseOutput();
 	descriptor.m_table_binary_size = offset;
 }
 } // namespace fastlanes

@@ -9,6 +9,7 @@
 #include "fls/encoder/materializer.hpp"
 #include "fls/file/file_footer.hpp"
 #include "fls/file/file_header.hpp"
+#include "fls/flatbuffers/flatbuffers.hpp"
 #include "fls/footer/table_descriptor.hpp"
 #include "fls/footer/table_descriptor_generated.h"
 #include "fls/io/file.hpp"
@@ -25,8 +26,6 @@
 #include <variant>
 
 namespace fastlanes {
-
-constexpr static auto const* TABLE_DESCRIPTOR_FILE_NAME {"table_descriptor.fbb"};
 
 up<RowgroupReader> TableReader::get_rowgroup_reader(const n_t rowgroup_idx) const {
 	const auto* groups = m_table_descriptor_handle->Get()->m_rowgroup_descriptors();
@@ -92,7 +91,7 @@ TableReader::TableReader(const path& file_path, Connection& connection)
     : m_connection(connection)
     , m_input(file_path) {
 	File file(file_path);
-	File external(file_path.parent_path() / TABLE_DESCRIPTOR_FILE_NAME);
+	File external(file_path.parent_path() / FlatBuffers::FOOTER_NAME);
 	load_descriptor(file, ReadSource(external));
 }
 
