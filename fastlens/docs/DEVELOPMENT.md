@@ -35,7 +35,7 @@ python -m pip install -r requirements.txt
 ## Install the FastLanes SDK
 
 Use the FastLanes integration checkout with GPU support. FastLens requires
-the `core` and `gpu` components of FLS 0.1.4. Build both projects with the
+the `core` and `gpu` components of FLS 0.1.5. Build both projects with the
 same CUDA toolkit and architecture. This example uses sibling repositories
 and targets an H100.
 
@@ -51,7 +51,7 @@ cmake --install ../build-sdk
 ```
 
 The CPU and GPU wheels also install these CMake targets in a shared
-`pyfastlanes` prefix. Only the GPU wheel supplies `libFlsGpu.so`. Both
+`pyfastlanes` prefix. Only the GPU wheel supplies `libFlsGpu.so.1`. Both
 repositories link to that library for their device and pinned memory pools.
 When using the installed wheels for a native build, set the prefix with
 
@@ -92,11 +92,11 @@ export CUDACXX="$CUDA_HOME/bin/nvcc" CUDAHOSTCXX=/usr/bin/g++
 variant="$WHEELS/$FLS_CUDA_VARIANT"
 mkdir -p "$variant"
 python -m pip wheel --no-deps --no-build-isolation -w "$WHEELS" ../FastLanes
-python -m pip install --no-index --find-links "$WHEELS" pyfastlanes==0.1.4.dev1
+python -m pip install --no-index --find-links "$WHEELS" pyfastlanes==0.1.5.dev1
 export CMAKE_ARGS="-DCUDAToolkit_ROOT=$CUDA_HOME"
 python -m pip wheel --no-deps --no-build-isolation -w "$variant" ../FastLanes/gpu
 python -m pip install --no-index --find-links "$WHEELS" --find-links "$variant" \
-  "pyfastlanes-gpu==0.1.4.dev1+$FLS_CUDA_VARIANT"
+  "pyfastlanes-gpu==0.1.5.dev1+$FLS_CUDA_VARIANT"
 python -m pip wheel --no-deps --no-build-isolation -w "$variant" .
 ```
 

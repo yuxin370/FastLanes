@@ -24,7 +24,7 @@ if (@FASTLENS_WITH_JPEG_DCT@ AND NOT TARGET JPEG::JPEG)
     endif ()
 endif ()
 
-find_dependency(FLS 0.1.4 EXACT CONFIG COMPONENTS core gpu)
+find_dependency(FLS 0.1.5 EXACT CONFIG COMPONENTS core gpu)
 
 include("${CMAKE_CURRENT_LIST_DIR}/FastLensTargets.cmake")
 
