@@ -35,9 +35,12 @@ if __name__ == "__main__":
         discovered = suite.countTestCases()
         missing = required.difference(test_ids(suite))
         result = unittest.TextTestRunner(verbosity=2).run(suite)
+        expected = required.intersection(test.id() for test, _ in result.expectedFailures)
         skipped = len(result.skipped)
         executed = max(0, result.testsRun - skipped)
         print(f"{pattern} discovered={discovered} executed={executed} skipped={skipped} "
-              f"failures={len(result.failures)} errors={len(result.errors)}", flush=True)
-        if missing or executed != discovered or skipped or not result.wasSuccessful():
-            raise SystemExit(f"Mandatory CUDA tests failed or incomplete in {pattern}, missing={sorted(missing)}")
+              f"failures={len(result.failures)} errors={len(result.errors)} "
+              f"expected_failures={len(result.expectedFailures)}", flush=True)
+        if missing or expected or executed != discovered or skipped or not result.wasSuccessful():
+            raise SystemExit(f"Mandatory CUDA tests failed or incomplete in {pattern}, "
+                             f"missing={sorted(missing)} expected_failures={sorted(expected)}")
