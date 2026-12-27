@@ -14,7 +14,6 @@
 #include "fls/expression/expression_executor.hpp"
 #include "fls/expression/interpreter.hpp"
 #include "fls/expression/rpn.hpp" // for Operator, Operand, NewRPN
-#include "fls/footer/column_descriptor.hpp"
 #include "fls/footer/column_descriptor_generated.h"
 #include "fls/footer/operator_token_generated.h"
 #include "fls/footer/rowgroup_descriptor.hpp" // for ColumnMetadata, RowgroupDescriptor
