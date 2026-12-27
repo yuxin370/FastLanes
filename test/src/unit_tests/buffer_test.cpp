@@ -93,7 +93,7 @@ TEST(Buffer, GrowthPreservesRawWritesAndChecksBounds) {
 
 TEST(Buffer, SegmentGrowsWithinTheFileOffsetRange) {
 	Segment segment;
-	ASSERT_EQ(segment.buf->Capacity(), 64U * 1024U);
+	segment.buf = make_unique<Buf>(4);
 	const std::vector<uint8_t> payload(segment.buf->Capacity(), 0xab);
 	segment.Flush(payload.data(), payload.size());
 	segment.Flush(payload.data(), 1);

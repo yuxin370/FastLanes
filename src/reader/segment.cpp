@@ -106,7 +106,7 @@ Segment& Segment::operator=(Segment&&) noexcept = default;
 Segment::Segment()
     : persistent(true)
     , is_block_based(false) {
-	buf = make_unique<Buf>(64 * 1024);
+	buf = make_unique<Buf>();
 	//
 }
 
