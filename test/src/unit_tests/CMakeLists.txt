@@ -4,6 +4,7 @@
 # test/src/unit_tests/CMakeLists.txt
 # ────────────────────────────────────────────────────────
 add_executable(unit_test
+        buffer_test.cpp
         csv_parser_trailing_delimiter_test.cpp
         alp_scratch_test.cpp
         parallel_encoder_test.cpp

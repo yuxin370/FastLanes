@@ -58,6 +58,7 @@ public:
 
 private:
 	void init();
+	n_t  m_borrowed_capacity = 0;
 
 private:
 	/// capacity
