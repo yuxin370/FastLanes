@@ -72,6 +72,11 @@ int main() {
 }
 ```
 
+`File::ReadRangesUnchecked()` uses io_uring on Linux when available. If the
+kernel lacks io_uring or denies setup (`ENOSYS`, `EPERM` or `EACCES`), it uses
+synchronous positioned reads, as on other platforms. Other setup errors and
+I/O failures are reported to the caller. No liburing dependency is required.
+
 ### Rust
 
 Add FastLanes Rust bindings to your `Cargo.toml`:
