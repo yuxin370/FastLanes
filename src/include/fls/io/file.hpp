@@ -29,6 +29,7 @@ public:
 	void Append(const Buf& buf);
 	// Append
 	void Append(const char* pointer, n_t size);
+	void CloseOutput();
 	//
 	void ReadRange(Buf& buf, n_t offset, n_t size);
 	// get file size

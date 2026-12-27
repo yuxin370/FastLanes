@@ -198,4 +198,14 @@ TEST(ParallelEncoder, WorkerAndOutputErrorsJoinAllLanes) {
 	EXPECT_THROW(fastlanes::Encoder::encode(prepared, temp.path, 2), std::runtime_error);
 }
 
+#if defined(__linux__)
+TEST(ParallelEncoder, ReportsBufferedOutputErrors) {
+	TemporaryDirectory    temp("buffered_output_error");
+	CsvInput              input(temp.path, 2 * fastlanes::CFG::VEC_SZ);
+	fastlanes::Connection writer(csv_config(true));
+	writer.read_csv(input.directory).to_fls(temp.path / "prepared.fls");
+	EXPECT_THROW(fastlanes::Encoder::encode(writer, "/dev/full", 2), std::runtime_error);
+}
+#endif
+
 } // namespace

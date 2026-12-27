@@ -22,7 +22,6 @@
 #include <condition_variable>
 #include <cstdint>
 #include <exception>
-#include <fls/io/io.hpp>
 #include <memory> // for unique_ptr
 #include <mutex>
 #include <stdexcept>
@@ -61,8 +60,8 @@ struct RowgroupPayload {
 	}
 };
 
-void append_rowgroup(io& output, const Buf& payload, RowgroupDescriptorT& descriptor, n_t& offset) {
-	IO::append(output, payload);
+void append_rowgroup(File& output, const Buf& payload, RowgroupDescriptorT& descriptor, n_t& offset) {
+	output.Append(payload);
 	descriptor.m_size   = payload.Size();
 	descriptor.m_offset = offset;
 	offset += descriptor.m_size;
@@ -70,7 +69,7 @@ void append_rowgroup(io& output, const Buf& payload, RowgroupDescriptorT& descri
 
 // Each worker owns one payload slot. Its next rowgroup can start after the
 // coordinator has appended the previous one. Only the coordinator writes offsets.
-void encode_ordered(const RowgroupPayload& rowgroups, io& file, n_t workers, n_t& offset) {
+void encode_ordered(const RowgroupPayload& rowgroups, File& file, n_t workers, n_t& offset) {
 	const auto& table      = rowgroups.table;
 	auto&       descriptor = rowgroups.descriptor;
 	struct Slot {
@@ -152,8 +151,8 @@ void Encoder::encode(const Connection& connection, const path& file_path, n_t wo
 	auto&       descriptor     = *connection.m_table_descriptor;
 	const auto  rowgroup_count = table.get_n_rowgroups();
 	const auto  workers        = std::min(worker_count, rowgroup_count);
-	io          output         = make_unique<File>(file_path);
-	n_t         offset         = sizeof(FileHeader);
+	File        output(file_path);
+	n_t         offset = sizeof(FileHeader);
 
 	const RowgroupPayload rowgroups {table, descriptor};
 	if (workers > 1) {
@@ -167,6 +166,7 @@ void Encoder::encode(const Connection& connection, const path& file_path, n_t wo
 			payload.Reset();
 		}
 	}
+	output.CloseOutput();
 	descriptor.m_table_binary_size = offset;
 }
 } // namespace fastlanes

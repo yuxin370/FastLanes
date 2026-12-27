@@ -18,14 +18,15 @@
 namespace fastlanes {
 
 void FileHeader::Write(const Connection& connection, const path& file_path) {
-	io         file_io = make_unique<File>(file_path); // TODO[io]
+	File       file(file_path);
 	FileHeader file_header {};
 
 	file_header.magic_bytes            = Info::get_magic_bytes();
 	file_header.version                = Info::get_version_bytes();
 	file_header.settings.inline_footer = connection.is_footer_inlined();
 
-	IO::append(file_io, reinterpret_cast<const char*>(&file_header), sizeof(file_header));
+	file.Append(reinterpret_cast<const char*>(&file_header), sizeof(file_header));
+	file.CloseOutput();
 }
 
 Status FileHeader::Load(FileHeader& file_header, const path& file_path) {
