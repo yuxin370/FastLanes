@@ -6,12 +6,16 @@ FastLens is a GPU-oriented image input system that combines storage-level spatia
 
 ## Key results
 
-The paper evaluates FastLens against a PyTorch DCT baseline across seven ImageNet-1K workloads, using matched source data, models, and numerical semantics. The table reports average speedups across these workloads (§6.2.1).
+The paper compares FastLens with a PyTorch DCT baseline on seven ImageNet-1K workloads using matched data, models and numerical semantics (§6.2.1). Each workload contributes the median of three paired throughput ratios. The table weights the seven workloads equally.
 
-| GPU | Training speedup | Inference speedup |
-| --- | ---: | ---: |
-| NVIDIA RTX 4090 | 3.80× | 6.17× |
-| NVIDIA H100 | 4.20× | 7.95× |
+| GPU | Phase | Arithmetic mean | Geometric mean | Median |
+| --- | --- | ---: | ---: | ---: |
+| NVIDIA RTX 4090 | Training | 3.80× | 2.58× | 2.10× |
+| NVIDIA H100 | Training | 4.20× | 3.09× | 2.37× |
+| NVIDIA RTX 4090 | Inference | 6.17× | 3.16× | 2.91× |
+| NVIDIA H100 | Inference | 7.95× | 3.51× | 3.05× |
+
+Workload choice matters. On H100, [inference speedups](fastlens/benchmarks/paper/results/section_6_2_1_matched_dct.csv) range from 1.005× for ResNet24 to 24.42× for MobileNet32.
 
 FastLens also achieves 99.1% of GPU-resident training throughput on average. The evaluated training store uses 2.12× the space of the source JPEGs, while compressed transfer reduces H2D traffic by 87.7% compared with transferring raw `int16` coefficients.
 
