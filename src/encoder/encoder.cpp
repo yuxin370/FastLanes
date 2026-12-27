@@ -32,6 +32,10 @@ namespace fastlanes {
 
 namespace {
 
+// Start each reusable output slot at one segment's initial capacity. Append
+// grows it to fit the largest rowgroup assigned to that worker.
+constexpr n_t initial_payload_capacity = 64 * 1024;
+
 struct RowgroupPayload {
 	const Table&      table;
 	TableDescriptorT& descriptor;
@@ -74,7 +78,7 @@ void encode_ordered(const RowgroupPayload& rowgroups, io& file, n_t workers, n_t
 	const auto& table      = rowgroups.table;
 	auto&       descriptor = rowgroups.descriptor;
 	struct Slot {
-		Buf  payload;
+		Buf  payload {initial_payload_capacity};
 		bool ready = false;
 	};
 	vector<Slot>            slots(workers);
@@ -159,7 +163,7 @@ void Encoder::encode(const Connection& connection, const path& file_path, n_t wo
 	if (workers > 1) {
 		encode_ordered(rowgroups, output, workers, offset);
 	} else if (rowgroup_count != 0) {
-		Buf payload;
+		Buf payload(initial_payload_capacity);
 		for (n_t i = 0; i < rowgroup_count; ++i) {
 			auto& group = *descriptor.m_rowgroup_descriptors[i];
 			rowgroups.encode(i, payload);
