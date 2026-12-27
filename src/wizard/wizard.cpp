@@ -1343,7 +1343,9 @@ void select_float_encoding(const TypedCol<T>& col, ColumnDescriptorT& descriptor
 	    std::is_same_v<T, float> ? OperatorToken::EXP_UNCOMPRESSED_FLT : OperatorToken::EXP_UNCOMPRESSED_DBL;
 	constexpr auto constant =
 	    std::is_same_v<T, float> ? OperatorToken::EXP_CONSTANT_FLT : OperatorToken::EXP_CONSTANT_DBL;
-	const bool forced_constant = fls.is_forced_schema() && fls.get_forced_schema()[descriptor.idx] == constant;
+	constexpr auto galp = std::is_same_v<T, float> ? OperatorToken::EXP_GALP_FLT : OperatorToken::EXP_GALP_DBL;
+	constexpr auto alp  = std::is_same_v<T, float> ? OperatorToken::EXP_ALP_FLT : OperatorToken::EXP_ALP_DBL;
+	const bool     forced_constant = fls.is_forced_schema() && fls.get_forced_schema()[descriptor.idx] == constant;
 	if (!col.m_stats.requires_bitwise_encoding && !forced_constant) {
 		return;
 	}
@@ -1364,6 +1366,11 @@ void select_float_encoding(const TypedCol<T>& col, ColumnDescriptorT& descriptor
 		descriptor.encoding_rpn->operator_tokens.push_back(constant);
 	} else if (allowed(raw)) {
 		descriptor.encoding_rpn->operator_tokens.push_back(raw);
+	} else if (allowed(alp)) {
+		// ALP and GALP store special values in the ALP exception stream.
+		descriptor.encoding_rpn->operator_tokens.push_back(alp);
+	} else if (allowed(galp)) {
+		descriptor.encoding_rpn->operator_tokens.push_back(galp);
 	} else {
 		throw std::invalid_argument("Forced encoding cannot preserve floating-point bits for column " +
 		                            descriptor.name);
