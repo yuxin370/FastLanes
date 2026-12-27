@@ -10,6 +10,7 @@
 #include "fls/csv/csv.hpp"
 #include "gtest/gtest.h"
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 
@@ -60,6 +61,24 @@ TEST_F(CsvTester, FsstDecodesScannedAndDeltaOffsetsInRowOrder) {
 			EXPECT_EQ(std::string(reinterpret_cast<const char*>(col.str_p_arr[i]), col.length_arr[i]), value(i));
 		}
 	}
+	fs::remove_all(dir);
+}
+
+TEST_F(CsvTester, SignedZerosSurviveAutomaticEncoding) {
+	const auto dir = fs::temp_directory_path() /
+	                 ("fls-zero-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	fs::create_directory(dir);
+	std::ofstream(dir / "schema.json") << R"({"columns":[{"name":"value","type":"FLS_DBL"}]})";
+	std::ofstream(dir / "data.csv") << "0.0\n-0.0\n";
+	Connection writer, reader;
+	const auto file = dir / "zeros.fls";
+	writer.inline_footer().read_csv(dir).to_fls(file);
+	auto        table  = reader.read_fls(file)->materialize();
+	const auto& values = std::get<up<dbl_col_t>>(table->GetRowgroup(0).internal_rowgroup.at(0))->data;
+	EXPECT_EQ(values.at(0), 0.0);
+	EXPECT_EQ(values.at(1), 0.0);
+	EXPECT_FALSE(std::signbit(values[0]));
+	EXPECT_TRUE(std::signbit(values[1]));
 	fs::remove_all(dir);
 }
 
