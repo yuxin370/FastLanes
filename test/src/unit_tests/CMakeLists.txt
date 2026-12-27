@@ -1,4 +1,10 @@
+# ────────────────────────────────────────────────────────
+# |                      FastLanes                       |
+# ────────────────────────────────────────────────────────
+# test/src/unit_tests/CMakeLists.txt
+# ────────────────────────────────────────────────────────
 add_executable(unit_test
+        buffer_test.cpp
         csv_parser_trailing_delimiter_test.cpp
         csv_reader_test.cpp
         double_test.cpp
