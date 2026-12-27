@@ -238,12 +238,14 @@ TEST(Reader, CompactV3CoefficientPrefixReadsExactPhysicalRanges) {
 	EXPECT_EQ(prefix_timing.full_column_count, 8U);
 	EXPECT_EQ(prefix_timing.pread_count, prefix_timing.coalesced_read_run_count);
 	EXPECT_LT(prefix_timing.storage_bytes, full_timing.storage_bytes);
+	EXPECT_EQ(prefix_timing.selected_storage_bytes, prefix_timing.logical_storage_bytes);
 	EXPECT_LE(prefix_timing.logical_storage_bytes, prefix_timing.storage_bytes);
 	EXPECT_LE(prefix_timing.physical_page_bytes, prefix_timing.full_physical_page_bytes);
 
 	ASSERT_NE(prefix.direct_owner, nullptr);
 	const auto ranges = reader.vector_source()->column_ranges(0U);
 	ASSERT_EQ(ranges.size(), 8U);
+	EXPECT_EQ(prefix_timing.selected_storage_bytes, ranges[0].size + ranges[1].size + ranges[2].size + ranges[3].size);
 	for (size_t column = 0U; column < 4U; ++column) {
 		const auto range = ranges[column];
 		ASSERT_LE(static_cast<size_t>(range.offset) + range.size, prefix.backing_span.size());
@@ -508,6 +510,11 @@ TEST(Reader, CompactV3MetadataOnlyRowgroupsUseValidatedZeroIoPaths) {
 	    reader.read_vector_rowgroups_zero_copy_selected_columns({2U, 1U, 0U}, {0U}, &batch_column_timings);
 	ASSERT_EQ(batch_columns.size(), 3U);
 	ASSERT_EQ(batch_column_timings.size(), 3U);
+	for (size_t i = 0; i < batch_columns.size(); ++i) {
+		const auto expected = descriptor.column_ranges(batch_columns[i].rowgroup_index).front().size;
+		EXPECT_EQ(batch_column_timings[i].logical_storage_bytes, expected);
+		EXPECT_EQ(batch_column_timings[i].selected_storage_bytes, expected);
+	}
 	EXPECT_EQ(batch_columns[1].backing_span.size(), 0U);
 	EXPECT_EQ(batch_column_timings[1].pread_count, 0U);
 	EXPECT_EQ(batch_column_timings[1].sparse_fallback_reason, "metadata-only-rowgroup-zero-io");

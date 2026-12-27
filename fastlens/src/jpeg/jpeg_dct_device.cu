@@ -4387,8 +4387,14 @@ void record_decoded_rowgroup_read(const fastlanes::gpu::format::ZeroCopyReadTimi
 	}
 	execution_stats.rowgroup_storage_bytes_read += io_timing.storage_bytes;
 	execution_stats.compressed_payload_bytes_read += io_timing.storage_bytes;
-	execution_stats.selected_compressed_payload_bytes +=
-	    io_timing.selected_storage_bytes == 0U ? io_timing.storage_bytes : io_timing.selected_storage_bytes;
+	// Column ranges may include gaps on the same page. Zero logical bytes
+	// is valid for metadata-only selections.
+	if (io_timing.used_column_range_read) {
+		execution_stats.selected_compressed_payload_bytes += io_timing.logical_storage_bytes;
+	} else {
+		execution_stats.selected_compressed_payload_bytes +=
+		    io_timing.selected_storage_bytes == 0U ? io_timing.storage_bytes : io_timing.selected_storage_bytes;
+	}
 	execution_stats.full_compressed_payload_bytes += io_timing.full_storage_bytes;
 	execution_stats.pread_count += io_timing.pread_count;
 	execution_stats.preadv_count += io_timing.preadv_count;

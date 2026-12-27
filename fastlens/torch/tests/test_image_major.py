@@ -69,6 +69,14 @@ class ImageMajorTest(unittest.TestCase):
             batch = reader.read(ids, VALIDATION, coefficients=[5, 0, 2])
             self.assertEqual(batch.sample_ids, ids)
             outputs.append((batch.y.cpu(), batch.cbcr.cpu()))
+            if manifest.parent.name == "image-major":
+                stats = batch._native.execution_stats
+                metrics = batch.metrics
+                self.assertGreater(stats["coefficient_range_rowgroup_count"], 0)
+                self.assertEqual(metrics.logical_bytes, stats["coefficient_logical_bytes_requested"])
+                self.assertEqual(metrics.physical_bytes, stats["compressed_payload_bytes_read"])
+                self.assertGreater(metrics.physical_bytes, metrics.logical_bytes)
+                self.assertAlmostEqual(stats["read_amplification"], metrics.physical_bytes / metrics.logical_bytes)
         torch.testing.assert_close(*outputs, rtol=0, atol=0)
 
     def test_consumer_stream_keeps_output_alive_across_reads(self):
