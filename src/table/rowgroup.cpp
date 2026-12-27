@@ -22,7 +22,8 @@
 #include "fls/std/vector.hpp"
 #include "fls/table/attribute.hpp"
 #include "fls/table/chunk.hpp"
-#include <cassert>     // if you use asserts, or your macros depend on it
+#include <cassert> // if you use asserts, or your macros depend on it
+#include <cmath>
 #include <cstddef>     // ptrdiff_t
 #include <cstdint>     // int8_t, int16_t, int32_t, uint8_t, uint16_t, uint32_t, uint64_t
 #include <fstream>     // std::ifstream
@@ -62,6 +63,8 @@ col_pt init_logical_columns(const ColumnDescriptorT& col_descriptor) {
 	}
 	case DataType::UINT8:
 		return make_unique<u08_col_t>();
+	case DataType::UINT16:
+		return make_unique<u16_col_t>();
 	case DataType::UINT32:
 		return make_unique<u32_col_t>();
 	case DataType::UINT64:
@@ -110,10 +113,14 @@ void init_logical_columns(const ColumnDescriptors& footer, rowgroup_pt& columns)
 	}
 }
 Rowgroup::Rowgroup(const RowgroupDescriptorT& footer, const Connection& connection)
+    : Rowgroup(footer, connection, connection.m_config->n_vector_per_rowgroup * CFG::VEC_SZ) {
+}
+
+Rowgroup::Rowgroup(const RowgroupDescriptorT& footer, const Connection& connection, n_t capacity_in_rows)
     : m_descriptor(footer) // RowgroupDescriptor -> RowgroupDescriptorT
     , n_tup(footer.m_n_tuples)
     , m_connection(connection)
-    , capacity(connection.m_config->n_vector_per_rowgroup * CFG::VEC_SZ) {
+    , capacity(capacity_in_rows) {
 	init_logical_columns(footer.m_column_descriptors, internal_rowgroup);
 }
 
@@ -192,29 +199,45 @@ struct finalize_visitor {
 		auto& min = typed_column->m_stats.min;
 		auto& max = typed_column->m_stats.max;
 
+		if constexpr (std::is_floating_point_v<PT>) {
+			if (!typed_column->data.empty()) {
+				min = max = typed_column->data.front();
+			}
+		}
+
 		for (n_t val_idx {0}; val_idx < typed_column->data.size(); val_idx++) {
 			const auto current_val = typed_column->data[val_idx];
-			min                    = std::min(min, current_val);
-			max                    = std::max(max, current_val);
+			if constexpr (std::is_floating_point_v<PT>) {
+				if (!std::isfinite(current_val) || (current_val == 0 && std::signbit(current_val))) {
+					typed_column->m_stats.requires_bitwise_encoding = true;
+					typed_column->m_stats.is_double_castable        = false;
+				}
+			}
+			min = std::min(min, current_val);
+			max = std::max(max, current_val);
 		}
 	}
 
 	void operator()(up<FLSStrColumn>& str_col) const {
+		// Zero-length views still need a valid address, including at the end of a column.
+		static uint8_t empty_string_storage {};
 		str_col->str_p_arr.resize(str_col->length_arr.size());
 		len_t cur_offset = 0;
 		for (idx_t val_idx {0}; val_idx < str_col->length_arr.size(); ++val_idx) {
 			// set pointer into byte array
-			str_col->str_p_arr[val_idx] = &str_col->byte_arr[cur_offset];
+			str_col->str_p_arr[val_idx] =
+			    str_col->byte_arr.empty() ? &empty_string_storage : str_col->byte_arr.data() + cur_offset;
 
 			// construct fls_string_t in‐place, no temporary
-			str_col->fls_str_arr.emplace_back(&str_col->byte_arr[cur_offset], str_col->length_arr[val_idx]);
+			str_col->fls_str_arr.emplace_back(str_col->str_p_arr[val_idx], str_col->length_arr[val_idx]);
 
 			cur_offset += str_col->length_arr[val_idx];
 		}
 		str_col->fsst_str_p_arr.resize(str_col->fsst_length_arr.size());
 		cur_offset = 0;
 		for (idx_t val_idx {0}; val_idx < str_col->fsst_length_arr.size(); ++val_idx) {
-			str_col->fsst_str_p_arr[val_idx] = (&str_col->fsst_byte_arr[cur_offset]);
+			str_col->fsst_str_p_arr[val_idx] =
+			    str_col->fsst_byte_arr.empty() ? &empty_string_storage : str_col->fsst_byte_arr.data() + cur_offset;
 
 			cur_offset += str_col->fsst_length_arr[val_idx];
 		}
@@ -249,6 +272,12 @@ struct populate_bimap_visitor {
 		auto& max             = typed_column->m_stats.max;
 		auto& bimap_frequency = typed_column->m_stats.bimap_frequency;
 
+		if constexpr (std::is_floating_point_v<PT>) {
+			// Numeric keys merge signed zeros and cannot look up NaNs.
+			if (typed_column->m_stats.requires_bitwise_encoding) {
+				return;
+			}
+		}
 		for (n_t val_idx {0}; val_idx < typed_column->data.size(); val_idx++) {
 			const auto current_val = typed_column->data[val_idx];
 			if (!bimap_frequency.contains_value(current_val)) {
@@ -707,15 +736,17 @@ n_t Rowgroup::ColCount() const {
 template <typename PT>
 TypedColumnView<PT>::TypedColumnView(const col_pt& column)
     : m_vec_idx(INVALID_N) {
-	static const uint8_t zero_null_map[65536] = {};
 	visit(overloaded {//
 	                  [&](const up<TypedCol<PT>>& typed_col) {
 		                  //
 		                  m_data    = typed_col->data.data();
 		                  m_stats_p = &typed_col->m_stats;
 		                  n_vals    = typed_col->data.size();
-		                  m_bools   = typed_col->null_map_arr.empty() ? zero_null_map : typed_col->null_map_arr.data();
-		                  n_tuples  = typed_col->data.size();
+		                  // A missing null map means every value is valid. Keep that state explicit instead of pointing
+		                  // at a rowgroup-sized static array: rowgroups may legitimately contain more than the
+		                  // historical 64 vectors, and offsetting a fixed 64-vector buffer would read out of bounds.
+		                  m_bools  = typed_col->null_map_arr.empty() ? nullptr : typed_col->null_map_arr.data();
+		                  n_tuples = typed_col->data.size();
 	                  },
 	                  [&](const std::monostate&) { FLS_UNREACHABLE() },
 	                  [&](const auto& arg) {
@@ -747,6 +778,10 @@ template <typename PT>
 const uint8_t* TypedColumnView<PT>::NullMap() const {
 	FLS_ASSERT_CORRECT_IDX(m_vec_idx)
 
+	static const uint8_t zero_null_vector[CFG::VEC_SZ] = {};
+	if (m_bools == nullptr) {
+		return zero_null_vector;
+	}
 	return m_bools + (m_vec_idx * CFG::VEC_SZ);
 }
 
@@ -771,13 +806,12 @@ template class TypedColumnView<flt_pt>;
 \*--------------------------------------------------------------------------------------------------------------------*/
 
 NullMapView::NullMapView(const col_pt& column) {
-	static const uint8_t zero_null_map[65536] = {};
 	visit(overloaded {[&]<typename PT>(const up<TypedCol<PT>>& typed_col) {
-		                  m_null_map = typed_col->null_map_arr.empty() ? zero_null_map : typed_col->null_map_arr.data();
+		                  m_null_map = typed_col->null_map_arr.empty() ? nullptr : typed_col->null_map_arr.data();
 	                  },
 	                  [&](const up<FLSStrColumn>& fls_str_column) {
-		                  m_null_map = fls_str_column->null_map_arr.empty() ? zero_null_map
-		                                                                    : fls_str_column->null_map_arr.data();
+		                  m_null_map =
+		                      fls_str_column->null_map_arr.empty() ? nullptr : fls_str_column->null_map_arr.data();
 	                  },
 	                  [&](const std::monostate&) { FLS_UNREACHABLE() },
 	                  [&](const auto& arg) {
@@ -788,6 +822,10 @@ NullMapView::NullMapView(const col_pt& column) {
 const uint8_t* NullMapView::NullMap() const {
 	FLS_ASSERT_CORRECT_IDX(m_vec_idx)
 
+	static const uint8_t zero_null_vector[CFG::VEC_SZ] = {};
+	if (m_null_map == nullptr) {
+		return zero_null_vector;
+	}
 	return m_null_map + (m_vec_idx * CFG::VEC_SZ);
 }
 /*--------------------------------------------------------------------------------------------------------------------*\

@@ -43,6 +43,7 @@ public:
 	n_t n_nulls;
 	///!
 	bool is_double_castable;
+	bool requires_bitwise_encoding = false;
 };
 
 class FLS_API FlsStringStats {

@@ -9,9 +9,12 @@
 #include "fls/common/assert.hpp"
 #include "fls/io/external_memory.hpp"
 #include "fls/std/span.hpp"
+#include <algorithm>
 #include <cstddef> // for std::byte
 #include <cstdint>
 #include <cstring>
+#include <functional>
+#include <limits>
 #include <stdexcept>
 
 namespace fastlanes {
@@ -86,9 +89,27 @@ uint8_t* Buf::data() const {
 	return m_active_p;
 }
 
+void Buf::ensure_space(n_t size) {
+	if (m_off > Capacity() || (m_active_p != m_owned_p && size > Capacity() - m_off)) {
+		throw std::length_error("buffer length exceeds capacity");
+	}
+	constexpr auto limit = std::numeric_limits<n_t>::max();
+	if (size > limit - m_off) {
+		throw std::overflow_error("buffer size overflow");
+	}
+	const auto required = m_off + size;
+	if (required > Capacity()) {
+		Resize(m_capacity > limit / 2 ? required : std::max(required, m_capacity * 2));
+	}
+	FLS_ASSERT_LE(required, Capacity())
+}
+
 template <typename PT>
 PT* Buf::GetFixedSizeArray(const n_t size) {
-	Advance(size);
+	FLS_ASSERT_CORRECT_SZ(size)
+
+	ensure_space(size);
+	m_off += size;
 
 	return reinterpret_cast<PT*>(m_active_p);
 }
@@ -105,14 +126,26 @@ const PT* Buf::data() {
 }
 
 void Buf::Append(const void* data_p, const n_t sz) {
-	/**/
-	FLS_ASSERT_NOT_NULL_POINTER(data_p)
-
-	if (m_off > Capacity() || sz > Capacity() - m_off) {
-		throw std::length_error("buffer length exceeds capacity");
+	if (sz == 0) {
+		return;
 	}
-
-	std::memcpy(m_active_p + m_off, data_p, sz);
+	if (!data_p) {
+		throw std::invalid_argument("null buffer input");
+	}
+	// An append can read from the buffer it grows.
+	if (m_active_p == m_owned_p && sz > m_capacity - std::min(m_off, m_capacity) &&
+	    !std::less<const void*> {}(data_p, m_owned_p) && std::less<const void*> {}(data_p, m_owned_p + m_capacity)) {
+		const auto offset = static_cast<n_t>(static_cast<const uint8_t*>(data_p) - m_owned_p);
+		if (sz > m_capacity - offset) {
+			throw std::out_of_range("append exceeds source buffer");
+		}
+		ensure_space(sz);
+		data_p = m_owned_p + offset;
+	} else {
+		ensure_space(sz);
+	}
+	FLS_ASSERT_NOT_NULL_POINTER(data_p)
+	std::memmove(m_active_p + m_off, data_p, sz);
 	m_off += sz;
 }
 
@@ -138,11 +171,10 @@ void Buf::UnsafeAdvance(const n_t byte_c) {
 }
 
 void Buf::Advance(const n_t byte_c) {
-	/**/
 	FLS_ASSERT_CORRECT_N(byte_c)
 
 	if (m_off > Capacity() || byte_c > Capacity() - m_off) {
-		throw std::length_error("buffer length exceeds capacity");
+		throw std::length_error("advance exceeds buffer capacity");
 	}
 
 	m_off += byte_c;
@@ -217,6 +249,9 @@ sz_t Buf::Capacity() const {
 }
 
 void Buf::Clone(const Buf& a_buf) {
+	if (a_buf.m_off > m_capacity) {
+		Resize(a_buf.m_off);
+	}
 	ExternalMemory::Copy(m_owned_p, a_buf.m_active_p, a_buf.m_off);
 	m_off      = a_buf.m_off;
 	m_active_p = m_owned_p;
