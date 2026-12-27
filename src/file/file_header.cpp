@@ -13,6 +13,7 @@
 #include "fls/io/io.hpp"
 #include "fls/io/read_source.hpp"
 #include "fls/std/filesystem.hpp"
+#include <algorithm>
 
 namespace fastlanes {
 
@@ -37,7 +38,13 @@ Status FileHeader::Load(FileHeader& file_header, const ReadSource& source) {
 		return Status::Error(Status::ErrorCode::ERR_1_SMALL_FILE_SIZE);
 	}
 	source.ReadRange(&file_header, 0, sizeof(FileHeader));
-
+	if (file_header.magic_bytes != Info::get_magic_bytes()) {
+		return Status::Error(Status::ErrorCode::ERR_5_INVALID_MAGIC_BYTES);
+	}
+	constexpr auto versions = Info::get_all_versions();
+	if (std::find(versions.begin(), versions.end(), file_header.version) == versions.end()) {
+		return Status::Error(Status::ErrorCode::ERR_6_INVALID_VERSION_BYTES);
+	}
 	return Status::Ok();
 }
 } // namespace fastlanes

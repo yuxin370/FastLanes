@@ -105,8 +105,11 @@ TableReader::TableReader(ReadSource source, Connection& connection, std::optiona
 void TableReader::load_descriptor(const ReadSource& source, std::optional<ReadSource> external) {
 	FileHeader header {};
 	FileFooter footer {};
-	if (!FileHeader::Load(header, source).success || !FileFooter::Load(footer, source).success) {
-		throw std::runtime_error("invalid FastLanes header or footer");
+	if (const auto status = FileHeader::Load(header, source); !status.success) {
+		throw std::runtime_error(std::string(Status::message_for(status.code)));
+	}
+	if (const auto status = FileFooter::Load(footer, source); !status.success) {
+		throw std::runtime_error(std::string(Status::message_for(status.code)));
 	}
 	if (header.settings.inline_footer) {
 		m_table_descriptor_handle = std::make_shared<TableDescriptorHandle>(TableDescriptorHandle::FromSourceSlice(

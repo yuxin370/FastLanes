@@ -8,6 +8,7 @@
 #include "flatbuffers/verifier.h"
 #include "fls/connection.hpp"
 #include "fls/cor/lyt/buf.hpp"
+#include "fls/file/file_header.hpp"
 #include "fls/footer/table_descriptor.hpp"
 #include "fls/io/io.hpp"
 #include "fls/io/read_source.hpp"
@@ -19,11 +20,13 @@
 #endif
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -256,9 +259,9 @@ TEST(ReadSourceTest, BatchedRangesReuseBuffersAndHandleScatterLimits) {
 	EXPECT_EQ(result.front(), data.front());
 }
 
-TEST(ReadSourceTest, ChildOwnsPayloadAndDescriptorAfterBorrowedSourcesExpire) {
-	TempDirectory temp;
-	const auto    csv_dir = temp.dir / "input";
+namespace {
+void write_test_table(const path& name, bool inlined) {
+	const auto csv_dir = name.parent_path() / "input";
 	fs::create_directory(csv_dir);
 	std::ofstream(csv_dir / "schema.json") << R"({"columns":[{"name":"value","type":"FLS_I32"}]})";
 	{
@@ -266,13 +269,51 @@ TEST(ReadSourceTest, ChildOwnsPayloadAndDescriptorAfterBorrowedSourcesExpire) {
 		for (size_t i = 0; i < 2 * CFG::VEC_SZ; ++i)
 			csv << i << '\n';
 	}
+	Config config;
+	config.n_vector_per_rowgroup = 1;
+	config.inline_footer         = inlined ? FLS_TRUE : FLS_FALSE;
+	Connection writer(config);
+	writer.read_csv(csv_dir).to_fls(name);
+}
+} // namespace
+
+TEST(ReadSourceTest, ValidatesHeaderBeforeReadingEitherDescriptor) {
+	TempDirectory temp;
+	Connection    reader;
 	for (bool inlined : {false, true}) {
 		const auto name = temp.dir / (inlined ? "inline.fls" : "external.fls");
-		Config     config;
-		config.n_vector_per_rowgroup = 1;
-		config.inline_footer         = inlined ? FLS_TRUE : FLS_FALSE;
-		Connection writer(config), reader;
-		writer.read_csv(csv_dir).to_fls(name);
+		write_test_table(name, inlined);
+		auto                      data = bytes_from(name);
+		const auto                desc = inlined ? std::vector<char> {} : bytes_from(temp.dir / "table_descriptor.fbb");
+		std::optional<ReadSource> external;
+		if (!inlined) {
+			external.emplace(std::as_bytes(std::span(desc)));
+		}
+		const ReadSource source(std::as_bytes(std::span(data)));
+		ASSERT_TRUE(reader.verify_fls(source).success);
+		for (const size_t offset : {offsetof(FileHeader, magic_bytes), offsetof(FileHeader, version)}) {
+			data.at(offset) ^= 0x40;
+			std::ofstream(name, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
+			const auto code = offset == 0 ? Status::ErrorCode::ERR_5_INVALID_MAGIC_BYTES
+			                              : Status::ErrorCode::ERR_6_INVALID_VERSION_BYTES;
+			EXPECT_EQ(reader.verify_fls(name).code, code);
+			EXPECT_EQ(reader.verify_fls(source).code, code);
+			EXPECT_THROW(reader.read_fls(name), std::runtime_error);
+			EXPECT_THROW(reader.read_fls(source, external), std::runtime_error);
+			data.at(offset) ^= 0x40;
+		}
+	}
+	const auto truncated = bytes_from(path(test_dataset::TRUNCATED_HEADER));
+	EXPECT_EQ(reader.verify_fls(ReadSource(std::as_bytes(std::span(truncated)))).code,
+	          Status::ErrorCode::ERR_1_SMALL_FILE_SIZE);
+}
+
+TEST(ReadSourceTest, ChildOwnsPayloadAndDescriptorAfterBorrowedSourcesExpire) {
+	TempDirectory temp;
+	for (bool inlined : {false, true}) {
+		const auto name = temp.dir / (inlined ? "inline.fls" : "external.fls");
+		write_test_table(name, inlined);
+		Connection         reader;
 		auto               file_reader = reader.read_fls(name);
 		auto               expected    = file_reader->materialize();
 		up<RowgroupReader> child;
