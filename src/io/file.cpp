@@ -16,6 +16,7 @@
 #include <memory>     // for std::make_unique
 #include <sstream>
 #include <stdexcept> // for std::runtime_error
+#include <utility>
 
 namespace fastlanes {
 
@@ -79,6 +80,9 @@ void File::Append(const Buf& buf) {
 		m_of_stream = std::make_unique<std::ofstream>(m_path, std::ios::binary | std::ios::app);
 	}
 	m_of_stream->write(reinterpret_cast<char*>(buf.data()), static_cast<int64_t>(buf.Size()));
+	if (!*m_of_stream) {
+		throw std::runtime_error("append failed: " + m_path.string());
+	}
 }
 
 void File::Append(const char* pointer, n_t size) {
@@ -87,6 +91,19 @@ void File::Append(const char* pointer, n_t size) {
 		m_of_stream = std::make_unique<std::ofstream>(m_path, std::ios::binary | std::ios::app);
 	}
 	m_of_stream->write(pointer, static_cast<int64_t>(size));
+	if (!*m_of_stream) {
+		throw std::runtime_error("append failed: " + m_path.string());
+	}
+}
+
+void File::CloseOutput() {
+	if (m_of_stream) {
+		auto stream = std::move(m_of_stream);
+		stream->close();
+		if (!*stream) {
+			throw std::runtime_error("close failed: " + m_path.string());
+		}
+	}
 }
 
 /*--------------------------------------------------------------------------------------------------------------------*\

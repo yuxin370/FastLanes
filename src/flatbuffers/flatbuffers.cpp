@@ -27,6 +27,7 @@ n_t WriteBuffer(const std::filesystem::path& file_path,
 		throw std::runtime_error("Failed to open for writing: " + file_path.string());
 	}
 	out.write(reinterpret_cast<const char*>(buf_ptr), static_cast<std::streamsize>(buf_size));
+	out.close();
 	if (!out) {
 		throw std::runtime_error("Failed to write buffer to: " + file_path.string());
 	}
