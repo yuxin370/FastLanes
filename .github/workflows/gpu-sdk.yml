@@ -1,9 +1,15 @@
 name: FastLanes GPU SDK
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [simulate/sdk]
+  schedule:
+    - cron: '17 3 * * 1'
 permissions:
   contents: read
 jobs:
   gpu:
+    if: github.event_name == 'workflow_dispatch' || vars.FLS_GPU_CI == 'true'
     runs-on: [self-hosted, linux, x64, president]
     strategy:
       fail-fast: false
@@ -22,8 +28,12 @@ jobs:
             -DCMAKE_CUDA_ARCHITECTURES=native -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++ \
             -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc" -DCUDAToolkit_ROOT="$CUDA_HOME" \
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdk"
-          cmake --build build --parallel 8 --target fls_gpu_transfer_tests fls_gpu_tests
+          cmake --build build --parallel 8 --target fls_gpu_transfer_tests fls_gpu_tests unit_test fls_reader_tests
           cmake --install build
+      - name: Test buffer ownership, parallel encoding and selected-column plans
+        run: |
+          ctest --test-dir build --no-tests=error --output-on-failure --output-junit "$RUNNER_TEMP/cpu.xml" \
+            -R '^(Buffer|ParallelEncoder|ReadSourceTest)\.'
       - name: Test device resources, physical selection and decode
         run: |
           nvidia-smi
@@ -52,3 +62,10 @@ jobs:
           if missing or skipped:
               raise SystemExit(f"Mandatory GPU suite incomplete, missing={sorted(missing)} skipped={skipped}")
           PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-${{ github.sha }}-cuda-${{ matrix.toolkit }}
+          path: |
+            ${{ runner.temp }}/cpu.xml
+            ${{ runner.temp }}/gpu.xml

@@ -48,6 +48,12 @@ context's buffers, stream and events. Join all consumers before
 `release_after_wait()`. Each concurrent batch needs its own `DecodeContext`.
 The shared GPU library owns the device and pinned-host pools.
 
+The [GPU SDK workflow](.github/workflows/gpu-sdk.yml) validates CUDA 12.8
+and 13.0 on a trusted two-GPU runner and archives JUnit results. Dispatch
+it for a candidate or set the repository variable `FLS_GPU_CI=true` to
+enable `simulate/sdk` pushes and weekly checks. GitHub runs schedules
+only from the default branch.
+
 ## Documentation
 
 * [Typing System](docs/typing_system.md)
