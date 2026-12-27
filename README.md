@@ -72,11 +72,10 @@ int main() {
 }
 ```
 
-`File::ReadRangesUnchecked()` selects its backend at compile time: Linux uses
-io_uring for batched reads; other platforms use the existing synchronous reader.
-No CMake option or liburing dependency is required. Single-range and scatter
-reads keep their existing implementation. A Linux runtime that disallows io_uring
-reports an I/O error; backend selection does not change at runtime.
+`File::ReadRangesUnchecked()` uses io_uring on Linux when available. If the
+kernel lacks io_uring or denies setup (`ENOSYS`, `EPERM` or `EACCES`), it uses
+synchronous positioned reads, as on other platforms. Other setup errors and
+I/O failures are reported to the caller. No liburing dependency is required.
 
 ### Rust
 

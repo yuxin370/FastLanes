@@ -108,6 +108,10 @@ struct File::IoUringState {
 		io_uring_params    params {};
 		ring_fd = static_cast<int>(::syscall(SYS_io_uring_setup, requested_entries, &params));
 		if (ring_fd < 0) {
+			// Restricted containers and kernels without io_uring can still use positioned reads.
+			if (errno == ENOSYS || errno == EPERM || errno == EACCES) {
+				return;
+			}
 			throw make_io_error(file_path, "io_uring_setup failed");
 		}
 		try {
@@ -504,13 +508,15 @@ void File::ReadRangesUnchecked(const std::span<const FileRangeReadTarget> target
 		if (!m_io_uring) {
 			m_io_uring = make_unique<IoUringState>(m_path);
 		}
-		try {
-			m_io_uring->read(m_fd, m_path, targets);
-		} catch (...) {
-			m_io_uring.reset();
-			throw;
+		if (m_io_uring->ring_fd >= 0) {
+			try {
+				m_io_uring->read(m_fd, m_path, targets);
+			} catch (...) {
+				m_io_uring.reset();
+				throw;
+			}
+			return;
 		}
-		return;
 	}
 #endif
 	for (const auto& target : targets) {
