@@ -541,17 +541,9 @@ void cast_from_logical_to_physical(const Rowgroup& old_table, Rowgroup& new_tabl
 }
 
 struct rowgroup_equality_visitor {
-	n_t logical_row_count;
-
 	template <typename PT>
 	bool operator()(const up<TypedCol<PT>>& org_col, const up<TypedCol<PT>>& decoded_col) const {
-		// Rowgroups are physically padded to whole vectors.  Equality is a table
-		// semantic and therefore compares only the n_tup logical rows; encodings
-		// are free to choose different values for the inaccessible padding tail.
-		if (org_col->data.size() < logical_row_count || decoded_col->data.size() < logical_row_count) {
-			return false;
-		}
-		for (n_t idx {0}; idx < logical_row_count; ++idx) {
+		for (idx_t idx {0}; idx < org_col->data.size(); ++idx) {
 			if (idx < org_col->null_map_arr.size() && org_col->null_map_arr[idx]) {
 				continue;
 			}
@@ -570,7 +562,8 @@ struct rowgroup_equality_visitor {
 		}
 
 		for (idx_t col_idx {0}; col_idx < left->internal_rowgroup.size(); ++col_idx) {
-			const auto result = visit(*this, left->internal_rowgroup[col_idx], right->internal_rowgroup[col_idx]);
+			const auto result = visit(
+			    rowgroup_equality_visitor {}, left->internal_rowgroup[col_idx], right->internal_rowgroup[col_idx]);
 
 			if (result == false) {
 				return false;
@@ -580,11 +573,11 @@ struct rowgroup_equality_visitor {
 	}
 
 	bool operator()(const up<FLSStrColumn>& org_col, const up<FLSStrColumn>& decoded_col) const {
-		if (org_col->length_arr.size() < logical_row_count || decoded_col->length_arr.size() < logical_row_count) {
+		if (org_col->length_arr.size() != decoded_col->length_arr.size()) {
 			return false;
 		}
 
-		for (n_t idx {0}; idx < logical_row_count; ++idx) {
+		for (idx_t idx {0}; idx < org_col->length_arr.size(); ++idx) {
 			if (idx < org_col->null_map_arr.size() && org_col->null_map_arr[idx]) {
 				continue;
 			}
@@ -618,9 +611,8 @@ RowgroupComparisonResult Rowgroup::operator==(const Rowgroup& other_rowgroup) co
 	}
 
 	for (n_t col_idx {0}; col_idx < this->internal_rowgroup.size(); col_idx++) {
-		const auto is_this_col_equal = visit(rowgroup_equality_visitor {n_tup},
-		                                     this->internal_rowgroup[col_idx],
-		                                     other_rowgroup.internal_rowgroup[col_idx]);
+		const auto is_this_col_equal = visit(
+		    rowgroup_equality_visitor {}, this->internal_rowgroup[col_idx], other_rowgroup.internal_rowgroup[col_idx]);
 		if (is_this_col_equal == false) {
 			result.is_equal                = false;
 			result.first_failed_column_idx = col_idx;
