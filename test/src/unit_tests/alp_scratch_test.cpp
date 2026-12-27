@@ -13,13 +13,14 @@
 #include <limits>
 
 namespace {
-TEST(AlpEncoderScratch, ExceptionPlaceholdersComeFromTheCurrentVector) {
-	using Encoder = alp::encoder<float>;
-	using State   = alp::state<float>;
-	using Encoded = Encoder::ST;
+template <typename T>
+void check_exception_placeholders() {
+	using Encoder = alp::encoder<T>;
+	using State   = alp::state<T>;
+	using Encoded = typename Encoder::ST;
 
-	std::array<float, alp::config::VECTOR_SIZE>    input {};
-	std::array<float, alp::config::VECTOR_SIZE>    exceptions {};
+	std::array<T, alp::config::VECTOR_SIZE>        input {};
+	std::array<T, alp::config::VECTOR_SIZE>        exceptions {};
 	std::array<uint16_t, alp::config::VECTOR_SIZE> exception_positions {};
 	std::array<Encoded, alp::config::VECTOR_SIZE>  encoded {};
 	State                                          state;
@@ -28,14 +29,14 @@ TEST(AlpEncoderScratch, ExceptionPlaceholdersComeFromTheCurrentVector) {
 
 	// Seed a preceding call with a longer exception prefix.  Scratch contents
 	// from that call must not influence the next vector.
-	input.fill(std::numeric_limits<float>::infinity());
+	input.fill(std::numeric_limits<T>::infinity());
 	Encoder::encode_simdized(
 	    input.data(), exceptions.data(), exception_positions.data(), encoded.data(), state, nullptr);
 	ASSERT_EQ(state.n_exceptions, alp::config::VECTOR_SIZE);
 
 	input.fill(17.0F);
 	constexpr uint16_t exception_count = 31U;
-	std::fill_n(input.begin(), exception_count, std::numeric_limits<float>::infinity());
+	std::fill_n(input.begin(), exception_count, std::numeric_limits<T>::infinity());
 	Encoder::encode_simdized(
 	    input.data(), exceptions.data(), exception_positions.data(), encoded.data(), state, nullptr);
 
@@ -47,4 +48,8 @@ TEST(AlpEncoderScratch, ExceptionPlaceholdersComeFromTheCurrentVector) {
 	}
 }
 
+TEST(AlpEncoderScratch, ExceptionPlaceholdersComeFromTheCurrentVector) {
+	check_exception_placeholders<float>();
+	check_exception_placeholders<double>();
+}
 } // namespace
