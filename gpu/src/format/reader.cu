@@ -3373,16 +3373,17 @@ void FlsReader::read_rowgroup_bytes_selected_columns_into(const size_t          
 	}
 	if (timing != nullptr) {
 		const auto& stats = plan.stats();
-		timing->logical_storage_bytes       = static_cast<size_t>(stats.logical_bytes);
-		timing->full_storage_bytes          = static_cast<size_t>(stats.full_rowgroup_bytes);
-		timing->physical_page_bytes         = static_cast<size_t>(stats.physical_page_bytes);
-		timing->full_physical_page_bytes    = static_cast<size_t>(stats.full_physical_page_bytes);
-		timing->coalesced_read_run_count    = static_cast<size_t>(stats.coalesced_run_count);
-		timing->selected_column_count  = static_cast<size_t>(stats.selected_column_count);
-		timing->full_column_count      = static_cast<size_t>(stats.full_column_count);
-		timing->sparse_read_supported       = true;
-		timing->used_sparse_read            = stats.read_bytes < stats.full_rowgroup_bytes;
-		timing->used_column_range_read = true;
+		timing->logical_storage_bytes    = static_cast<size_t>(stats.logical_bytes);
+		timing->selected_storage_bytes   = timing->logical_storage_bytes;
+		timing->full_storage_bytes       = static_cast<size_t>(stats.full_rowgroup_bytes);
+		timing->physical_page_bytes      = static_cast<size_t>(stats.physical_page_bytes);
+		timing->full_physical_page_bytes = static_cast<size_t>(stats.full_physical_page_bytes);
+		timing->coalesced_read_run_count = static_cast<size_t>(stats.coalesced_run_count);
+		timing->selected_column_count    = static_cast<size_t>(stats.selected_column_count);
+		timing->full_column_count        = static_cast<size_t>(stats.full_column_count);
+		timing->sparse_read_supported    = true;
+		timing->used_sparse_read         = stats.read_bytes < stats.full_rowgroup_bytes;
+		timing->used_column_range_read   = true;
 		if (record.payload_size == 0U) {
 			timing->sparse_fallback_reason = "metadata-only-rowgroup-zero-io";
 		} else if (!timing->used_sparse_read) {
@@ -3962,7 +3963,9 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_vector_rowgroups_zero_copy_selecte
 		std::memset(backing_data, 0, required_capacity);
 	}
 
-	const auto plan = compile_vector_read_plan(*m_vector_source, plan_rowgroups, selected_columns);
+	std::vector<uint64_t> logical_bytes;
+	const auto            plan = compile_vector_read_plan(
+        *m_vector_source, plan_rowgroups, selected_columns, {}, timings ? &logical_bytes : nullptr);
 	for (const auto& range : plan.ranges()) {
 		if (range.rowgroup_index >= output_index_by_rowgroup.size()) {
 			throw std::runtime_error("Encoded vector source selected-column plan references an unknown rowgroup");
@@ -4002,17 +4005,20 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_vector_rowgroups_zero_copy_selecte
 		    stats.full_physical_page_bytes > std::numeric_limits<size_t>::max()) {
 			throw std::overflow_error("Encoded vector source selected-column metrics exceed addressable memory");
 		}
+		// Pages can be shared across rowgroups, so only page coverage is batch-wide.
 		auto& aggregate_timing                    = timings->front();
-		aggregate_timing.logical_storage_bytes    = static_cast<size_t>(stats.logical_bytes);
 		aggregate_timing.physical_page_bytes      = static_cast<size_t>(stats.physical_page_bytes);
 		aggregate_timing.full_physical_page_bytes = static_cast<size_t>(stats.full_physical_page_bytes);
-		for (size_t output_index = 0U; output_index < entries.size(); ++output_index) {
-			auto& timing                       = timings->at(output_index);
-			timing.full_storage_bytes          = entries[output_index].record.payload_size;
+		for (size_t i = 0U; i < plan.rowgroups().size(); ++i) {
+			const auto output_index       = output_index_by_rowgroup[plan.rowgroups()[i]];
+			auto&      timing             = timings->at(output_index);
+			timing.logical_storage_bytes  = static_cast<size_t>(logical_bytes[i]);
+			timing.selected_storage_bytes = timing.logical_storage_bytes;
+			timing.full_storage_bytes     = entries[output_index].record.payload_size;
 			timing.selected_column_count  = static_cast<size_t>(stats.selected_column_count);
 			timing.full_column_count      = static_cast<size_t>(stats.full_column_count);
-			timing.sparse_read_supported       = true;
-			timing.used_sparse_read            = timing.storage_bytes < timing.full_storage_bytes;
+			timing.sparse_read_supported  = true;
+			timing.used_sparse_read       = timing.storage_bytes < timing.full_storage_bytes;
 			timing.used_column_range_read = true;
 			if (entries[output_index].record.payload_size == 0U) {
 				timing.sparse_fallback_reason = "metadata-only-rowgroup-zero-io";

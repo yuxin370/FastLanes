@@ -13,6 +13,7 @@
 #include "fls/io/io.hpp"
 #include "fls/io/read_source.hpp"
 #include "fls/reader/range_reader.hpp"
+#include "fls/reader/vector_read_plan.hpp"
 #include <array>
 #include <chrono>
 #include <cstring>
@@ -26,6 +27,64 @@
 #include <vector>
 
 namespace fastlanes {
+
+TEST(ReadSourceTest, ColumnPlanCountsLogicalBytesAndDistinctPagesBeforeAndAfterCoalescing) {
+	// Physical order is 2, 0. They share page 2, and group 1 has no payload.
+	struct Source final : EncodedVectorSource {
+		size_t rowgroup_count() const noexcept override {
+			return 3;
+		}
+		size_t column_count() const noexcept override {
+			return 4;
+		}
+		size_t descriptor_bytes() const noexcept override {
+			return 0;
+		}
+		void release_resident_pages() const noexcept override {
+		}
+		bool supports_direct_rowgroup_geometry() const noexcept override {
+			return false;
+		}
+		EncodedRowgroup decode_direct_rowgroup(size_t) const override {
+			throw std::logic_error("unavailable");
+		}
+		EncodedPayloadRange payload(size_t index) const override {
+			constexpr EncodedPayloadRange groups[] {{9216, 1536, 1024}, {0, 0, 1024}, {0, 9216, 1024}};
+			return groups[index];
+		}
+		std::vector<EncodedColumnRange> column_ranges(size_t index) const override {
+			if (index == 1) {
+				return std::vector<EncodedColumnRange>(4);
+			}
+			return {
+			    {0, 512}, {512, 512}, index == 0 ? EncodedColumnRange {1024, 512} : EncodedColumnRange {8192, 256}, {}};
+		}
+		std::unique_ptr<RowgroupDescriptorT> unpack_rowgroup(size_t) const override {
+			auto group = std::make_unique<RowgroupDescriptorT>();
+			for (size_t i = 0; i < column_count(); ++i) {
+				auto column                           = std::make_unique<ColumnDescriptorT>();
+				column->encoding_rpn                  = std::make_unique<RPNT>();
+				column->encoding_rpn->operator_tokens = {OperatorToken::EXP_UNCOMPRESSED_I16};
+				group->m_column_descriptors.push_back(std::move(column));
+			}
+			auto& alias           = *group->m_column_descriptors.back()->encoding_rpn;
+			alias.operator_tokens = {OperatorToken::EXP_EQUAL};
+			alias.operand_tokens  = {0};
+			return group;
+		}
+	} source;
+	std::vector<uint64_t> logical;
+	for (bool coalesce : {true, false}) {
+		const auto plan = compile_vector_read_plan(source, {2, 0, 1, 2}, {3, 2, 2}, {4096, coalesce}, &logical);
+		EXPECT_EQ(logical, (std::vector<uint64_t> {1024, 0, 768}));
+		EXPECT_EQ(plan.stats().logical_bytes, 1792U);
+		EXPECT_EQ(plan.stats().read_bytes, coalesce ? 2304U : 1792U);
+		EXPECT_EQ(plan.stats().physical_page_bytes, 2U * 4096U);
+		EXPECT_EQ(plan.stats().full_physical_page_bytes, 3U * 4096U);
+		ASSERT_EQ(plan.ranges().size(), coalesce ? 3U : 4U);
+		EXPECT_EQ(plan.ranges().front().size, coalesce ? 1536U : 512U);
+	}
+}
 
 TEST(ReadSourceTest, VerifiesDescriptorsBeyondTheDefaultTableBudget) {
 	flatbuffers::FlatBufferBuilder                       builder;

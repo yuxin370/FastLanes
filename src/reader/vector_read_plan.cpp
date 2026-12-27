@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <limits>
 #include <optional>
-#include <set>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 
 namespace fastlanes {
 namespace {
@@ -72,12 +72,48 @@ uint64_t checked_add(const uint64_t left, const uint64_t right, const char* cons
 	return left + right;
 }
 
+// Half-open page intervals. Rowgroup IDs need not follow physical file order.
+using PageIntervals = std::vector<std::pair<uint64_t, uint64_t>>;
+
+void add_pages(PageIntervals& pages, uint64_t offset, uint32_t size, uint32_t page_size) {
+	if (size != 0U) {
+		const auto end = checked_add(offset, size, "payload end");
+		pages.emplace_back(offset / page_size, (end - 1U) / page_size + 1U);
+	}
+}
+
+uint64_t covered_bytes(PageIntervals& pages, uint32_t page_size) {
+	if (!std::is_sorted(pages.begin(), pages.end())) {
+		std::sort(pages.begin(), pages.end());
+	}
+	uint64_t count = 0U;
+	uint64_t end   = 0U;
+	for (const auto& [first, past] : pages) {
+		if (past > end) {
+			count += past - std::max(first, end);
+			end = past;
+		}
+	}
+	if (count > std::numeric_limits<uint64_t>::max() / page_size) {
+		throw std::overflow_error("Encoded vector source page coverage overflow");
+	}
+	return count * page_size;
+}
+
 } // namespace
 
 VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&   descriptor,
                                         const std::vector<uint32_t>& selected_rowgroups,
                                         const std::vector<uint8_t>&  selected_columns,
                                         const VectorReadPlanOptions& options) {
+	return compile_vector_read_plan(descriptor, selected_rowgroups, selected_columns, options, nullptr);
+}
+
+VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&   descriptor,
+                                        const std::vector<uint32_t>& selected_rowgroups,
+                                        const std::vector<uint8_t>&  selected_columns,
+                                        const VectorReadPlanOptions& options,
+                                        std::vector<uint64_t>*       logical_bytes_by_rowgroup) {
 	if (options.page_size == 0U || (options.page_size & (options.page_size - 1U)) != 0U) {
 		throw std::invalid_argument("Encoded vector source read-plan page size must be a non-zero power of two");
 	}
@@ -116,25 +152,26 @@ VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&   descriptor,
 	        ? 0.0
 	        : static_cast<double>(plan.requested_columns_.size()) / static_cast<double>(descriptor.column_count());
 
-	std::set<uint64_t> covered_pages;
-	std::set<uint64_t> full_covered_pages;
+	if (logical_bytes_by_rowgroup) {
+		logical_bytes_by_rowgroup->clear();
+		logical_bytes_by_rowgroup->reserve(plan.rowgroups_.size());
+	}
+	PageIntervals pages;
+	pages.reserve(plan.rowgroups_.size());
+	std::vector<uint8_t>         physical_columns(descriptor.column_count());
+	std::vector<uint8_t>         visiting(descriptor.column_count());
+	std::vector<VectorReadRange> rowgroup_ranges;
+	rowgroup_ranges.reserve(plan.requested_columns_.size());
 	for (const auto rowgroup_index : plan.rowgroups_) {
 		const auto record = descriptor.payload(rowgroup_index);
 		plan.stats_.full_rowgroup_bytes =
 		    checked_add(plan.stats_.full_rowgroup_bytes, record.payload_size, "full-rowgroup byte count");
-		if (record.payload_size != 0U) {
-			const uint64_t first_full_page = record.payload_offset / options.page_size;
-			const uint64_t last_full_page  = (record.payload_offset + record.payload_size - 1U) / options.page_size;
-			for (uint64_t page = first_full_page; page <= last_full_page; ++page) {
-				full_covered_pages.insert(page);
+		add_pages(pages, record.payload_offset, record.payload_size, options.page_size);
+		std::fill(physical_columns.begin(), physical_columns.end(), 0U);
+		const auto resolve = [&](const auto& rowgroup) {
+			for (const auto column : plan.requested_columns_) {
+				add_column_dependencies(rowgroup, column, physical_columns, visiting);
 			}
-		}
-		std::vector<uint8_t> physical_columns(descriptor.column_count(), 0U);
-		std::vector<uint8_t> visiting(descriptor.column_count(), 0U);
-		const auto           resolve = [&](const auto& rowgroup) {
-            for (const auto column : plan.requested_columns_) {
-                add_column_dependencies(rowgroup, column, physical_columns, visiting);
-            }
 		};
 		if (descriptor.supports_direct_rowgroup_geometry()) {
 			resolve(descriptor.decode_direct_rowgroup(rowgroup_index));
@@ -143,7 +180,8 @@ VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&   descriptor,
 		}
 		const auto column_ranges = descriptor.column_ranges(rowgroup_index);
 
-		std::vector<VectorReadRange> rowgroup_ranges;
+		rowgroup_ranges.clear();
+		const auto logical_start = plan.stats_.logical_bytes;
 		for (size_t column = 0U; column < physical_columns.size(); ++column) {
 			if (physical_columns[column] == 0U) {
 				continue;
@@ -154,11 +192,9 @@ VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&   descriptor,
 			}
 			plan.stats_.logical_bytes = checked_add(plan.stats_.logical_bytes, range.size, "logical byte count");
 			rowgroup_ranges.push_back({record.payload_offset + range.offset, range.size, rowgroup_index, range.offset});
-			const uint64_t first_page = (record.payload_offset + range.offset) / options.page_size;
-			const uint64_t last_page  = (record.payload_offset + range.offset + range.size - 1U) / options.page_size;
-			for (uint64_t page = first_page; page <= last_page; ++page) {
-				covered_pages.insert(page);
-			}
+		}
+		if (logical_bytes_by_rowgroup) {
+			logical_bytes_by_rowgroup->push_back(plan.stats_.logical_bytes - logical_start);
 		}
 		plan.stats_.range_count += rowgroup_ranges.size();
 		std::sort(rowgroup_ranges.begin(), rowgroup_ranges.end(), [](const auto& left, const auto& right) {
@@ -186,20 +222,20 @@ VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&   descriptor,
 			previous.size = static_cast<uint32_t>(merged_end - previous.file_offset);
 		}
 	}
+	plan.stats_.full_physical_page_bytes = covered_bytes(pages, options.page_size);
+	// Merging adjacent ranges or gaps within one page never adds a page.
+	pages.clear();
+	pages.reserve(plan.ranges_.size());
 	for (const auto& range : plan.ranges_) {
 		plan.stats_.read_bytes = checked_add(plan.stats_.read_bytes, range.size, "read byte count");
+		add_pages(pages, range.file_offset, range.size, options.page_size);
 	}
 	plan.stats_.coalesced_run_count = plan.ranges_.size();
-	if (covered_pages.size() > std::numeric_limits<uint64_t>::max() / options.page_size ||
-	    full_covered_pages.size() > std::numeric_limits<uint64_t>::max() / options.page_size) {
-		throw std::overflow_error("Encoded vector source page coverage overflow");
-	}
-	plan.stats_.physical_page_bytes      = static_cast<uint64_t>(covered_pages.size()) * options.page_size;
-	plan.stats_.full_physical_page_bytes = static_cast<uint64_t>(full_covered_pages.size()) * options.page_size;
-	plan.stats_.physical_page_ratio      = plan.stats_.full_physical_page_bytes == 0U
-	                                           ? 0.0
-	                                           : static_cast<double>(plan.stats_.physical_page_bytes) /
-                                                static_cast<double>(plan.stats_.full_physical_page_bytes);
+	plan.stats_.physical_page_bytes = covered_bytes(pages, options.page_size);
+	plan.stats_.physical_page_ratio = plan.stats_.full_physical_page_bytes == 0U
+	                                      ? 0.0
+	                                      : static_cast<double>(plan.stats_.physical_page_bytes) /
+	                                            static_cast<double>(plan.stats_.full_physical_page_bytes);
 	return plan;
 }
 
