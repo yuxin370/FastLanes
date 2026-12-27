@@ -213,12 +213,15 @@ TEST(MemoryTable, ReusesConnectionGroupingAndSchemaAcrossLoads) {
 }
 
 template <typename T>
-void check_float_reload() {
+void check_float_reload(const std::vector<fastlanes::OperatorToken>& pool = {}) {
 	const auto file =
 	    std::filesystem::temp_directory_path() /
 	    ("fls-reload-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".fls");
 	fastlanes::Connection writer, reader;
 	writer.inline_footer();
+	if (!pool.empty()) {
+		writer.force_schema_pool(pool);
+	}
 	const auto                                   nan = std::numeric_limits<T>::quiet_NaN();
 	const auto                                   inf = std::numeric_limits<T>::infinity();
 	const std::array<T, 6>                       values {T(0), -T(0), inf, -inf, nan, nan};
@@ -244,6 +247,10 @@ void check_float_reload() {
 TEST(MemoryTable, ReloadAfterWritingReplacesLayoutAndPreservesFloatingPointBits) {
 	check_float_reload<float>();
 	check_float_reload<double>();
+	check_float_reload<float>({fastlanes::OperatorToken::EXP_GALP_FLT});
+	check_float_reload<double>({fastlanes::OperatorToken::EXP_GALP_DBL});
+	check_float_reload<float>({fastlanes::OperatorToken::EXP_ALP_FLT});
+	check_float_reload<double>({fastlanes::OperatorToken::EXP_ALP_DBL});
 }
 
 TEST(MemoryTable, MissingNullMapRemainsValidBeyondLegacy64VectorBoundary) {
