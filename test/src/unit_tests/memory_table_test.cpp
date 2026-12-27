@@ -10,6 +10,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <limits>
@@ -209,6 +210,40 @@ TEST(MemoryTable, ReusesConnectionGroupingAndSchemaAcrossLoads) {
 	EXPECT_EQ(connection.get_forced_schema(), schema);
 	EXPECT_TRUE(connection.is_forced_schema_pool());
 	EXPECT_EQ(connection.get_forced_schema_pool(), schema);
+}
+
+template <typename T>
+void check_float_reload() {
+	const auto file =
+	    std::filesystem::temp_directory_path() /
+	    ("fls-reload-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".fls");
+	fastlanes::Connection writer, reader;
+	writer.inline_footer();
+	const auto                                   nan = std::numeric_limits<T>::quiet_NaN();
+	const auto                                   inf = std::numeric_limits<T>::infinity();
+	const std::array<T, 6>                       values {T(0), -T(0), inf, -inf, nan, nan};
+	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span<const T>(values)}}};
+	const std::array<fastlanes::n_t, 2>          layout {4, 2};
+	for (const auto groups : {std::span<const fastlanes::n_t>(layout), std::span<const fastlanes::n_t>()}) {
+		writer.read_memory(columns, groups).to_fls(file);
+		auto table = reader.read_fls(file)->materialize();
+		std::filesystem::remove(file);
+		ASSERT_EQ(table->m_rowgroups.size(), groups.empty() ? 1U : groups.size());
+		size_t offset = 0;
+		for (const auto& group : table->m_rowgroups) {
+			const auto& data = std::get<fastlanes::up<fastlanes::TypedCol<T>>>(group->internal_rowgroup.at(0))->data;
+			ASSERT_LE(offset + group->n_tup, values.size());
+			ASSERT_GE(data.size(), group->n_tup);
+			EXPECT_EQ(std::memcmp(data.data(), values.data() + offset, group->n_tup * sizeof(T)), 0);
+			offset += group->n_tup;
+		}
+		EXPECT_EQ(offset, values.size());
+	}
+}
+
+TEST(MemoryTable, ReloadAfterWritingReplacesLayoutAndPreservesFloatingPointBits) {
+	check_float_reload<float>();
+	check_float_reload<double>();
 }
 
 TEST(MemoryTable, MissingNullMapRemainsValidBeyondLegacy64VectorBoundary) {

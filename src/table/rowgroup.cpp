@@ -22,7 +22,7 @@
 #include "fls/std/vector.hpp"
 #include "fls/table/attribute.hpp"
 #include "fls/table/chunk.hpp"
-#include <cassert>     // if you use asserts, or your macros depend on it
+#include <cassert> // if you use asserts, or your macros depend on it
 #include <cmath>
 #include <cstddef>     // ptrdiff_t
 #include <cstdint>     // int8_t, int16_t, int32_t, uint8_t, uint16_t, uint32_t, uint64_t
@@ -213,8 +213,8 @@ struct finalize_visitor {
 					typed_column->m_stats.is_double_castable        = false;
 				}
 			}
-			min                    = std::min(min, current_val);
-			max                    = std::max(max, current_val);
+			min = std::min(min, current_val);
+			max = std::max(max, current_val);
 		}
 	}
 
