@@ -35,7 +35,7 @@ python -m pip install -r requirements.txt
 ## Install the FastLanes SDK
 
 Use the FastLanes integration checkout with GPU support. FastLens requires
-the `core` and `gpu` components of FLS 0.1.5. Build both projects with the
+the `core` and `gpu` components of FLS 0.1.6. Build both projects with the
 same CUDA toolkit and architecture. This example uses sibling repositories
 and targets an H100.
 
@@ -92,11 +92,11 @@ export CUDACXX="$CUDA_HOME/bin/nvcc" CUDAHOSTCXX=/usr/bin/g++
 variant="$WHEELS/$FLS_CUDA_VARIANT"
 mkdir -p "$variant"
 python -m pip wheel --no-deps --no-build-isolation -w "$WHEELS" ../FastLanes
-python -m pip install --no-index --find-links "$WHEELS" pyfastlanes==0.1.5.dev1
+python -m pip install --no-index --find-links "$WHEELS" pyfastlanes==0.1.6.dev1
 export CMAKE_ARGS="-DCUDAToolkit_ROOT=$CUDA_HOME"
 python -m pip wheel --no-deps --no-build-isolation -w "$variant" ../FastLanes/gpu
 python -m pip install --no-index --find-links "$WHEELS" --find-links "$variant" \
-  "pyfastlanes-gpu==0.1.5.dev1+$FLS_CUDA_VARIANT"
+  "pyfastlanes-gpu==0.1.6.dev1+$FLS_CUDA_VARIANT"
 python -m pip wheel --no-deps --no-build-isolation -w "$variant" .
 ```
 
@@ -107,12 +107,23 @@ can cause pip to pick a different local version. Pip cannot detect the driver
 from the wheel tag.
 
 The native CI job takes the integration repository and its pinned commit
-from `FLS_SDK_REPOSITORY` and `FLS_SDK_REVISION`. The manual GPU job runs
+from `FLS_SDK_REPOSITORY` and `FLS_SDK_REVISION`. The GPU job runs
 on a trusted runner with CUDA toolkits under `/usr/local/cuda-12.8` and
 `/usr/local/cuda-13.0`. Set `FLS_WHEELS` to the local wheel directory with
 the pinned SDK, build dependencies, PyTorch and the matching torchvision,
 NumPy and Pillow test dependencies. The job builds FastLens locally, then
 installs and tests the wheel outside the checkout.
+
+Dispatch the workflow with `run_gpu` for a candidate. Set the repository
+variable `FLS_GPU_CI=true` to also test pushes to `fastlens` and
+`simulate/fastlens`. The weekly schedule only runs when the workflow is
+on the default branch. Pull requests never trigger the self-hosted job.
+Each toolkit archives the installed packages, mandatory test log and a
+four-image warm reader measurement. The latter reports the median of five
+trials after warmup. Set `FLS_READER_MIN_IPS_CU128` or
+`FLS_READER_MIN_IPS_CU130` in images/s to enforce a measured minimum for
+that runner. Both limits are unset by default. This check times selected
+reads and excludes model inference.
 
 ## Build and smoke test
 
