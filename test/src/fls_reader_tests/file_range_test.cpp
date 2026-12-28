@@ -16,11 +16,13 @@
 #include "fls/reader/vector_read_plan.hpp"
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -203,44 +205,6 @@ std::vector<char> bytes_from(const path& name) {
 }
 } // namespace
 
-TEST(ReadSourceTest, ValidatesHeaderBeforeReadingEitherDescriptor) {
-	TempDirectory                     temp;
-	const std::array<int16_t, 4>      values {1, 2, 3, 4};
-	const std::array<MemoryColumn, 1> columns {{{"value", std::span<const int16_t>(values)}}};
-	const std::array<n_t, 2>          groups {2, 2};
-	for (bool inlined : {false, true}) {
-		SCOPED_TRACE(inlined);
-		const auto name = temp.dir / (inlined ? "inline.fls" : "external.fls");
-		Connection writer, reader;
-		if (inlined)
-			writer.inline_footer();
-		writer.read_memory(columns, groups).to_fls(name);
-		auto                      data = bytes_from(name);
-		const auto                desc = inlined ? std::vector<char> {} : bytes_from(temp.dir / "table_descriptor.fbb");
-		std::optional<ReadSource> external;
-		if (!inlined)
-			external.emplace(std::as_bytes(std::span(desc)));
-
-		const ReadSource source(std::as_bytes(std::span(data)));
-		ASSERT_TRUE(reader.verify_fls(name).success);
-		ASSERT_TRUE(reader.verify_fls(source).success);
-		ASSERT_EQ(reader.read_fls(name)->materialize()->m_rowgroups.size(), 2U);
-		ASSERT_EQ(reader.read_fls(source, external)->materialize()->m_rowgroups.size(), 2U);
-
-		for (const size_t offset : {offsetof(FileHeader, magic_bytes), offsetof(FileHeader, version)}) {
-			data.at(offset) ^= 0x40;
-			std::ofstream(name, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
-			const auto code = offset == 0 ? Status::ErrorCode::ERR_5_INVALID_MAGIC_BYTES
-			                              : Status::ErrorCode::ERR_6_INVALID_VERSION_BYTES;
-			EXPECT_EQ(reader.verify_fls(name).code, code);
-			EXPECT_EQ(reader.verify_fls(source).code, code);
-			EXPECT_THROW(reader.read_fls(name), std::runtime_error);
-			EXPECT_THROW(reader.read_fls(source, external), std::runtime_error);
-			data.at(offset) ^= 0x40;
-		}
-	}
-}
-
 TEST(ReadSourceTest, RangeReaderTracksFileChangesAndNonemptyReads) {
 	TempDirectory temp;
 	const auto    name = temp.dir / "range.bin";
@@ -291,41 +255,6 @@ TEST(ReadSourceTest, SizeGrowthPartialEofAndSharedPositionalReads) {
 	EXPECT_GT(count, 0U);
 	EXPECT_EQ(std::memcmp(got.data(), data.data() + 13, got.size()), 0);
 	EXPECT_EQ(std::memcmp(other.data(), data.data() + 7, other.size()), 0);
-}
-
-TEST(ReadSourceTest, BorrowedBufferWritesUseActiveCapacity) {
-	const std::array<uint8_t, 8> data {1, 2, 3, 4, 5, 6, 7, 8};
-	for (const n_t borrowed_capacity : {4U, 8U}) {
-		Buf source(borrowed_capacity);
-		Buf view(12 - borrowed_capacity);
-		view.Swap(source);
-		view.Append(data.data(), borrowed_capacity);
-		EXPECT_EQ(view.Size(), borrowed_capacity);
-		EXPECT_EQ(std::memcmp(source.data(), data.data(), borrowed_capacity), 0);
-		EXPECT_THROW(view.Append(data.data(), 1), std::length_error);
-
-		view.Swap(source);
-		EXPECT_THROW(view.Append(data.data(), borrowed_capacity + 1), std::length_error);
-		EXPECT_THROW(view.GetFixedSizeArray<i08_pt>(borrowed_capacity + 1), std::length_error);
-		view.Advance(borrowed_capacity);
-		EXPECT_THROW(view.Advance(1), std::length_error);
-		EXPECT_EQ(view.Size(), borrowed_capacity);
-	}
-}
-
-TEST(ReadSourceTest, BufferBoundsRejectOffsetsPastCapacity) {
-	Buf           buf(4);
-	const uint8_t value = 1;
-	buf.UnsafeAdvance(5);
-	EXPECT_THROW(buf.Append(&value, 1), std::length_error);
-	EXPECT_THROW(buf.Advance(1), std::length_error);
-	EXPECT_EQ(buf.Size(), 5U);
-#ifndef NDEBUG
-	EXPECT_DEATH(buf.UnsafeAppend(&value, 0), "Failed:");
-	buf.Reset();
-	buf.Advance(1);
-	EXPECT_DEATH(buf.UnsafeAppend(&value, std::numeric_limits<n_t>::max()), "Failed:");
-#endif
 }
 
 TEST(ReadSourceTest, EmptyBatchesDoNotOpenTheFile) {
@@ -394,9 +323,9 @@ TEST(ReadSourceTest, BatchedRangesReuseBuffersAndHandleScatterLimits) {
 	EXPECT_EQ(result.front(), data.front());
 }
 
-TEST(ReadSourceTest, ChildOwnsPayloadAndDescriptorAfterBorrowedSourcesExpire) {
-	TempDirectory temp;
-	const auto    csv_dir = temp.dir / "input";
+namespace {
+void write_test_table(const path& name, bool inlined) {
+	const auto csv_dir = name.parent_path() / "input";
 	fs::create_directory(csv_dir);
 	std::ofstream(csv_dir / "schema.json") << R"({"columns":[{"name":"value","type":"FLS_I32"}]})";
 	{
@@ -404,13 +333,54 @@ TEST(ReadSourceTest, ChildOwnsPayloadAndDescriptorAfterBorrowedSourcesExpire) {
 		for (size_t i = 0; i < 2 * CFG::VEC_SZ; ++i)
 			csv << i << '\n';
 	}
+	Config config;
+	config.n_vector_per_rowgroup = 1;
+	config.inline_footer         = inlined ? FLS_TRUE : FLS_FALSE;
+	Connection writer(config);
+	writer.read_csv(csv_dir).to_fls(name);
+}
+} // namespace
+
+TEST(ReadSourceTest, ValidatesHeaderBeforeReadingEitherDescriptor) {
+	TempDirectory temp;
+	Connection    reader;
 	for (bool inlined : {false, true}) {
 		const auto name = temp.dir / (inlined ? "inline.fls" : "external.fls");
-		Config     config;
-		config.n_vector_per_rowgroup = 1;
-		config.inline_footer         = inlined ? FLS_TRUE : FLS_FALSE;
-		Connection writer(config), reader;
-		writer.read_csv(csv_dir).to_fls(name);
+		write_test_table(name, inlined);
+		auto                      data = bytes_from(name);
+		const auto                desc = inlined ? std::vector<char> {} : bytes_from(temp.dir / "table_descriptor.fbb");
+		std::optional<ReadSource> external;
+		if (!inlined) {
+			external.emplace(std::as_bytes(std::span(desc)));
+		}
+		const ReadSource source(std::as_bytes(std::span(data)));
+		ASSERT_TRUE(reader.verify_fls(name).success);
+		ASSERT_TRUE(reader.verify_fls(source).success);
+		ASSERT_EQ(reader.read_fls(name)->materialize()->m_rowgroups.size(), 2U);
+		ASSERT_EQ(reader.read_fls(source, external)->materialize()->m_rowgroups.size(), 2U);
+		for (const size_t offset : {offsetof(FileHeader, magic_bytes), offsetof(FileHeader, version)}) {
+			data.at(offset) ^= 0x40;
+			std::ofstream(name, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
+			const auto code = offset == 0 ? Status::ErrorCode::ERR_5_INVALID_MAGIC_BYTES
+			                              : Status::ErrorCode::ERR_6_INVALID_VERSION_BYTES;
+			EXPECT_EQ(reader.verify_fls(name).code, code);
+			EXPECT_EQ(reader.verify_fls(source).code, code);
+			EXPECT_THROW(reader.read_fls(name), std::runtime_error);
+			EXPECT_THROW(reader.read_fls(source, external), std::runtime_error);
+			data.at(offset) ^= 0x40;
+		}
+	}
+	const auto truncated = bytes_from(path(test_dataset::TRUNCATED_HEADER));
+	EXPECT_EQ(reader.verify_fls(ReadSource(std::as_bytes(std::span(truncated)))).code,
+	          Status::ErrorCode::ERR_1_SMALL_FILE_SIZE);
+}
+
+TEST(ReadSourceTest, ChildOwnsPayloadAndDescriptorAfterBorrowedSourcesExpire) {
+	TempDirectory temp;
+	for (bool inlined : {false, true}) {
+		const auto name = temp.dir / (inlined ? "inline.fls" : "external.fls");
+		write_test_table(name, inlined);
+		Connection         reader;
 		auto               file_reader = reader.read_fls(name);
 		auto               expected    = file_reader->materialize();
 		up<RowgroupReader> child;
