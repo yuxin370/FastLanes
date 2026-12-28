@@ -1161,7 +1161,7 @@ SparseRecipePrehydrateStats prehydrate_sparse_recipe_access(
 	std::mutex          failure_mutex;
 	std::exception_ptr  failure;
 	const auto wall_begin = std::chrono::steady_clock::now();
-	std::vector<std::thread> workers;
+	std::vector<std::jthread> workers;
 	workers.reserve(stats.worker_count);
 	for (size_t worker = 0U; worker < stats.worker_count; ++worker) {
 		workers.emplace_back([&]() {
@@ -1528,9 +1528,10 @@ void parallel_for_views(const size_t count, const size_t requested_workers, Call
 		}
 		return;
 	}
-	std::atomic<size_t>        next {0U};
-	std::vector<std::thread>   workers;
+	std::atomic<size_t>             next {0U};
 	std::vector<std::exception_ptr> errors(worker_count);
+	// Join on partial launch failure before the captured state is destroyed.
+	std::vector<std::jthread> workers;
 	workers.reserve(worker_count);
 	for (size_t worker = 0U; worker < worker_count; ++worker) {
 		workers.emplace_back([&, worker]() {
