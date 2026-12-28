@@ -1,13 +1,13 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/encodings/slpatch.cuh
+// gpu/include/fls/gpu/codecs/encodings/slpatch.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_COMPRESSION_COLUMNS_SLPATCH_CUH
 #define FLS_GPU_COMPRESSION_COLUMNS_SLPATCH_CUH
 
-#include "fls/gpu/codecs/encodings/ffor.cuh"
 #include "fls/gpu/codecs/consts.cuh"
+#include "fls/gpu/codecs/encodings/ffor.cuh"
 
 namespace fastlanes::gpu::codec {
 namespace device {
@@ -41,7 +41,7 @@ struct SLPATCHColumn {
 
 	FFORColumn<T> ffor; // base values
 
-	size_t    n_exceptions;       // total number of exceptions
+	size_t              n_exceptions;       // total number of exceptions
 	HostArray<uint32_t> exceptions_offsets; // exception values
 	HostArray<T>        exceptions;         // exception values
 	HostArray<uint16_t> positions;          // exception positions in vectors

@@ -1,3 +1,8 @@
+// ────────────────────────────────────────────────────────
+// |                      FastLanes                       |
+// ────────────────────────────────────────────────────────
+// gpu/src/api/decode.cu
+// ────────────────────────────────────────────────────────
 #include "cuda/launch/launch.cuh"
 #include "engine/materialization/metadata.cuh"
 #include "engine/operators/rowgroup.cuh"
@@ -156,17 +161,18 @@ DecodedBatch DecodeContext::decode_async(std::span<const RowgroupRequest> reques
 	auto&                          workset = state.workset;
 	runtime::ExecutionWorksetGuard guard(workset);
 	execution::ExecutionConfig     cfg;
-	cfg.unpack_n_vectors                   = options.unpack_n_vectors;
+	cfg.unpack_n_vectors = options.unpack_n_vectors;
 	runtime::validate_unpack_config(cfg);
 	workset.outputs.minimum_capacity_bytes = options.minimum_output_bytes;
 	size_t columns = 0, scatters = 0;
 	for (const auto& request : requests) {
 		// Kernels write complete physical vectors, including the padded logical tail.
-		const auto& group = request.rowgroup;
+		const auto&      group = request.rowgroup;
 		constexpr size_t width = codec::consts::VALUES_PER_VECTOR;
-		if (group.n_values % width != 0 || group.n_vecs != group.n_values / width ||
-		    group.n_tuples == 0 || group.n_tuples > group.n_values || group.n_values - group.n_tuples >= width) {
-			throw std::invalid_argument("GPU rowgroup needs complete physical vectors matching its logical tuple count");
+		if (group.n_values % width != 0 || group.n_vecs != group.n_values / width || group.n_tuples == 0 ||
+		    group.n_tuples > group.n_values || group.n_values - group.n_tuples >= width) {
+			throw std::invalid_argument(
+			    "GPU rowgroup needs complete physical vectors matching its logical tuple count");
 		}
 		if (request.vectors && request.vectors->empty()) {
 			throw std::invalid_argument("GPU vector selection cannot be empty");

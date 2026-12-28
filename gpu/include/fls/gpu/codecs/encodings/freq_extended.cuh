@@ -1,13 +1,13 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/encodings/freq_extended.cuh
+// gpu/include/fls/gpu/codecs/encodings/freq_extended.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_COMPRESSION_COLUMNS_FREQ_EXTENDED_CUH
 #define FLS_GPU_COMPRESSION_COLUMNS_FREQ_EXTENDED_CUH
 
-#include "fls/gpu/codecs/encodings/base.cuh"
 #include "fls/gpu/codecs/consts.cuh"
+#include "fls/gpu/codecs/encodings/base.cuh"
 #include "fls/gpu/cuda/memory/device_arena.cuh"
 #include "fls/gpu/cuda/memory/gpu_array.cuh"
 #include <limits>
@@ -21,13 +21,13 @@ struct FREQExtendedColumn {
 	size_t n_values;
 	size_t n_vecs;
 
-		T frequent_value; // per-column frequent value
+	T frequent_value; // per-column frequent value
 
-		size_t    n_exceptions;       // total number of exceptions
-		uint32_t* exceptions_offsets; // expection offsets in exception array
-		T*        exceptions;         // exception values
-		uint16_t* positions;          // exception positions in vectors
-		uint16_t* offsets_counts;     // offsets and counts per lane
+	size_t    n_exceptions;       // total number of exceptions
+	uint32_t* exceptions_offsets; // expection offsets in exception array
+	T*        exceptions;         // exception values
+	uint16_t* positions;          // exception positions in vectors
+	uint16_t* offsets_counts;     // offsets and counts per lane
 };
 
 } // namespace device
@@ -42,13 +42,13 @@ struct FREQExtendedColumn {
 	size_t n_values;
 	size_t n_vecs;
 
-		T frequent_value; // per-column frequent value
+	T frequent_value; // per-column frequent value
 
-		size_t    n_exceptions;       // total number of exceptions
-		HostArray<uint32_t> exceptions_offsets; // expection offsets in exception array
-		HostArray<T>        exceptions;         // exception values
-		HostArray<uint16_t> positions;          // exception positions in vectors
-		HostArray<uint16_t> offsets_counts;     // offsets and counts per lane
+	size_t              n_exceptions;       // total number of exceptions
+	HostArray<uint32_t> exceptions_offsets; // expection offsets in exception array
+	HostArray<T>        exceptions;         // exception values
+	HostArray<uint16_t> positions;          // exception positions in vectors
+	HostArray<uint16_t> offsets_counts;     // offsets and counts per lane
 
 	size_t get_n_values() const {
 		return n_values;
@@ -76,11 +76,12 @@ struct FREQExtendedColumn {
 		auto         i_exc_off = arena.template add<uint32_t>(n_vecs, exceptions_offsets);
 		auto         i_exc     = arena.template add<T>(n_exceptions, exceptions, buf);
 		auto         i_pos     = arena.template add<uint16_t>(n_exceptions, positions, buf);
-		auto         i_oc      = arena.template add<uint16_t>(n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<T>(), offsets_counts);
-		out.n_values           = n_values;
-		out.n_vecs             = n_vecs;
-		out.frequent_value     = frequent_value;
-		out.n_exceptions       = n_exceptions;
+		auto         i_oc =
+		    arena.template add<uint16_t>(n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<T>(), offsets_counts);
+		out.n_values       = n_values;
+		out.n_vecs         = n_vecs;
+		out.frequent_value = frequent_value;
+		out.n_exceptions   = n_exceptions;
 		arena.resolve_to(reinterpret_cast<void**>(&out.exceptions_offsets), i_exc_off);
 		arena.resolve_to(reinterpret_cast<void**>(&out.exceptions), i_exc);
 		arena.resolve_to(reinterpret_cast<void**>(&out.positions), i_pos);

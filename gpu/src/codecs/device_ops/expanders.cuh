@@ -1,13 +1,13 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/device_ops/expanders.cuh
+// gpu/src/codecs/device_ops/expanders.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_DECOMPRESSION_PRIMITIVES_EXPANDERS_CUH
 #define FLS_GPU_DECOMPRESSION_PRIMITIVES_EXPANDERS_CUH
 
-#include "codecs/device_types.cuh"
 #include "codecs/device_ops/functors.cuh"
+#include "codecs/device_types.cuh"
 #include "codecs/encodings/all.cuh"
 #include "codecs/utils.cuh"
 #include <assert.h>
@@ -28,9 +28,9 @@ public:
 template <typename ValueT, typename IndexT, unsigned UNPACK_N_VECTORS, unsigned UNPACK_N_VALUES>
 struct DummyRLEExpander : fastlanes::gpu::codec::device::RLEExpanderBase<ValueT, IndexT> {
 private:
-	const ValueT* rle_values;
+	const ValueT*   rle_values;
 	const uint32_t* rle_offsets;
-	const vi_t    base_vector_index;
+	const vi_t      base_vector_index;
 
 public:
 	__device__ __forceinline__ ValueT decode_value(const size_t base_offset, const IndexT code) const {
@@ -59,8 +59,7 @@ public:
 	}
 
 	template <typename ColumnT>
-	__device__ __forceinline__
-	DummyRLEExpander(const ColumnT column, const vi_t vector_index, const lane_t lane)
+	__device__ __forceinline__ DummyRLEExpander(const ColumnT column, const vi_t vector_index, const lane_t lane)
 	    : rle_values(column.rle_values)
 	    , rle_offsets(column.rle_offsets)
 	    , base_vector_index(vector_index) {
@@ -117,14 +116,15 @@ public:
 		start_index += UNPACK_N_VALUES; // will traverse the whole vectors
 	}
 
-	__device__ __forceinline__
-	DummyCROSSRLEExpander(const fastlanes::gpu::codec::device::CROSSRLEColumn<T> column, const vi_t vector_index, const lane_t lane) {
+	__device__ __forceinline__ DummyCROSSRLEExpander(const fastlanes::gpu::codec::device::CROSSRLEColumn<T> column,
+	                                                 const vi_t   vector_index,
+	                                                 const lane_t lane) {
 #pragma unroll
 		for (int v {0}; v < UNPACK_N_VECTORS; ++v) {
-			auto vec_index        = vector_index + v;
-			vec_values[v]         = column.values + column.offsets[vec_index];
-			vec_lengths[v]        = column.lengths + column.offsets[vec_index];
-			vec_base[v]           = static_cast<int32_t>(vec_index * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR) + lane;
+			auto vec_index = vector_index + v;
+			vec_values[v]  = column.values + column.offsets[vec_index];
+			vec_lengths[v] = column.lengths + column.offsets[vec_index];
+			vec_base[v]    = static_cast<int32_t>(vec_index * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR) + lane;
 			vec_runs_positions[v] = column.run_positions[column.offsets[vec_index]];
 		}
 	}
@@ -216,9 +216,8 @@ public:
 		start_index += UNPACK_N_VALUES;
 	}
 
-	__device__ __forceinline__ StatefulCacheCROSSRLEExpander(const fastlanes::gpu::codec::device::CROSSRLEColumn<T> column,
-	                                                         const vi_t                              vector_index,
-	                                                         const lane_t                            lane) {
+	__device__ __forceinline__ StatefulCacheCROSSRLEExpander(
+	    const fastlanes::gpu::codec::device::CROSSRLEColumn<T> column, const vi_t vector_index, const lane_t lane) {
 #pragma unroll
 		for (int v = 0; v < (int)UNPACK_N_VECTORS; ++v) {
 			auto vec_index = vector_index + v;
@@ -227,7 +226,8 @@ public:
 			vec_values[v]  = column.values + off;
 			vec_lengths[v] = column.lengths + off;
 
-			vec_base[v] = static_cast<uint32_t>(vec_index * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR) + static_cast<uint32_t>(lane);
+			vec_base[v] = static_cast<uint32_t>(vec_index * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR) +
+			              static_cast<uint32_t>(lane);
 
 			// init cursor state at first run
 			vec_run_index[v] = 0;
@@ -302,8 +302,8 @@ public:
 	}
 
 	__device__ __forceinline__ StatefulCROSSRLEExpander(const fastlanes::gpu::codec::device::CROSSRLEColumn<T> column,
-	                                                    const vi_t                              vector_index,
-	                                                    const lane_t                            lane) {
+	                                                    const vi_t   vector_index,
+	                                                    const lane_t lane) {
 #pragma unroll
 		for (int v = 0; v < (int)UNPACK_N_VECTORS; ++v) {
 			auto vec_index = vector_index + v;
@@ -311,7 +311,8 @@ public:
 			vec_values[v]  = column.values + column.offsets[vec_index];
 			vec_lengths[v] = column.lengths + column.offsets[vec_index];
 
-			vec_base[v] = static_cast<uint32_t>(vec_index * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR) + (uint32_t)lane;
+			vec_base[v] =
+			    static_cast<uint32_t>(vec_index * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR) + (uint32_t)lane;
 
 			// init cursor state at first run
 			vec_run_index[v]  = 0;
@@ -363,9 +364,8 @@ private:
 	}
 
 public:
-	__device__ __forceinline__ PrefetchStatefulCROSSRLEExpander(const fastlanes::gpu::codec::device::CROSSRLEColumn<T> column,
-	                                                            const vi_t                              vector_index,
-	                                                            const lane_t                            lane) {
+	__device__ __forceinline__ PrefetchStatefulCROSSRLEExpander(
+	    const fastlanes::gpu::codec::device::CROSSRLEColumn<T> column, const vi_t vector_index, const lane_t lane) {
 #pragma unroll
 		for (int v = 0; v < (int)UNPACK_N_VECTORS; ++v) {
 			const auto vec_index = vector_index + (vi_t)v;
@@ -377,7 +377,8 @@ public:
 			vec_lengths[v]   = column.lengths + off0;
 			vec_run_count[v] = off1 - off0; // >=1
 
-			vec_base[v] = static_cast<uint32_t>(vec_index * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR) + (uint32_t)lane;
+			vec_base[v] =
+			    static_cast<uint32_t>(vec_index * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR) + (uint32_t)lane;
 
 			// init at first run
 			vec_run_index[v] = 0;
@@ -527,9 +528,8 @@ public:
 		start_index += UNPACK_N_VALUES;
 	}
 
-	__device__ __forceinline__ StatefulAdvanceCROSSRLEExpander(const fastlanes::gpu::codec::device::CROSSRLEColumn<T> column,
-	                                                           const vi_t                              vector_index,
-	                                                           const lane_t                            lane) {
+	__device__ __forceinline__ StatefulAdvanceCROSSRLEExpander(
+	    const fastlanes::gpu::codec::device::CROSSRLEColumn<T> column, const vi_t vector_index, const lane_t lane) {
 #pragma unroll
 		for (int v = 0; v < (int)UNPACK_N_VECTORS; ++v) {
 			auto vec_index = vector_index + v;
@@ -537,7 +537,8 @@ public:
 			vec_values[v]  = column.values + column.offsets[vec_index];
 			vec_lengths[v] = column.lengths + column.offsets[vec_index];
 
-			vec_base[v] = static_cast<uint32_t>(vec_index * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR) + (uint32_t)lane;
+			vec_base[v] =
+			    static_cast<uint32_t>(vec_index * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR) + (uint32_t)lane;
 
 			// init cursor state at first run
 			vec_run_index[v]  = 0;
@@ -682,9 +683,8 @@ public:
 		start_index += UNPACK_N_VALUES;
 	}
 
-	__device__ __forceinline__ StatefulShuffleCROSSRLEExpander(const fastlanes::gpu::codec::device::CROSSRLEColumn<T> column,
-	                                                           const vi_t                              vector_index,
-	                                                           const lane_t                            lane)
+	__device__ __forceinline__ StatefulShuffleCROSSRLEExpander(
+	    const fastlanes::gpu::codec::device::CROSSRLEColumn<T> column, const vi_t vector_index, const lane_t lane)
 	    : lane_(lane) {
 		constexpr int N_LANES = fastlanes::gpu::codec::utils::get_n_lanes<INT_T>();
 
@@ -732,9 +732,8 @@ private:
 	UINT_T   run_val_[UNPACK_N_VECTORS];
 
 public:
-	__device__ __forceinline__ StatefulExtendedCROSSRLEExpander(const fastlanes::gpu::codec::device::CROSSRLEExtendedColumn<T> col,
-	                                                            const vi_t   vec_index,
-	                                                            const lane_t lane)
+	__device__ __forceinline__ StatefulExtendedCROSSRLEExpander(
+	    const fastlanes::gpu::codec::device::CROSSRLEExtendedColumn<T> col, const vi_t vec_index, const lane_t lane)
 	    : lane_(lane) {
 		constexpr uint32_t N_LANES = (uint32_t)fastlanes::gpu::codec::utils::get_n_lanes<INT_T>();
 

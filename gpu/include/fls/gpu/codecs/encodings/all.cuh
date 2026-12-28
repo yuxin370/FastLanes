@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/encodings/all.cuh
+// gpu/include/fls/gpu/codecs/encodings/all.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_COMPRESSION_COLUMNS_ALL_CUH
 #define FLS_GPU_COMPRESSION_COLUMNS_ALL_CUH

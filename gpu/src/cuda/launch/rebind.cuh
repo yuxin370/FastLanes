@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/kernels/rebind.cuh
+// gpu/src/cuda/launch/rebind.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_ENGINE_KERNELS_REBIND_CUH
 #define FLS_GPU_ENGINE_KERNELS_REBIND_CUH
@@ -22,7 +22,8 @@ struct RebindUnpackVectors<fastlanes::gpu::codec::device::FFORFunctor<T, OLD_UNP
 };
 
 template <typename T, unsigned OLD_UNPACK_N_VECTORS, typename IndexT, unsigned NEW_UNPACK_N_VECTORS>
-struct RebindUnpackVectors<fastlanes::gpu::codec::device::DICTFunctor<T, OLD_UNPACK_N_VECTORS, IndexT>, NEW_UNPACK_N_VECTORS> {
+struct RebindUnpackVectors<fastlanes::gpu::codec::device::DICTFunctor<T, OLD_UNPACK_N_VECTORS, IndexT>,
+                           NEW_UNPACK_N_VECTORS> {
 	using type = fastlanes::gpu::codec::device::DICTFunctor<T, NEW_UNPACK_N_VECTORS, IndexT>;
 };
 
@@ -85,10 +86,9 @@ template <typename OutT,
           typename OutputProcessor,
           typename InT,
           unsigned NEW_UNPACK_N_VECTORS>
-struct RebindUnpackVectors<
-    fastlanes::gpu::codec::device::BitUnpackerLaneTile<
-        OutT, OLD_UNPACK_N_VECTORS, UNPACK_N_VALUES, OutputProcessor, InT>,
-    NEW_UNPACK_N_VECTORS> {
+struct RebindUnpackVectors<fastlanes::gpu::codec::device::
+                               BitUnpackerLaneTile<OutT, OLD_UNPACK_N_VECTORS, UNPACK_N_VALUES, OutputProcessor, InT>,
+                           NEW_UNPACK_N_VECTORS> {
 	using type = fastlanes::gpu::codec::device::BitUnpackerLaneTile<
 	    OutT,
 	    NEW_UNPACK_N_VECTORS,
@@ -97,11 +97,11 @@ struct RebindUnpackVectors<
 	    InT>;
 };
 
-#define FLS_GPU_REBIND_T_UV(TypeName)                                                                                     \
+#define FLS_GPU_REBIND_T_UV(TypeName)                                                                                  \
 	template <typename T, unsigned OLD_UNPACK_N_VECTORS, unsigned UNPACK_N_VALUES, unsigned NEW_UNPACK_N_VECTORS>      \
-	struct RebindUnpackVectors<fastlanes::gpu::codec::device::TypeName<T, OLD_UNPACK_N_VECTORS, UNPACK_N_VALUES>,                \
+	struct RebindUnpackVectors<fastlanes::gpu::codec::device::TypeName<T, OLD_UNPACK_N_VECTORS, UNPACK_N_VALUES>,      \
 	                           NEW_UNPACK_N_VECTORS> {                                                                 \
-		using type = fastlanes::gpu::codec::device::TypeName<T, NEW_UNPACK_N_VECTORS, UNPACK_N_VALUES>;                          \
+		using type = fastlanes::gpu::codec::device::TypeName<T, NEW_UNPACK_N_VECTORS, UNPACK_N_VALUES>;                \
 	}
 
 FLS_GPU_REBIND_T_UV(DummyFREQExceptionPatcher);
@@ -139,11 +139,11 @@ template <typename T,
           unsigned OLD_UNPACK_N_VECTORS,
           unsigned UNPACK_N_VALUES,
           unsigned NEW_UNPACK_N_VECTORS>
-struct RebindUnpackVectors<
-    fastlanes::gpu::codec::device::StatefulSLPATCHDictExceptionPatcher<T, IndexT, OLD_UNPACK_N_VECTORS, UNPACK_N_VALUES>,
-    NEW_UNPACK_N_VECTORS> {
-	using type =
-	    fastlanes::gpu::codec::device::StatefulSLPATCHDictExceptionPatcher<T, IndexT, NEW_UNPACK_N_VECTORS, UNPACK_N_VALUES>;
+struct RebindUnpackVectors<fastlanes::gpu::codec::device::
+                               StatefulSLPATCHDictExceptionPatcher<T, IndexT, OLD_UNPACK_N_VECTORS, UNPACK_N_VALUES>,
+                           NEW_UNPACK_N_VECTORS> {
+	using type = fastlanes::gpu::codec::device::
+	    StatefulSLPATCHDictExceptionPatcher<T, IndexT, NEW_UNPACK_N_VECTORS, UNPACK_N_VALUES>;
 };
 
 template <typename T,
@@ -151,11 +151,11 @@ template <typename T,
           unsigned OLD_UNPACK_N_VECTORS,
           unsigned UNPACK_N_VALUES,
           unsigned NEW_UNPACK_N_VECTORS>
-struct RebindUnpackVectors<
-    fastlanes::gpu::codec::device::StatelessSLPATCHDictExceptionPatcher<T, IndexT, OLD_UNPACK_N_VECTORS, UNPACK_N_VALUES>,
-    NEW_UNPACK_N_VECTORS> {
-	using type =
-	    fastlanes::gpu::codec::device::StatelessSLPATCHDictExceptionPatcher<T, IndexT, NEW_UNPACK_N_VECTORS, UNPACK_N_VALUES>;
+struct RebindUnpackVectors<fastlanes::gpu::codec::device::
+                               StatelessSLPATCHDictExceptionPatcher<T, IndexT, OLD_UNPACK_N_VECTORS, UNPACK_N_VALUES>,
+                           NEW_UNPACK_N_VECTORS> {
+	using type = fastlanes::gpu::codec::device::
+	    StatelessSLPATCHDictExceptionPatcher<T, IndexT, NEW_UNPACK_N_VECTORS, UNPACK_N_VALUES>;
 };
 
 template <typename ValueT,
@@ -163,8 +163,9 @@ template <typename ValueT,
           unsigned OLD_UNPACK_N_VECTORS,
           unsigned UNPACK_N_VALUES,
           unsigned NEW_UNPACK_N_VECTORS>
-struct RebindUnpackVectors<fastlanes::gpu::codec::device::DummyRLEExpander<ValueT, IndexT, OLD_UNPACK_N_VECTORS, UNPACK_N_VALUES>,
-                           NEW_UNPACK_N_VECTORS> {
+struct RebindUnpackVectors<
+    fastlanes::gpu::codec::device::DummyRLEExpander<ValueT, IndexT, OLD_UNPACK_N_VECTORS, UNPACK_N_VALUES>,
+    NEW_UNPACK_N_VECTORS> {
 	using type = fastlanes::gpu::codec::device::DummyRLEExpander<ValueT, IndexT, NEW_UNPACK_N_VECTORS, UNPACK_N_VALUES>;
 };
 
@@ -175,11 +176,11 @@ template <typename T,
           unsigned NEW_UNPACK_N_VECTORS>
 struct RebindUnpackVectors<fastlanes::gpu::codec::device::BPDecompressor<T, OLD_UNPACK_N_VECTORS, UnpackerT, ColumnT>,
                            NEW_UNPACK_N_VECTORS> {
-	using type =
-	    fastlanes::gpu::codec::device::BPDecompressor<T,
-	                                        NEW_UNPACK_N_VECTORS,
-	                                        typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
-	                                        ColumnT>;
+	using type = fastlanes::gpu::codec::device::BPDecompressor<
+	    T,
+	    NEW_UNPACK_N_VECTORS,
+	    typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
+	    ColumnT>;
 };
 
 template <typename T,
@@ -189,11 +190,11 @@ template <typename T,
           unsigned NEW_UNPACK_N_VECTORS>
 struct RebindUnpackVectors<fastlanes::gpu::codec::device::FFORDecompressor<T, OLD_UNPACK_N_VECTORS, UnpackerT, ColumnT>,
                            NEW_UNPACK_N_VECTORS> {
-	using type =
-	    fastlanes::gpu::codec::device::FFORDecompressor<T,
-	                                          NEW_UNPACK_N_VECTORS,
-	                                          typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
-	                                          ColumnT>;
+	using type = fastlanes::gpu::codec::device::FFORDecompressor<
+	    T,
+	    NEW_UNPACK_N_VECTORS,
+	    typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
+	    ColumnT>;
 };
 
 template <typename T,
@@ -201,13 +202,14 @@ template <typename T,
           typename UnpackerT,
           typename ColumnT,
           unsigned NEW_UNPACK_N_VECTORS>
-struct RebindUnpackVectors<fastlanes::gpu::codec::device::DELTADecompressor<T, OLD_UNPACK_N_VECTORS, UnpackerT, ColumnT>,
-                           NEW_UNPACK_N_VECTORS> {
-	using type =
-	    fastlanes::gpu::codec::device::DELTADecompressor<T,
-	                                           NEW_UNPACK_N_VECTORS,
-	                                           typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
-	                                           ColumnT>;
+struct RebindUnpackVectors<
+    fastlanes::gpu::codec::device::DELTADecompressor<T, OLD_UNPACK_N_VECTORS, UnpackerT, ColumnT>,
+    NEW_UNPACK_N_VECTORS> {
+	using type = fastlanes::gpu::codec::device::DELTADecompressor<
+	    T,
+	    NEW_UNPACK_N_VECTORS,
+	    typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
+	    ColumnT>;
 };
 
 template <typename T,
@@ -215,8 +217,9 @@ template <typename T,
           typename UnpackerT,
           typename ColumnT,
           unsigned NEW_UNPACK_N_VECTORS>
-struct RebindUnpackVectors<fastlanes::gpu::codec::device::DELTARegisterDecompressor<T, OLD_UNPACK_N_VECTORS, UnpackerT, ColumnT>,
-                           NEW_UNPACK_N_VECTORS> {
+struct RebindUnpackVectors<
+    fastlanes::gpu::codec::device::DELTARegisterDecompressor<T, OLD_UNPACK_N_VECTORS, UnpackerT, ColumnT>,
+    NEW_UNPACK_N_VECTORS> {
 	using type = fastlanes::gpu::codec::device::DELTARegisterDecompressor<
 	    T,
 	    NEW_UNPACK_N_VECTORS,
@@ -229,19 +232,20 @@ template <typename T,
           unsigned UNPACK_N_VALUES,
           typename ColumnT,
           unsigned NEW_UNPACK_N_VECTORS>
-struct RebindUnpackVectors<fastlanes::gpu::codec::device::CONSTANTDecompressor<T, OLD_UNPACK_N_VECTORS, UNPACK_N_VALUES, ColumnT>,
-                           NEW_UNPACK_N_VECTORS> {
+struct RebindUnpackVectors<
+    fastlanes::gpu::codec::device::CONSTANTDecompressor<T, OLD_UNPACK_N_VECTORS, UNPACK_N_VALUES, ColumnT>,
+    NEW_UNPACK_N_VECTORS> {
 	using type = fastlanes::gpu::codec::device::CONSTANTDecompressor<T, NEW_UNPACK_N_VECTORS, UNPACK_N_VALUES, ColumnT>;
 };
 
 template <typename T, unsigned OLD_UNPACK_N_VECTORS, typename PatcherT, typename ColumnT, unsigned NEW_UNPACK_N_VECTORS>
 struct RebindUnpackVectors<fastlanes::gpu::codec::device::FREQDecompressor<T, OLD_UNPACK_N_VECTORS, PatcherT, ColumnT>,
                            NEW_UNPACK_N_VECTORS> {
-	using type =
-	    fastlanes::gpu::codec::device::FREQDecompressor<T,
-	                                          NEW_UNPACK_N_VECTORS,
-	                                          typename RebindUnpackVectors<PatcherT, NEW_UNPACK_N_VECTORS>::type,
-	                                          ColumnT>;
+	using type = fastlanes::gpu::codec::device::FREQDecompressor<
+	    T,
+	    NEW_UNPACK_N_VECTORS,
+	    typename RebindUnpackVectors<PatcherT, NEW_UNPACK_N_VECTORS>::type,
+	    ColumnT>;
 };
 
 template <typename T,
@@ -253,12 +257,12 @@ template <typename T,
 struct RebindUnpackVectors<
     fastlanes::gpu::codec::device::SLPATCHDecompressor<T, OLD_UNPACK_N_VECTORS, UnpackerT, PatcherT, ColumnT>,
     NEW_UNPACK_N_VECTORS> {
-	using type =
-	    fastlanes::gpu::codec::device::SLPATCHDecompressor<T,
-	                                             NEW_UNPACK_N_VECTORS,
-	                                             typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
-	                                             typename RebindUnpackVectors<PatcherT, NEW_UNPACK_N_VECTORS>::type,
-	                                             ColumnT>;
+	using type = fastlanes::gpu::codec::device::SLPATCHDecompressor<
+	    T,
+	    NEW_UNPACK_N_VECTORS,
+	    typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
+	    typename RebindUnpackVectors<PatcherT, NEW_UNPACK_N_VECTORS>::type,
+	    ColumnT>;
 };
 
 template <typename T,
@@ -292,12 +296,12 @@ template <typename T,
 struct RebindUnpackVectors<
     fastlanes::gpu::codec::device::DICTDecompressor<T, OLD_UNPACK_N_VECTORS, UnpackerT, ColumnT, ProcessorT>,
     NEW_UNPACK_N_VECTORS> {
-	using type =
-	    fastlanes::gpu::codec::device::DICTDecompressor<T,
-	                                          NEW_UNPACK_N_VECTORS,
-	                                          typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
-	                                          ColumnT,
-	                                          typename RebindUnpackVectors<ProcessorT, NEW_UNPACK_N_VECTORS>::type>;
+	using type = fastlanes::gpu::codec::device::DICTDecompressor<
+	    T,
+	    NEW_UNPACK_N_VECTORS,
+	    typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
+	    ColumnT,
+	    typename RebindUnpackVectors<ProcessorT, NEW_UNPACK_N_VECTORS>::type>;
 };
 
 template <typename T,
@@ -305,13 +309,14 @@ template <typename T,
           typename ExpanderT,
           typename ColumnT,
           unsigned NEW_UNPACK_N_VECTORS>
-struct RebindUnpackVectors<fastlanes::gpu::codec::device::CROSSRLEDecompressor<T, OLD_UNPACK_N_VECTORS, ExpanderT, ColumnT>,
-                           NEW_UNPACK_N_VECTORS> {
-	using type =
-	    fastlanes::gpu::codec::device::CROSSRLEDecompressor<T,
-	                                              NEW_UNPACK_N_VECTORS,
-	                                              typename RebindUnpackVectors<ExpanderT, NEW_UNPACK_N_VECTORS>::type,
-	                                              ColumnT>;
+struct RebindUnpackVectors<
+    fastlanes::gpu::codec::device::CROSSRLEDecompressor<T, OLD_UNPACK_N_VECTORS, ExpanderT, ColumnT>,
+    NEW_UNPACK_N_VECTORS> {
+	using type = fastlanes::gpu::codec::device::CROSSRLEDecompressor<
+	    T,
+	    NEW_UNPACK_N_VECTORS,
+	    typename RebindUnpackVectors<ExpanderT, NEW_UNPACK_N_VECTORS>::type,
+	    ColumnT>;
 };
 
 template <typename ValueT,
@@ -326,14 +331,14 @@ struct RebindUnpackVectors<
     fastlanes::gpu::codec::device::
         RLEDecompressor<ValueT, IndexT, OLD_UNPACK_N_VECTORS, UNPACK_N_VALUES, UnpackerT, ExpanderT, ColumnT>,
     NEW_UNPACK_N_VECTORS> {
-	using type =
-	    fastlanes::gpu::codec::device::RLEDecompressor<ValueT,
-	                                         IndexT,
-	                                         NEW_UNPACK_N_VECTORS,
-	                                         UNPACK_N_VALUES,
-	                                         typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
-	                                         typename RebindUnpackVectors<ExpanderT, NEW_UNPACK_N_VECTORS>::type,
-	                                         ColumnT>;
+	using type = fastlanes::gpu::codec::device::RLEDecompressor<
+	    ValueT,
+	    IndexT,
+	    NEW_UNPACK_N_VECTORS,
+	    UNPACK_N_VALUES,
+	    typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
+	    typename RebindUnpackVectors<ExpanderT, NEW_UNPACK_N_VECTORS>::type,
+	    ColumnT>;
 };
 
 template <typename ValueT,
@@ -346,23 +351,23 @@ template <typename ValueT,
           typename ColumnT,
           unsigned NEW_UNPACK_N_VECTORS>
 struct RebindUnpackVectors<fastlanes::gpu::codec::device::RLESLPATCHDecompressor<ValueT,
-                                                                       IndexT,
-                                                                       OLD_UNPACK_N_VECTORS,
-                                                                       UNPACK_N_VALUES,
-                                                                       UnpackerT,
-                                                                       PatcherT,
-                                                                       ExpanderT,
-                                                                       ColumnT>,
+                                                                                 IndexT,
+                                                                                 OLD_UNPACK_N_VECTORS,
+                                                                                 UNPACK_N_VALUES,
+                                                                                 UnpackerT,
+                                                                                 PatcherT,
+                                                                                 ExpanderT,
+                                                                                 ColumnT>,
                            NEW_UNPACK_N_VECTORS> {
-	using type =
-	    fastlanes::gpu::codec::device::RLESLPATCHDecompressor<ValueT,
-	                                                IndexT,
-	                                                NEW_UNPACK_N_VECTORS,
-	                                                UNPACK_N_VALUES,
-	                                                typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
-	                                                typename RebindUnpackVectors<PatcherT, NEW_UNPACK_N_VECTORS>::type,
-	                                                typename RebindUnpackVectors<ExpanderT, NEW_UNPACK_N_VECTORS>::type,
-	                                                ColumnT>;
+	using type = fastlanes::gpu::codec::device::RLESLPATCHDecompressor<
+	    ValueT,
+	    IndexT,
+	    NEW_UNPACK_N_VECTORS,
+	    UNPACK_N_VALUES,
+	    typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
+	    typename RebindUnpackVectors<PatcherT, NEW_UNPACK_N_VECTORS>::type,
+	    typename RebindUnpackVectors<ExpanderT, NEW_UNPACK_N_VECTORS>::type,
+	    ColumnT>;
 };
 
 template <typename T,
@@ -371,14 +376,15 @@ template <typename T,
           typename PatcherT,
           typename ColumnT,
           unsigned NEW_UNPACK_N_VECTORS>
-struct RebindUnpackVectors<fastlanes::gpu::codec::device::ALPDecompressor<T, OLD_UNPACK_N_VECTORS, UnpackerT, PatcherT, ColumnT>,
-                           NEW_UNPACK_N_VECTORS> {
-	using type =
-	    fastlanes::gpu::codec::device::ALPDecompressor<T,
-	                                         NEW_UNPACK_N_VECTORS,
-	                                         typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
-	                                         typename RebindUnpackVectors<PatcherT, NEW_UNPACK_N_VECTORS>::type,
-	                                         ColumnT>;
+struct RebindUnpackVectors<
+    fastlanes::gpu::codec::device::ALPDecompressor<T, OLD_UNPACK_N_VECTORS, UnpackerT, PatcherT, ColumnT>,
+    NEW_UNPACK_N_VECTORS> {
+	using type = fastlanes::gpu::codec::device::ALPDecompressor<
+	    T,
+	    NEW_UNPACK_N_VECTORS,
+	    typename RebindUnpackVectors<UnpackerT, NEW_UNPACK_N_VECTORS>::type,
+	    typename RebindUnpackVectors<PatcherT, NEW_UNPACK_N_VECTORS>::type,
+	    ColumnT>;
 };
 
 template <typename DecompressorT>

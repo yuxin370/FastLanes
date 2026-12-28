@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/table/resources.cuh
+// gpu/src/engine/table/resources.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_RUNTIME_TABLE_RESOURCES_CUH
 #define ENGINE_RUNTIME_TABLE_RESOURCES_CUH
@@ -42,20 +42,20 @@ struct TableExecutionRequest {
 };
 
 struct PreparedTableResources {
-	std::shared_ptr<fastlanes::gpu::format::FlsReader>  shared_rdr;
-	size_t                                    n_rowgroups                   = 0;
-	size_t                                    start                         = 0;
-	size_t                                    end                           = 0;
-	const fastlanes::TableDescriptor*         table_descriptor              = nullptr;
-	bool                                      whole_table                   = false;
-	bool                                      use_rowgroup_prefetch         = false;
-	size_t                                    max_rowgroups_per_chunk       = 1;
-	size_t                                    compute_inflight_chunks       = 1;
-	size_t                                    rowgroup_prefetch_depth       = 1;
-	size_t                                    prefetch_workers              = 1;
-	size_t                                    max_storage_bytes             = 0;
-	size_t                                    fused_prefetch_storage_budget = 0;
-	std::shared_ptr<PinnedRowgroupBufferPool> pinned_rowgroup_pool;
+	std::shared_ptr<fastlanes::gpu::format::FlsReader> shared_rdr;
+	size_t                                             n_rowgroups                   = 0;
+	size_t                                             start                         = 0;
+	size_t                                             end                           = 0;
+	const fastlanes::TableDescriptor*                  table_descriptor              = nullptr;
+	bool                                               whole_table                   = false;
+	bool                                               use_rowgroup_prefetch         = false;
+	size_t                                             max_rowgroups_per_chunk       = 1;
+	size_t                                             compute_inflight_chunks       = 1;
+	size_t                                             rowgroup_prefetch_depth       = 1;
+	size_t                                             prefetch_workers              = 1;
+	size_t                                             max_storage_bytes             = 0;
+	size_t                                             fused_prefetch_storage_budget = 0;
+	std::shared_ptr<PinnedRowgroupBufferPool>          pinned_rowgroup_pool;
 };
 
 struct NoopTableExecutionObserver {

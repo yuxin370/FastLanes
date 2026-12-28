@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/workset/append.cuh
+// gpu/src/engine/workset/append.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_RUNTIME_WORKSET_APPEND_CUH
 #define ENGINE_RUNTIME_WORKSET_APPEND_CUH
@@ -54,11 +54,12 @@ inline bool begin_workset_chunk_arena(ExecutionWorkset& workset, const size_t ad
 		return true;
 	}
 	reserve_batch_expr_storage(workset, additional_exprs);
-	workset.buffers.chunk_arena = std::make_unique<fastlanes::gpu::memory::DeviceArena>(ensure_workset_h2d_stream(workset));
+	workset.buffers.chunk_arena =
+	    std::make_unique<fastlanes::gpu::memory::DeviceArena>(ensure_workset_h2d_stream(workset));
 	return true;
 }
 
-inline void append_packed_rowgroup_device_scatter(ExecutionWorkset&                workset,
+inline void append_packed_rowgroup_device_scatter(ExecutionWorkset&                          workset,
                                                   const fastlanes::gpu::execution::Rowgroup& rowgroup,
                                                   fastlanes::gpu::memory::DeviceArena&       arena) {
 	const auto& payload = rowgroup.packed_device_payload;
@@ -76,15 +77,14 @@ inline void append_packed_rowgroup_device_scatter(ExecutionWorkset&             
 
 	const size_t plan_index = workset.buffers.pending_device_scatters.size();
 	const size_t copy_begin = workset.buffers.device_scatter_copies.size();
-	workset.buffers.pending_device_scatters.push_back(
-	    PendingDeviceScatter {payload, nullptr, nullptr, copy_begin});
+	workset.buffers.pending_device_scatters.push_back(PendingDeviceScatter {payload, nullptr, nullptr, copy_begin});
 	workset.buffers.device_scatter_copies.resize(copy_begin + payload->ranges.size());
 	auto& plan = workset.buffers.pending_device_scatters.back();
 	arena.resolve_to(reinterpret_cast<void**>(&plan.device_logical), logical_entry);
 	arena.resolve_to(reinterpret_cast<void**>(&plan.device_packed), packed_entry);
 	arena.add_resolver([&workset, plan_index]() {
-		auto& resolved = workset.buffers.pending_device_scatters.at(plan_index);
-		const auto& ranges = resolved.payload->ranges;
+		auto&       resolved = workset.buffers.pending_device_scatters.at(plan_index);
+		const auto& ranges   = resolved.payload->ranges;
 		for (size_t index = 0; index < ranges.size(); ++index) {
 			const auto& range = ranges[index];
 			if (range.packed_offset > resolved.payload->packed_bytes ||
@@ -93,10 +93,10 @@ inline void append_packed_rowgroup_device_scatter(ExecutionWorkset&             
 			    range.size > resolved.payload->logical_bytes - range.logical_offset) {
 				throw std::runtime_error("packed rowgroup device scatter range exceeds its backing");
 			}
-			workset.buffers.device_scatter_copies[resolved.copy_begin + index] = DeviceScatterCopy {
-			    resolved.device_packed + range.packed_offset,
-			    resolved.device_logical + range.logical_offset,
-			    range.size};
+			workset.buffers.device_scatter_copies[resolved.copy_begin + index] =
+			    DeviceScatterCopy {resolved.device_packed + range.packed_offset,
+			                       resolved.device_logical + range.logical_offset,
+			                       range.size};
 		}
 	});
 }
@@ -116,7 +116,7 @@ inline size_t reserve_workset_output_bytes(ExecutionWorkset& workset, const size
 inline size_t count_work_items(const ExecutionWorkset& workset) {
 	size_t total = 0;
 	fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
-		using T = typename decltype(tag)::type;
+		using T           = typename decltype(tag)::type;
 		const auto& batch = workset.buffers.host_batches.template get<T>();
 		total += batch.work_items.size() + batch.scalar_tail_work_items.size();
 	});
@@ -197,7 +197,8 @@ inline bool has_pinned_backing(const fastlanes::gpu::execution::Column& column) 
 }
 
 #ifndef NDEBUG
-inline void validate_unique_work_item(std::unordered_set<uint64_t>& seen, const fastlanes::gpu::execution::WorkItemAny& work) {
+inline void validate_unique_work_item(std::unordered_set<uint64_t>&                 seen,
+                                      const fastlanes::gpu::execution::WorkItemAny& work) {
 	const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(work.type)) << 56) |
 	                     (static_cast<uint64_t>(work.expr_index) << 28) | static_cast<uint64_t>(work.vector_index);
 	if (!seen.insert(key).second) {
@@ -206,13 +207,13 @@ inline void validate_unique_work_item(std::unordered_set<uint64_t>& seen, const 
 }
 #endif
 
-inline void append_expressions(ExecutionWorkset&                          workset,
+inline void append_expressions(ExecutionWorkset&                                    workset,
                                std::vector<fastlanes::gpu::expression::Expression>& expressions,
-                               const ExecutionConfig&                     cfg,
-                               size_t*                                    out_total_bytes       = nullptr,
-                               size_t*                                    out_n_exprs           = nullptr,
-                               const size_t                               expr_index_base       = 0,
-                               const bool                                 use_global_expr_index = false) {
+                               const ExecutionConfig&                               cfg,
+                               size_t*                                              out_total_bytes       = nullptr,
+                               size_t*                                              out_n_exprs           = nullptr,
+                               const size_t                                         expr_index_base       = 0,
+                               const bool                                           use_global_expr_index = false) {
 	fastlanes::gpu::execution::resolve_dict_refs(expressions);
 	workset.outputs.required = workset.outputs.required || cfg.write_out;
 	begin_workset_chunk_arena(workset, expressions.size());
@@ -258,7 +259,8 @@ inline void append_expressions(ExecutionWorkset&                          workse
 				                               output_offset,
 				                               cfg.freq_patcher,
 				                               cfg.freq_branchless_threshold,
-				                               cfg.launch_strategy != fastlanes::gpu::execution::LaunchStrategy::MixedDispatch,
+				                               cfg.launch_strategy !=
+				                                   fastlanes::gpu::execution::LaunchStrategy::MixedDispatch,
 				                               *active_chunk_arena,
 				                               /*selected_vectors=*/nullptr,
 				                               /*selected_vector_width=*/std::max(1U, cfg.unpack_n_vectors));
@@ -268,17 +270,17 @@ inline void append_expressions(ExecutionWorkset&                          workse
 	}
 }
 
-inline void append_column_to_workset(ExecutionWorkset&              workset,
+inline void append_column_to_workset(ExecutionWorkset&                        workset,
                                      const fastlanes::gpu::execution::Column& column,
-                                     const size_t                   rowgroup_n_values,
-                                     const ExecutionConfig&         cfg,
-                                     const size_t                   materialize_expr_index,
+                                     const size_t                             rowgroup_n_values,
+                                     const ExecutionConfig&                   cfg,
+                                     const size_t                             materialize_expr_index,
                                      fastlanes::gpu::memory::DeviceArena&     active_chunk_arena,
-                                     size_t*                        out_total_bytes       = nullptr,
-                                     const bool                     emit_typed_work_items = true,
-                                     const bool                     register_backing      = true,
-                                     const std::vector<uint32_t>*   selected_vectors      = nullptr,
-                                     const uint32_t                 selected_vector_width = 1) {
+                                     size_t*                                  out_total_bytes       = nullptr,
+                                     const bool                               emit_typed_work_items = true,
+                                     const bool                               register_backing      = true,
+                                     const std::vector<uint32_t>*             selected_vectors      = nullptr,
+                                     const uint32_t                           selected_vector_width = 1) {
 	if (column.skip_decompress) {
 		return;
 	}
@@ -303,8 +305,8 @@ inline void append_column_to_workset(ExecutionWorkset&              workset,
 			    const size_t output_vector_width =
 			        effective_vector_width == 0 ? 1U : static_cast<size_t>(effective_vector_width);
 			    const size_t output_n_values = selected_vectors != nullptr
-			                                       ? selected_vectors->size() *
-			                                             output_vector_width * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR
+			                                       ? selected_vectors->size() * output_vector_width *
+			                                             fastlanes::gpu::codec::consts::VALUES_PER_VECTOR
 			                                       : host_col.get_n_values();
 			    if (out_total_bytes) {
 				    *out_total_bytes += output_n_values * sizeof(T);
@@ -327,17 +329,17 @@ inline void append_column_to_workset(ExecutionWorkset&              workset,
 	    column.host);
 }
 
-inline void append_rowgroup_columns(ExecutionWorkset&                workset,
+inline void append_rowgroup_columns(ExecutionWorkset&                          workset,
                                     const fastlanes::gpu::execution::Rowgroup& rowgroup,
-                                    const ExecutionConfig&           cfg,
-                                    const size_t                     expr_index_base       = 0,
-                                    const bool                       use_global_expr_index = false) {
+                                    const ExecutionConfig&                     cfg,
+                                    const size_t                               expr_index_base       = 0,
+                                    const bool                                 use_global_expr_index = false) {
 	workset.outputs.required = workset.outputs.required || cfg.write_out;
 	begin_workset_chunk_arena(workset, rowgroup.columns.size());
 	fastlanes::gpu::memory::DeviceArena* active_chunk_arena = workset.buffers.chunk_arena.get();
-	size_t      active_expr_count  = 0;
-	const void* last_backing_base  = nullptr;
-	size_t      last_backing_bytes = 0;
+	size_t                               active_expr_count  = 0;
+	const void*                          last_backing_base  = nullptr;
+	size_t                               last_backing_bytes = 0;
 	for (size_t i = 0; i < rowgroup.columns.size(); ++i) {
 		const auto& column = rowgroup.columns[i];
 		if (column.skip_decompress) {
@@ -363,12 +365,12 @@ inline void append_rowgroup_columns(ExecutionWorkset&                workset,
 	}
 }
 
-inline void append_rowgroup_columns_selected_vectors(ExecutionWorkset&                workset,
-	                                                     fastlanes::gpu::execution::Rowgroup&       rowgroup,
-                                                     const ExecutionConfig&           cfg,
-                                                     const std::vector<uint32_t>&     selected_vectors,
-                                                     const size_t                     expr_index_base       = 0,
-                                                     const bool                       use_global_expr_index = false) {
+inline void append_rowgroup_columns_selected_vectors(ExecutionWorkset&                    workset,
+                                                     fastlanes::gpu::execution::Rowgroup& rowgroup,
+                                                     const ExecutionConfig&               cfg,
+                                                     const std::vector<uint32_t>&         selected_vectors,
+                                                     const size_t                         expr_index_base = 0,
+                                                     const bool use_global_expr_index                     = false) {
 	auto expressions = fastlanes::gpu::expression::assemble(rowgroup);
 	fastlanes::gpu::execution::resolve_dict_refs(expressions);
 	workset.outputs.required = workset.outputs.required || cfg.write_out;
@@ -376,8 +378,8 @@ inline void append_rowgroup_columns_selected_vectors(ExecutionWorkset&          
 	fastlanes::gpu::memory::DeviceArena* active_chunk_arena = workset.buffers.chunk_arena.get();
 	workset.buffers.pending_device_scatters.reserve(workset.buffers.pending_device_scatters.size() + 1U);
 	if (rowgroup.packed_device_payload) {
-		workset.buffers.device_scatter_copies.reserve(
-		    workset.buffers.device_scatter_copies.size() + rowgroup.packed_device_payload->ranges.size());
+		workset.buffers.device_scatter_copies.reserve(workset.buffers.device_scatter_copies.size() +
+		                                              rowgroup.packed_device_payload->ranges.size());
 	}
 	append_packed_rowgroup_device_scatter(workset, rowgroup, *active_chunk_arena);
 

@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/pipeline/streaming_pipeline.cuh
+// gpu/src/engine/pipeline/streaming_pipeline.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_EXECUTION_INTERNAL_STREAMING_PIPELINE_CUH
 #define ENGINE_EXECUTION_INTERNAL_STREAMING_PIPELINE_CUH

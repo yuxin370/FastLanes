@@ -23,10 +23,10 @@
 #include "fls/table/attribute.hpp"
 #include "fls/table/chunk.hpp"
 #include <array>
-#include <cassert>     // if you use asserts, or your macros depend on it
+#include <cassert> // if you use asserts, or your macros depend on it
 #include <cmath>
-#include <cstddef>     // ptrdiff_t
-#include <cstdint>     // int8_t, int16_t, int32_t, uint8_t, uint16_t, uint32_t, uint64_t
+#include <cstddef> // ptrdiff_t
+#include <cstdint> // int8_t, int16_t, int32_t, uint8_t, uint16_t, uint32_t, uint64_t
 #include <cstring>
 #include <fstream>     // std::ifstream
 #include <limits>      // std::numeric_limits
@@ -210,8 +210,8 @@ struct finalize_visitor {
 					typed_column->m_stats.is_double_castable        = false;
 				}
 			}
-			min                    = std::min(min, current_val);
-			max                    = std::max(max, current_val);
+			min = std::min(min, current_val);
+			max = std::max(max, current_val);
 		}
 		typed_column->m_stats.min = min;
 		typed_column->m_stats.max = max;
@@ -391,7 +391,7 @@ struct col_cast_visitor {
 		if constexpr (!std::is_same_v<PT, str_pt> && !std::is_same_v<PT, bol_pt>) {
 			switch (column_descriptor.data_type) {
 			case DataType::INT8: {
-				auto       casted_col = make_unique<col_i08>();
+				auto casted_col = make_unique<col_i08>();
 				casted_col->data.assign(col->data.begin(), col->data.end());
 				casted_col->null_map_arr = col->null_map_arr;
 				return casted_col;

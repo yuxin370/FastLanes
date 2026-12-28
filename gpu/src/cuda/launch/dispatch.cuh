@@ -1,15 +1,15 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/cuda/launch/dispatch.cuh
+// gpu/src/cuda/launch/dispatch.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_CUDA_LAUNCH_DISPATCH_CUH
 #define FLS_GPU_CUDA_LAUNCH_DISPATCH_CUH
 
-#include "cuda/device_utils.cuh"
-#include "engine/dispatch.cuh"
 #include "cuda/device_kernels.cuh"
+#include "cuda/device_utils.cuh"
 #include "cuda/launch/rebind.cuh"
+#include "engine/dispatch.cuh"
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -17,11 +17,11 @@
 namespace fastlanes::gpu::kernels::detail {
 
 template <typename T,
-	      unsigned UNPACK_N_VECTORS,
-	      unsigned UNPACK_N_VALUES,
-	      typename DecompressorT,
-	      typename ColumnT,
-	      typename UntransposerT>
+          unsigned UNPACK_N_VECTORS,
+          unsigned UNPACK_N_VALUES,
+          typename DecompressorT,
+          typename ColumnT,
+          typename UntransposerT>
 __host__ void
 launch_decompress_column_sample(const ColumnT column, T* out, const size_t n_vecs, const size_t shmem_bytes) {
 	if constexpr (UNPACK_N_VECTORS == 1) {
@@ -45,11 +45,7 @@ launch_decompress_column_sample(const ColumnT column, T* out, const size_t n_vec
 	}
 }
 
-template <typename T,
-          unsigned UNPACK_N_VECTORS,
-          typename DecompressorT,
-          typename ColumnT,
-          typename UntransposerT>
+template <typename T, unsigned UNPACK_N_VECTORS, typename DecompressorT, typename ColumnT, typename UntransposerT>
 __host__ void launch_delta_register_column_sample(const ColumnT column, T* out, const size_t n_vecs) {
 	if constexpr (UNPACK_N_VECTORS == 1) {
 		const ThreadblockMapping<T> mapping(UNPACK_N_VECTORS, n_vecs);
@@ -63,8 +59,8 @@ __host__ void launch_delta_register_column_sample(const ColumnT column, T* out, 
 			    <<<mapping.n_blocks, mapping.N_THREADS_PER_BLOCK>>>(column, out, full_n_vecs, 0);
 		}
 		if (full_n_vecs != n_vecs) {
-			using TailDecompressorT = ScalarTailDecompressorT<DecompressorT>;
-			const size_t tail_n_vecs = n_vecs - full_n_vecs;
+			using TailDecompressorT                 = ScalarTailDecompressorT<DecompressorT>;
+			const size_t                tail_n_vecs = n_vecs - full_n_vecs;
 			const ThreadblockMapping<T> mapping(1, tail_n_vecs);
 			device::decompress_delta_register_column<T, 1, TailDecompressorT, ColumnT, UntransposerT>
 			    <<<mapping.n_blocks, mapping.N_THREADS_PER_BLOCK>>>(column, out, tail_n_vecs, full_n_vecs);
@@ -129,11 +125,11 @@ __host__ void launch_compute_column_sample(const ColumnT column, bool* out, cons
 namespace fastlanes::gpu::kernels::host {
 
 template <typename T,
-	      unsigned UNPACK_N_VECTORS,
-	      unsigned UNPACK_N_VALUES,
-	      typename DecompressorT,
-	      typename ColumnT,
-	      typename UntransposerT = fastlanes::gpu::codec::device::IdentityUntransposer>
+          unsigned UNPACK_N_VECTORS,
+          unsigned UNPACK_N_VALUES,
+          typename DecompressorT,
+          typename ColumnT,
+          typename UntransposerT = fastlanes::gpu::codec::device::IdentityUntransposer>
 __host__ T* decompress_column(const ColumnT column, const uint32_t n_samples) {
 	size_t      n_vecs = fastlanes::gpu::codec::utils::get_n_vecs_from_size(column.n_values);
 	GPUArray<T> device_out(column.n_values);
@@ -145,9 +141,12 @@ __host__ T* decompress_column(const ColumnT column, const uint32_t n_samples) {
 
 	size_t shmem_bytes = 0;
 	for (uint32_t i {0}; i < n_samples; ++i) {
-		detail::launch_decompress_column_sample<
-		    T, UNPACK_N_VECTORS, UNPACK_N_VALUES, DecompressorT, ColumnT, UntransposerT>(
-		    column, device_out.get(), n_vecs, shmem_bytes);
+		detail::launch_decompress_column_sample<T,
+		                                        UNPACK_N_VECTORS,
+		                                        UNPACK_N_VALUES,
+		                                        DecompressorT,
+		                                        ColumnT,
+		                                        UntransposerT>(column, device_out.get(), n_vecs, shmem_bytes);
 		CUDA_SAFE_CALL(cudaGetLastError());
 	}
 
@@ -186,8 +185,8 @@ __host__ T* decompress_delta_register_column(const ColumnT column, const uint32_
 	CUDA_SAFE_CALL(cudaEventCreate(&ev_stop));
 	CUDA_SAFE_CALL(cudaEventRecord(ev_start, 0));
 	for (uint32_t sample = 0; sample < n_samples; ++sample) {
-		detail::launch_delta_register_column_sample<
-		    T, UNPACK_N_VECTORS, DecompressorT, ColumnT, UntransposerT>(column, device_out.get(), n_vecs);
+		detail::launch_delta_register_column_sample<T, UNPACK_N_VECTORS, DecompressorT, ColumnT, UntransposerT>(
+		    column, device_out.get(), n_vecs);
 		CUDA_SAFE_CALL(cudaGetLastError());
 	}
 	CUDA_SAFE_CALL(cudaEventRecord(ev_stop, 0));

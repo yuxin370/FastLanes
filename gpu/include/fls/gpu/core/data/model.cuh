@@ -1,15 +1,15 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/data/model.cuh
+// gpu/include/fls/gpu/core/data/model.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_DATA_MODEL_CUH
 #define ENGINE_DATA_MODEL_CUH
 
-#include "fls/gpu/core/data/value_store.cuh"
-#include "fls/gpu/core/types.cuh"
 #include "fls/footer/operator_token_generated.h"
 #include "fls/gpu/codecs/encodings/all.cuh"
+#include "fls/gpu/core/data/value_store.cuh"
+#include "fls/gpu/core/types.cuh"
 #include <cstddef>
 #include <limits>
 #include <memory>
@@ -34,11 +34,11 @@ struct DecodeChunk {
 };
 
 struct ColumnMeta {
-	size_t          column_index    = std::numeric_limits<size_t>::max();
-	std::string     column_name     = {};
-	size_t          value_count     = 0;
+	size_t                           column_index    = std::numeric_limits<size_t>::max();
+	std::string                      column_name     = {};
+	size_t                           value_count     = 0;
 	fastlanes::gpu::format::DataType value_type      = fastlanes::gpu::format::DataType::I8;
-	unsigned        values_per_step = 1;
+	unsigned                         values_per_step = 1;
 };
 
 using EncodedPayload = std::variant<fastlanes::gpu::codec::host::BPColumn<int8_t>,
@@ -47,7 +47,7 @@ using EncodedPayload = std::variant<fastlanes::gpu::codec::host::BPColumn<int8_t
                                     fastlanes::gpu::codec::host::DICTFFORColumn<int8_t>,
                                     fastlanes::gpu::codec::host::DICTSLPATCHColumn<int8_t>,
                                     fastlanes::gpu::codec::host::CONSTANTColumn<int8_t>,
-	                                fastlanes::gpu::codec::host::DELTAColumn<int8_t>,
+                                    fastlanes::gpu::codec::host::DELTAColumn<int8_t>,
                                     fastlanes::gpu::codec::host::FREQColumn<int8_t>,
                                     fastlanes::gpu::codec::host::SLPATCHColumn<int8_t>,
                                     fastlanes::gpu::codec::host::CROSSRLEColumn<int8_t>,
@@ -58,7 +58,7 @@ using EncodedPayload = std::variant<fastlanes::gpu::codec::host::BPColumn<int8_t
                                     fastlanes::gpu::codec::host::DICTREFColumn<int16_t, uint8_t>,
                                     fastlanes::gpu::codec::host::DICTREFColumn<int16_t, uint16_t>,
                                     fastlanes::gpu::codec::host::CONSTANTColumn<int16_t>,
-	                                fastlanes::gpu::codec::host::DELTAColumn<int16_t>,
+                                    fastlanes::gpu::codec::host::DELTAColumn<int16_t>,
                                     fastlanes::gpu::codec::host::DICTFFORColumn<int16_t>,
                                     fastlanes::gpu::codec::host::DICTFFORColumn<int16_t, uint8_t>,
                                     fastlanes::gpu::codec::host::DICTSLPATCHColumn<int16_t>,
@@ -81,7 +81,7 @@ struct Column {
 	// Only set when backing_base points into CUDA-pinned memory. DeviceArena
 	// may issue direct cudaMemcpyAsync from the backing region only when true;
 	// otherwise the pageable copy silently falls back to internal staging.
-	bool                     backing_is_pinned = false;
+	bool backing_is_pinned = false;
 };
 
 struct MaterializedColumn {
@@ -99,27 +99,27 @@ struct PackedRowgroupScatterRange {
 // order as on disk. The GPU upload path scatters these ranges into an
 // allocation-only logical rowgroup before launching the existing decoders.
 struct PackedRowgroupDevicePayload {
-	std::shared_ptr<void>                    packed_owner;
-	const std::byte*                         packed_data   = nullptr;
-	size_t                                   packed_bytes  = 0;
-	size_t                                   packed_capacity_bytes = 0;
-	const std::byte*                         logical_data  = nullptr;
-	size_t                                   logical_bytes = 0;
+	std::shared_ptr<void>                   packed_owner;
+	const std::byte*                        packed_data           = nullptr;
+	size_t                                  packed_bytes          = 0;
+	size_t                                  packed_capacity_bytes = 0;
+	const std::byte*                        logical_data          = nullptr;
+	size_t                                  logical_bytes         = 0;
 	std::vector<PackedRowgroupScatterRange> ranges;
 };
 
 struct Rowgroup {
-	size_t              n_values = 0;
-	size_t              n_vecs   = 0;
-	size_t              n_tuples = 0;
-	std::vector<Column> columns;
+	size_t                n_values = 0;
+	size_t                n_vecs   = 0;
+	size_t                n_tuples = 0;
+	std::vector<Column>   columns;
 	std::shared_ptr<void> backing_storage;
 	size_t                backing_storage_capacity_bytes = 0;
 	std::shared_ptr<void> transient_memory_accounting;
 	// Empty means every column is materialized. A non-empty list identifies
 	// the logical columns materialized by a column-range read; the
 	// columns vector retains its original indexing for aliases/dictionaries.
-	std::vector<uint8_t> materialized_column_indices;
+	std::vector<uint8_t>                               materialized_column_indices;
 	std::shared_ptr<const PackedRowgroupDevicePayload> packed_device_payload;
 	size_t                                             source_n_vecs = 0;
 };

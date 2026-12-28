@@ -1,10 +1,10 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/io/csv_writer.cu
+// gpu/src/io/csv_writer.cu
 // ────────────────────────────────────────────────────────
-#include "io/csv_writer.cuh"
 #include "format/reader.cuh"
+#include "io/csv_writer.cuh"
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -24,10 +24,10 @@ void write_cell(std::ostream& out, const PtrT& ptr, size_t row) {
 	}
 }
 
-void write_row(std::ostream&                        out,
-               const std::vector<size_t>&           value_indices,
+void write_row(std::ostream&                                  out,
+               const std::vector<size_t>&                     value_indices,
                const fastlanes::gpu::execution::RowgroupData& rowgroup_data,
-               const size_t                         row) {
+               const size_t                                   row) {
 	for (size_t ci = 0; ci < value_indices.size(); ++ci) {
 		if (ci > 0) {
 			out << "|";
@@ -63,11 +63,11 @@ size_t resolve_value_index(const std::vector<fastlanes::gpu::expression::Express
 
 } // namespace
 
-void read_table_to_csv(const std::filesystem::path&                     fls_path,
-                       std::ostream&                                    out,
-                       const bool                                       write_header,
+void read_table_to_csv(const std::filesystem::path&                               fls_path,
+                       std::ostream&                                              out,
+                       const bool                                                 write_header,
                        const fastlanes::gpu::execution::TableDecompressionConfig& table_cfg,
-                       const std::optional<size_t>&                     rowgroup) {
+                       const std::optional<size_t>&                               rowgroup) {
 	if (rowgroup.has_value()) {
 		fastlanes::gpu::format::FlsReader rdr(fls_path);
 		if (*rowgroup >= rdr.rowgroup_count()) {

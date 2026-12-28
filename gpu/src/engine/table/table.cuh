@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/table/table.cuh
+// gpu/src/engine/table/table.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_EXECUTION_TABLE_CUH
 #define ENGINE_EXECUTION_TABLE_CUH
@@ -46,8 +46,8 @@ struct TableDecompressionConfig {
 };
 
 using TableRowgroupPredicate = std::function<bool(size_t)>;
-using TableRowgroupCallback =
-    std::function<void(size_t, Rowgroup&, const std::vector<fastlanes::gpu::expression::Expression>&, const RowgroupData&)>;
+using TableRowgroupCallback  = std::function<void(
+    size_t, Rowgroup&, const std::vector<fastlanes::gpu::expression::Expression>&, const RowgroupData&)>;
 
 TableData decompress_table(const std::filesystem::path& fls_path, const TableDecompressionConfig& cfg = {});
 TableData decompress_table(const std::filesystem::path&    fls_path,

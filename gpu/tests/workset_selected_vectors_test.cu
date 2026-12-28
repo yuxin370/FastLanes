@@ -1,3 +1,8 @@
+// ────────────────────────────────────────────────────────
+// |                      FastLanes                       |
+// ────────────────────────────────────────────────────────
+// gpu/tests/workset_selected_vectors_test.cu
+// ────────────────────────────────────────────────────────
 #include "engine/workset/append.cuh"
 #include "fls/gpu/decode.hpp"
 #include <algorithm>
@@ -172,22 +177,22 @@ fastlanes::gpu::execution::Rowgroup constant_group(size_t values, int16_t sentin
 
 TEST(DecodeContext, RejectsEmptySelectionsAndInconsistentPhysicalLengths) {
 	using namespace fastlanes::gpu;
-	auto first = constant_group(1024, -17);
-	auto last  = constant_group(1024, 29);
+	auto                        first = constant_group(1024, -17);
+	auto                        last  = constant_group(1024, 29);
 	const std::vector<uint32_t> empty;
-	const RowgroupRequest head[] {{first, 0, {}, &empty}, {last, 1}};
-	const RowgroupRequest tail[] {{first}, {last, 1, {}, &empty}};
-	DecodeContext context;
+	const RowgroupRequest       head[] {{first, 0, {}, &empty}, {last, 1}};
+	const RowgroupRequest       tail[] {{first}, {last, 1, {}, &empty}};
+	DecodeContext               context;
 	EXPECT_THROW((void)context.decode_async(head), std::invalid_argument);
 	EXPECT_THROW((void)context.decode_async(tail), std::invalid_argument);
 	EXPECT_THROW((void)context.decode_async(std::span(head, 1)), std::invalid_argument);
 
-	auto malformed = constant_group(1025, 11);
+	auto                  malformed = constant_group(1025, 11);
 	const RowgroupRequest requests[] {{malformed}, {last, 1}};
 	EXPECT_THROW((void)context.decode_async(requests), std::invalid_argument);
 	malformed.n_values = 2048; // The physical column still has only 1025 values.
 	EXPECT_THROW((void)context.decode_async(requests), std::invalid_argument);
-	malformed = constant_group(2048, 11);
+	malformed        = constant_group(2048, 11);
 	malformed.n_vecs = 1;
 	EXPECT_THROW((void)context.decode_async(requests), std::invalid_argument);
 	malformed.n_vecs = 2;
@@ -202,21 +207,21 @@ TEST(DecodeContext, PaddedTailAndSelectedChunksPreserveAdjacentOutputs) {
 	if (int count = 0; cudaGetDeviceCount(&count) != cudaSuccess || count == 0) {
 		GTEST_SKIP() << "CUDA device unavailable";
 	}
-	auto first = constant_group(2048, -17);
-	first.n_tuples = 1025;
-	auto middle = constant_group(5 * 1024, 11);
-	auto last = constant_group(5 * 1024, 29);
+	auto first                         = constant_group(2048, -17);
+	first.n_tuples                     = 1025;
+	auto                        middle = constant_group(5 * 1024, 11);
+	auto                        last   = constant_group(5 * 1024, 29);
 	const std::vector<uint32_t> selected {1};
-	const RowgroupRequest requests[] {{first}, {middle, 1, {}, &selected}, {last, 2}};
-	DecodeContext context;
+	const RowgroupRequest       requests[] {{first}, {middle, 1, {}, &selected}, {last, 2}};
+	DecodeContext               context;
 	EXPECT_THROW((void)context.decode_async(requests, DecodeOptions {3}), std::invalid_argument);
 	for (unsigned width : {1U, 2U, 4U}) {
 		SCOPED_TRACE(width);
-		auto batch = context.decode_async(requests, DecodeOptions {width});
+		auto       batch   = context.decode_async(requests, DecodeOptions {width});
 		const auto columns = batch.i16();
 		ASSERT_EQ(columns.size(), 3U);
-		const size_t lengths[] {first.n_values, width * 1024U, last.n_values};
-		const int16_t expected[] {-17, 11, 29};
+		const size_t                        lengths[] {first.n_values, width * 1024U, last.n_values};
+		const int16_t                       expected[] {-17, 11, 29};
 		std::array<std::vector<int16_t>, 3> outputs;
 		for (size_t i = 0; i < columns.size(); ++i) {
 			EXPECT_EQ(columns[i].index, i);
@@ -225,8 +230,12 @@ TEST(DecodeContext, PaddedTailAndSelectedChunksPreserveAdjacentOutputs) {
 				          reinterpret_cast<uintptr_t>(columns[i - 1].data) + lengths[i - 1] * sizeof(int16_t));
 			}
 			outputs[i].resize(lengths[i]);
-			ASSERT_EQ(cudaMemcpyAsync(outputs[i].data(), columns[i].data, lengths[i] * sizeof(int16_t),
-			                          cudaMemcpyDeviceToHost, batch.stream()), cudaSuccess);
+			ASSERT_EQ(cudaMemcpyAsync(outputs[i].data(),
+			                          columns[i].data,
+			                          lengths[i] * sizeof(int16_t),
+			                          cudaMemcpyDeviceToHost,
+			                          batch.stream()),
+			          cudaSuccess);
 		}
 		ASSERT_EQ(cudaStreamSynchronize(batch.stream()), cudaSuccess);
 		batch.release_after_wait();

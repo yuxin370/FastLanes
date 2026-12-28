@@ -161,7 +161,7 @@ void Encoder::encode(const Connection& connection, File& output, n_t worker_coun
 	auto&       descriptor     = *connection.m_table_descriptor;
 	const auto  rowgroup_count = table.get_n_rowgroups();
 	const auto  workers        = std::min(worker_count, rowgroup_count);
-	n_t         offset = sizeof(FileHeader);
+	n_t         offset         = sizeof(FileHeader);
 
 	const RowgroupPayload rowgroups {table, descriptor};
 	if (workers > 1) {

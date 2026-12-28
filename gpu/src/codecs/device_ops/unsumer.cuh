@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/device_ops/unsumer.cuh
+// gpu/src/codecs/device_ops/unsumer.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_DECOMPRESSION_PRIMITIVES_UNSUMER_CUH
 #define FLS_GPU_DECOMPRESSION_PRIMITIVES_UNSUMER_CUH
@@ -193,8 +193,8 @@ struct DeltaRegisterUnsumer {
 	__device__ __forceinline__ void unsum_inplace(UIntT* __restrict values) const {
 		static_assert(N_VALUES_PER_LANE % 2U == 0U);
 		constexpr unsigned SEGMENT_SIZE = N_VALUES_PER_LANE / 2U;
-		UIntT             first_prefix[UNPACK_N_VECTORS];
-		UIntT             second_prefix[UNPACK_N_VECTORS];
+		UIntT              first_prefix[UNPACK_N_VECTORS];
+		UIntT              second_prefix[UNPACK_N_VECTORS];
 
 #pragma unroll
 		for (unsigned vector = 0; vector < UNPACK_N_VECTORS; ++vector) {
@@ -211,31 +211,29 @@ struct DeltaRegisterUnsumer {
 			for (unsigned vector = 0; vector < UNPACK_N_VECTORS; ++vector) {
 				const unsigned physical_position = code_index(logical_position);
 				const unsigned index             = vector * N_VALUES_PER_LANE + physical_position;
-				first_prefix[vector] = static_cast<UIntT>(first_prefix[vector] + values[index]);
-				values[index]       = first_prefix[vector];
+				first_prefix[vector]             = static_cast<UIntT>(first_prefix[vector] + values[index]);
+				values[index]                    = first_prefix[vector];
 			}
 		}
 
 #pragma unroll
-		for (unsigned logical_position = SEGMENT_SIZE; logical_position < N_VALUES_PER_LANE;
-		     ++logical_position) {
+		for (unsigned logical_position = SEGMENT_SIZE; logical_position < N_VALUES_PER_LANE; ++logical_position) {
 #pragma unroll
 			for (unsigned vector = 0; vector < UNPACK_N_VECTORS; ++vector) {
 				const unsigned physical_position = code_index(logical_position);
 				const unsigned index             = vector * N_VALUES_PER_LANE + physical_position;
-				second_prefix[vector] = static_cast<UIntT>(second_prefix[vector] + values[index]);
-				values[index]        = second_prefix[vector];
+				second_prefix[vector]            = static_cast<UIntT>(second_prefix[vector] + values[index]);
+				values[index]                    = second_prefix[vector];
 			}
 		}
 
 #pragma unroll
-		for (unsigned logical_position = SEGMENT_SIZE; logical_position < N_VALUES_PER_LANE;
-		     ++logical_position) {
+		for (unsigned logical_position = SEGMENT_SIZE; logical_position < N_VALUES_PER_LANE; ++logical_position) {
 #pragma unroll
 			for (unsigned vector = 0; vector < UNPACK_N_VECTORS; ++vector) {
 				const unsigned physical_position = code_index(logical_position);
 				const unsigned index             = vector * N_VALUES_PER_LANE + physical_position;
-				values[index] = static_cast<UIntT>(values[index] + first_prefix[vector]);
+				values[index]                    = static_cast<UIntT>(values[index] + first_prefix[vector]);
 			}
 		}
 	}

@@ -1,14 +1,14 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/encodings/alp_extended.cuh
+// gpu/include/fls/gpu/codecs/encodings/alp_extended.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_COMPRESSION_COLUMNS_ALP_EXTENDED_CUH
 #define FLS_GPU_COMPRESSION_COLUMNS_ALP_EXTENDED_CUH
 
 #include "alp.hpp"
-#include "fls/gpu/codecs/encodings/ffor.cuh"
 #include "fls/gpu/codecs/consts.cuh"
+#include "fls/gpu/codecs/encodings/ffor.cuh"
 #include "fls/gpu/cuda/memory/gpu_array.cuh"
 #include <cstddef>
 #include <cstdint>
@@ -24,16 +24,16 @@ struct ALPExtendedColumn {
 	size_t             n_values;
 	FFORColumn<UINT_T> ffor;
 
-		INT_T*   factors;
-		T*       fractions;
-		uint8_t* factor_indices;
-		uint8_t* fraction_indices;
+	INT_T*   factors;
+	T*       fractions;
+	uint8_t* factor_indices;
+	uint8_t* fraction_indices;
 
-		size_t              n_exceptions;
-		uint32_t*           exceptions_offsets;
-		T*                  exceptions;
-		uint16_t*           positions;
-		uint16_t*           offsets_counts;
+	size_t    n_exceptions;
+	uint32_t* exceptions_offsets;
+	T*        exceptions;
+	uint16_t* positions;
+	uint16_t* offsets_counts;
 };
 
 } // namespace device
@@ -48,14 +48,14 @@ struct ALPExtendedColumn {
 
 	FFORColumn<UINT_T> ffor;
 
-		HostArray<uint8_t> factor_indices;
-		HostArray<uint8_t> fraction_indices;
+	HostArray<uint8_t> factor_indices;
+	HostArray<uint8_t> fraction_indices;
 
-		size_t    n_exceptions;
-		HostArray<uint32_t> exceptions_offsets;
-		HostArray<T>        exceptions;
-		HostArray<uint16_t> positions;
-		HostArray<uint16_t> offsets_counts;
+	size_t              n_exceptions;
+	HostArray<uint32_t> exceptions_offsets;
+	HostArray<T>        exceptions;
+	HostArray<uint16_t> positions;
+	HostArray<uint16_t> offsets_counts;
 
 	size_t compressed_size_bytes_alp_extended;
 
@@ -76,15 +76,18 @@ struct ALPExtendedColumn {
 		return device::ALPExtendedColumn<T> {
 		    get_n_values(),
 		    ffor.copy_to_device(),
-		    GPUArray<INT_T>(fastlanes::gpu::codec::consts::as<T>::FACT_ARR_COUNT, alp::Constants<T>::FACT_ARR.data()).release(),
-		    GPUArray<T>(fastlanes::gpu::codec::consts::as<T>::FRAC_ARR_COUNT, alp::Constants<T>::FRAC_ARR.data()).release(),
+		    GPUArray<INT_T>(fastlanes::gpu::codec::consts::as<T>::FACT_ARR_COUNT, alp::Constants<T>::FACT_ARR.data())
+		        .release(),
+		    GPUArray<T>(fastlanes::gpu::codec::consts::as<T>::FRAC_ARR_COUNT, alp::Constants<T>::FRAC_ARR.data())
+		        .release(),
 		    GPUArray<uint8_t>(ffor.bp.get_n_vecs(), factor_indices).release(),
 		    GPUArray<uint8_t>(ffor.bp.get_n_vecs(), fraction_indices).release(),
 		    n_exceptions,
 		    GPUArray<uint32_t>(ffor.bp.get_n_vecs(), exceptions_offsets).release(),
 		    GPUArray<T>(n_exceptions, branchless_and_prefetch_buffer, exceptions).release(),
 		    GPUArray<uint16_t>(n_exceptions, branchless_and_prefetch_buffer, positions).release(),
-		    GPUArray<uint16_t>(ffor.bp.get_n_vecs() * fastlanes::gpu::codec::utils::get_n_lanes<T>(), offsets_counts).release(),
+		    GPUArray<uint16_t>(ffor.bp.get_n_vecs() * fastlanes::gpu::codec::utils::get_n_lanes<T>(), offsets_counts)
+		        .release(),
 		};
 	}
 };

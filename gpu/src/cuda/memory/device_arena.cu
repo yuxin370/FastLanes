@@ -1,10 +1,10 @@
-#include "cuda/memory/device_pool.cuh"
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/cuda/memory/device_arena.cu
+// gpu/src/cuda/memory/device_arena.cu
 // ────────────────────────────────────────────────────────
 #include "cuda/memory/device_arena.cuh"
+#include "cuda/memory/device_pool.cuh"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -78,24 +78,22 @@ void DeviceArena::register_backing(const void* base, size_t bytes, const bool up
 }
 
 void DeviceArena::index_new_region(const size_t region_index) {
-	const auto begin = reinterpret_cast<std::uintptr_t>(regions_.at(region_index).base);
-	const auto end = checked_ptr_end(begin, regions_[region_index].bytes, "DeviceArena backing range overflow");
-	const auto position = std::lower_bound(region_order_.begin(),
-	                                       region_order_.end(),
-	                                       begin,
-	                                       [&](const size_t existing, const std::uintptr_t address) {
-		                                       return reinterpret_cast<std::uintptr_t>(regions_[existing].base) < address;
-	                                       });
+	const auto begin    = reinterpret_cast<std::uintptr_t>(regions_.at(region_index).base);
+	const auto end      = checked_ptr_end(begin, regions_[region_index].bytes, "DeviceArena backing range overflow");
+	const auto position = std::lower_bound(
+	    region_order_.begin(), region_order_.end(), begin, [&](const size_t existing, const std::uintptr_t address) {
+		    return reinterpret_cast<std::uintptr_t>(regions_[existing].base) < address;
+	    });
 	if (position != region_order_.begin()) {
-		const auto previous = *(position - 1);
+		const auto previous       = *(position - 1);
 		const auto previous_begin = reinterpret_cast<std::uintptr_t>(regions_[previous].base);
-		const auto previous_end = checked_ptr_end(
-		    previous_begin, regions_[previous].bytes, "DeviceArena backing range overflow");
+		const auto previous_end =
+		    checked_ptr_end(previous_begin, regions_[previous].bytes, "DeviceArena backing range overflow");
 		regions_disjoint_ = regions_disjoint_ && previous_end <= begin;
 	}
 	if (position != region_order_.end()) {
 		const auto next_begin = reinterpret_cast<std::uintptr_t>(regions_[*position].base);
-		regions_disjoint_ = regions_disjoint_ && end <= next_begin;
+		regions_disjoint_     = regions_disjoint_ && end <= next_begin;
 	}
 	region_order_.insert(position, region_index);
 }
@@ -122,14 +120,13 @@ void DeviceArena::coalesce_backing_regions() {
 	bool has_mergeable_regions = false;
 	for (size_t lhs = 0; lhs < regions_.size() && !has_mergeable_regions; ++lhs) {
 		const auto lhs_begin = reinterpret_cast<std::uintptr_t>(regions_[lhs].base);
-		const auto lhs_end = checked_ptr_end(lhs_begin, regions_[lhs].bytes, "DeviceArena backing range overflow");
+		const auto lhs_end   = checked_ptr_end(lhs_begin, regions_[lhs].bytes, "DeviceArena backing range overflow");
 		for (size_t rhs = lhs + 1U; rhs < regions_.size(); ++rhs) {
 			if (regions_[lhs].upload != regions_[rhs].upload) {
 				continue;
 			}
 			const auto rhs_begin = reinterpret_cast<std::uintptr_t>(regions_[rhs].base);
-			const auto rhs_end =
-			    checked_ptr_end(rhs_begin, regions_[rhs].bytes, "DeviceArena backing range overflow");
+			const auto rhs_end = checked_ptr_end(rhs_begin, regions_[rhs].bytes, "DeviceArena backing range overflow");
 			// Backing ranges are half-open. Merely touching ranges can come from
 			// distinct cudaHostAlloc registrations, and combining them would make
 			// one cudaMemcpyAsync span two independent pinned allocations.
@@ -242,7 +239,7 @@ ArenaUploadMetrics DeviceArena::upload(bool resolve_before_pack, bool backing_re
 		run_deferred_frees();
 		regions_.clear();
 		region_order_.clear();
-		regions_disjoint_ = true;
+		regions_disjoint_  = true;
 		last_region_index_ = static_cast<size_t>(-1);
 	};
 
@@ -256,7 +253,7 @@ ArenaUploadMetrics DeviceArena::upload(bool resolve_before_pack, bool backing_re
 	if (!backing_regions_coalesced) {
 		coalesce_backing_regions();
 	}
-	const auto plan = plan_layout();
+	const auto plan                         = plan_layout();
 	metrics.device_capacity.requested_bytes = plan.total_bytes;
 	if (plan.total_bytes == 0) {
 		run_resolvers();
@@ -266,8 +263,7 @@ ArenaUploadMetrics DeviceArena::upload(bool resolve_before_pack, bool backing_re
 	const auto t1     = clock::now();
 	metrics.layout_ms = ms(t0, t1);
 
-	const size_t device_alloc_bytes =
-	    round_up_pow2(std::max(plan.total_bytes, minimum_capacity_bytes_), 65536U);
+	const size_t device_alloc_bytes = round_up_pow2(std::max(plan.total_bytes, minimum_capacity_bytes_), 65536U);
 	if (ensure_capacity(device_alloc_bytes)) {
 		metrics.device_capacity.growth_count = 1U;
 		metrics.device_capacity.growth_bytes =
@@ -275,8 +271,8 @@ ArenaUploadMetrics DeviceArena::upload(bool resolve_before_pack, bool backing_re
 	}
 	metrics.device_capacity.capacity_bytes = capacity_bytes_;
 	if (staged_bytes_ > 0) {
-		const size_t staged_floor = staged_bytes_ >= 192U * 1024U ? 512U * 1024U : 65536U;
-		const size_t pinned_alloc_bytes = round_up_pow2(staged_bytes_, staged_floor);
+		const size_t staged_floor               = staged_bytes_ >= 192U * 1024U ? 512U * 1024U : 65536U;
+		const size_t pinned_alloc_bytes         = round_up_pow2(staged_bytes_, staged_floor);
 		metrics.pinned_capacity.requested_bytes = staged_bytes_;
 		if (ensure_pinned_capacity(pinned_alloc_bytes)) {
 			metrics.pinned_capacity.growth_count = 1U;

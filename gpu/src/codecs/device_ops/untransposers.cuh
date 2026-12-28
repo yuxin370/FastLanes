@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/device_ops/untransposers.cuh
+// gpu/src/codecs/device_ops/untransposers.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_DECOMPRESSION_PRIMITIVES_UNTRANSPOSERS_CUH
 #define FLS_GPU_DECOMPRESSION_PRIMITIVES_UNTRANSPOSERS_CUH

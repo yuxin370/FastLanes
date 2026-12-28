@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/workset/upload.cuh
+// gpu/src/engine/workset/upload.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_RUNTIME_WORKSET_UPLOAD_CUH
 #define ENGINE_RUNTIME_WORKSET_UPLOAD_CUH

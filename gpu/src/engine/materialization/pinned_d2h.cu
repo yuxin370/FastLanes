@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/materialization/pinned_d2h.cu
+// gpu/src/engine/materialization/pinned_d2h.cu
 // ────────────────────────────────────────────────────────
 #include "cuda/memory/device_pool.cuh"
 #include "engine/materialization/pinned_d2h.cuh"
@@ -40,15 +40,15 @@ void clear_materialize_workset_state(ExecutionWorkset& workset) {
 		dev.owned_exprs.reset();
 		dev.owned_items.reset();
 		dev.owned_scalar_tail_items.reset();
-		dev.d_exprs = nullptr;
-		dev.d_items = nullptr;
+		dev.d_exprs             = nullptr;
+		dev.d_items             = nullptr;
 		dev.d_scalar_tail_items = nullptr;
-		dev.n_items = 0;
+		dev.n_items             = 0;
 		dev.n_scalar_tail_items = 0;
 	});
 	workset.slots.owned.reset();
 	workset.slots.owned_scalar_tail.reset();
-	workset.slots.d = nullptr;
+	workset.slots.d             = nullptr;
 	workset.slots.d_scalar_tail = nullptr;
 	workset.slots.mixed.clear();
 	workset.slots.scalar_tail_mixed.clear();

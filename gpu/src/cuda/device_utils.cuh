@@ -1,11 +1,11 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/cuda/device_utils.cuh
+// gpu/src/cuda/device_utils.cuh
 // ────────────────────────────────────────────────────────
+#include "codecs/device_ops/untransposers.cuh"
 #include "codecs/device_types.cuh"
 #include "codecs/utils.cuh"
-#include "codecs/device_ops/untransposers.cuh"
 #include <algorithm>
 #include <cstdint>
 #include <cuda_runtime.h>
@@ -19,11 +19,13 @@ namespace fastlanes::gpu::lane_policy {
 // logical lanes are derived from the encoded value type width.
 template <typename T>
 struct ValueLanePolicy {
-	static constexpr uint32_t semantic_lanes   = static_cast<uint32_t>(fastlanes::gpu::codec::utils::get_n_lanes<T>());
-	static constexpr uint32_t scheduling_lanes = (semantic_lanes < uint32_t {fastlanes::gpu::codec::consts::THREADS_PER_WARP})
-	                                                 ? uint32_t {fastlanes::gpu::codec::consts::THREADS_PER_WARP}
-	                                                 : semantic_lanes;
-	static constexpr uint32_t values_per_lane  = static_cast<uint32_t>(fastlanes::gpu::codec::utils::get_values_per_lane<T>());
+	static constexpr uint32_t semantic_lanes = static_cast<uint32_t>(fastlanes::gpu::codec::utils::get_n_lanes<T>());
+	static constexpr uint32_t scheduling_lanes =
+	    (semantic_lanes < uint32_t {fastlanes::gpu::codec::consts::THREADS_PER_WARP})
+	        ? uint32_t {fastlanes::gpu::codec::consts::THREADS_PER_WARP}
+	        : semantic_lanes;
+	static constexpr uint32_t values_per_lane =
+	    static_cast<uint32_t>(fastlanes::gpu::codec::utils::get_values_per_lane<T>());
 };
 
 } // namespace fastlanes::gpu::lane_policy
@@ -37,7 +39,8 @@ struct SingleVectorPerWarpThreadblockMapping {
 	             8u); // at least 8 warps per block to ensure enough parallelism for latency hiding
 	static constexpr unsigned N_THREADS_PER_BLOCK = N_WARPS_PER_BLOCK * fastlanes::gpu::codec::consts::THREADS_PER_WARP;
 	static constexpr unsigned N_CONCURRENT_VECTORS_PER_BLOCK =
-	    N_THREADS_PER_BLOCK / std::max(Policy::semantic_lanes, uint32_t {fastlanes::gpu::codec::consts::THREADS_PER_WARP});
+	    N_THREADS_PER_BLOCK /
+	    std::max(Policy::semantic_lanes, uint32_t {fastlanes::gpu::codec::consts::THREADS_PER_WARP});
 
 	const unsigned n_blocks;
 
@@ -133,8 +136,9 @@ using VectorToWarpMapping = FillWarpMapping<T, UNPACK_N_VECTORS>;
 #endif
 
 struct MixedSlotMapping {
-	static constexpr uint32_t SLOT_LANES          = static_cast<uint32_t>(fastlanes::gpu::codec::utils::get_n_lanes<int8_t>());
-	static constexpr uint32_t HALF_SLOT_LANES     = static_cast<uint32_t>(fastlanes::gpu::codec::utils::get_n_lanes<int16_t>());
+	static constexpr uint32_t SLOT_LANES = static_cast<uint32_t>(fastlanes::gpu::codec::utils::get_n_lanes<int8_t>());
+	static constexpr uint32_t HALF_SLOT_LANES =
+	    static_cast<uint32_t>(fastlanes::gpu::codec::utils::get_n_lanes<int16_t>());
 	static constexpr uint32_t N_THREADS_PER_BLOCK = 128;
 
 	size_t n_slots = 0;
@@ -172,11 +176,11 @@ template <typename T,
           unsigned UNPACK_N_VECTORS,
           unsigned UNPACK_N_VALUES,
           unsigned N_LANES,
-	          typename UntransposerT = fastlanes::gpu::codec::device::IdentityUntransposer,
-	          typename RegisterT     = T>
+          typename UntransposerT = fastlanes::gpu::codec::device::IdentityUntransposer,
+          typename RegisterT     = T>
 __device__ __forceinline__ void write_registers_to_global(const lane_t lane,
                                                           const si_t   index_offset,
-	                                                          const RegisterT* __restrict registers,
+                                                          const RegisterT* __restrict registers,
                                                           T* __restrict out) {
 	for (int v {0}; v < UNPACK_N_VECTORS; ++v) {
 		for (int w {0}; w < UNPACK_N_VALUES; ++w) {

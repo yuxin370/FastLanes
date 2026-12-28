@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/cuda/memory/cuda_raii.cuh
+// gpu/include/fls/gpu/cuda/memory/cuda_raii.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_MEMORY_CUDA_RAII_CUH
 #define FLS_GPU_MEMORY_CUDA_RAII_CUH

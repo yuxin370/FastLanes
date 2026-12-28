@@ -1,7 +1,12 @@
+// ────────────────────────────────────────────────────────
+// |                      FastLanes                       |
+// ────────────────────────────────────────────────────────
+// gpu/src/api/table.cu
+// ────────────────────────────────────────────────────────
 #include "engine/table/table_options.cuh"
-#include "format/reader.cuh"
 #include "fls/gpu/reader.hpp"
 #include "fls/gpu/table.hpp"
+#include "format/reader.cuh"
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -23,7 +28,8 @@ struct Table::Impl {
 		std::vector<Column> columns;
 	};
 
-	static void append_column(Rowgroup& dst, const fastlanes::gpu::execution::MaterializedColumn& src, size_t logical_row_count);
+	static void
+	append_column(Rowgroup& dst, const fastlanes::gpu::execution::MaterializedColumn& src, size_t logical_row_count);
 
 	size_t                rowgroup_total = 0;
 	size_t                total_columns  = 0;
@@ -46,9 +52,9 @@ DataType to_public_data_type(const fastlanes::gpu::format::DataType type) {
 
 } // namespace
 
-void Table::Impl::append_column(Rowgroup&                                  dst,
+void Table::Impl::append_column(Rowgroup&                                            dst,
                                 const fastlanes::gpu::execution::MaterializedColumn& src,
-                                const size_t                               logical_row_count) {
+                                const size_t                                         logical_row_count) {
 	if (logical_row_count > src.meta.value_count) {
 		throw std::runtime_error("FastLanes GPU public table logical row count exceeds materialized value count");
 	}
@@ -205,7 +211,8 @@ ColumnView::UntypedSpan ColumnView::values_untyped(const DataType expected_type,
 			    }
 			    return {values.get(), column.size};
 		    } else {
-			    throw std::runtime_error("fastlanes::gpu::ColumnView::values<T>() requires DecompressOptions::write_output=true");
+			    throw std::runtime_error(
+			        "fastlanes::gpu::ColumnView::values<T>() requires DecompressOptions::write_output=true");
 		    }
 	    },
 	    column.values);
@@ -233,7 +240,8 @@ ColumnView RowgroupView::column(const size_t column_index) const {
 		throw std::out_of_range("fastlanes::gpu::RowgroupView rowgroup index out of range");
 	}
 	if (rowgroup_index_ >= impl->rowgroups.size()) {
-		throw std::runtime_error("fastlanes::gpu::RowgroupView::column() requires DecompressOptions::write_output=true");
+		throw std::runtime_error(
+		    "fastlanes::gpu::RowgroupView::column() requires DecompressOptions::write_output=true");
 	}
 	if (column_index >= impl->rowgroups[rowgroup_index_].columns.size()) {
 		throw std::out_of_range("fastlanes::gpu::RowgroupView column index out of range");

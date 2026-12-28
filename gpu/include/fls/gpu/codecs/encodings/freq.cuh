@@ -1,14 +1,14 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/encodings/freq.cuh
+// gpu/include/fls/gpu/codecs/encodings/freq.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_COMPRESSION_COLUMNS_FREQ_CUH
 #define FLS_GPU_COMPRESSION_COLUMNS_FREQ_CUH
 
+#include "fls/gpu/codecs/consts.cuh"
 #include "fls/gpu/codecs/encodings/base.cuh"
 #include "fls/gpu/codecs/encodings/freq_extended.cuh"
-#include "fls/gpu/codecs/consts.cuh"
 #include "fls/gpu/cuda/memory/device_arena.cuh"
 #include "fls/gpu/cuda/memory/gpu_array.cuh"
 #include <limits>
@@ -23,13 +23,13 @@ struct FREQColumn {
 	size_t n_values;
 	size_t n_vecs;
 
-		T frequent_value; // per-column frequent value
+	T frequent_value; // per-column frequent value
 
-		size_t    n_exceptions;       // total number of exceptions
-		uint32_t* exceptions_offsets; // expection offsets in exception array
-		T*        exceptions;         // exception values
-		uint16_t* positions;          // exception positions in vectors
-		uint16_t* counts;             // number of exceptions per vector
+	size_t    n_exceptions;       // total number of exceptions
+	uint32_t* exceptions_offsets; // expection offsets in exception array
+	T*        exceptions;         // exception values
+	uint16_t* positions;          // exception positions in vectors
+	uint16_t* counts;             // number of exceptions per vector
 };
 
 } // namespace device
@@ -44,13 +44,13 @@ struct FREQColumn {
 	size_t n_values;
 	size_t n_vecs;
 
-		T frequent_value; // per-column frequent value
+	T frequent_value; // per-column frequent value
 
-		size_t    n_exceptions;       // total number of exceptions
-		HostArray<uint32_t> exceptions_offsets; // expection offsets in exception array
-		HostArray<T>        exceptions;         // exception values
-		HostArray<uint16_t> positions;          // exception positions in vectors
-		HostArray<uint16_t> counts;             // number of exceptions per vector
+	size_t              n_exceptions;       // total number of exceptions
+	HostArray<uint32_t> exceptions_offsets; // expection offsets in exception array
+	HostArray<T>        exceptions;         // exception values
+	HostArray<uint16_t> positions;          // exception positions in vectors
+	HostArray<uint16_t> counts;             // number of exceptions per vector
 
 	size_t get_n_values() const {
 		return n_values;

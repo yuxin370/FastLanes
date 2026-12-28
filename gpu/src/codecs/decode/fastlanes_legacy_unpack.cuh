@@ -1,4 +1,8 @@
-// gpu/codecs/decode/fastlanes_legacy_unpack.cuh
+// ────────────────────────────────────────────────────────
+// |                      FastLanes                       |
+// ────────────────────────────────────────────────────────
+// gpu/src/codecs/decode/fastlanes_legacy_unpack.cuh
+// ────────────────────────────────────────────────────────
 // Legacy 32-bit fixed-width unpack path. Exposes a single entry point:
 //   fastlanes::gpu::oldfls::adjusted::unpack(in, out, value_bit_width)
 // which dispatches to 33 bit-width-specific kernels (bw=0..32). Only consumed
@@ -11,9 +15,7 @@
 #include <cuda.h>
 #include <cuda_runtime.h>
 
-namespace fastlanes::gpu::oldfls {
-
-namespace adjusted {
+namespace fastlanes::gpu::oldfls { namespace adjusted {
 
 __device__ __forceinline__ void unpack_0bw_32ow_32crw_1uf(const uint32_t* __restrict a_in_p,
                                                           uint32_t* __restrict a_out_p) {
@@ -3474,7 +3476,6 @@ __device__ __forceinline__ void unpack(const uint32_t* __restrict a_in_p, uint32
 	}
 }
 
-} // namespace adjusted
-} // namespace fastlanes::gpu::oldfls
+}} // namespace fastlanes::gpu::oldfls::adjusted
 
 #endif // FLS_GPU_DECOMPRESSION_FASTLANES_LEGACY_UNPACK_CUH

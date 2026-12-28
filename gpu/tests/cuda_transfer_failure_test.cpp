@@ -1,3 +1,8 @@
+// ────────────────────────────────────────────────────────
+// |                      FastLanes                       |
+// ────────────────────────────────────────────────────────
+// gpu/tests/cuda_transfer_failure_test.cpp
+// ────────────────────────────────────────────────────────
 // Link-time CUDA fault injection, private to this CPU test executable. The
 // production pool/tracker/arena are compiled unchanged, without linking cudart.
 #include "../src/cuda/memory/device_arena.cu"

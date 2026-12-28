@@ -42,8 +42,8 @@ public:
 	template <typename PT>
 	void TypedAppend(const PT* data_p);
 	//
-	void                   Rewind();                                 //
-	static void            Reserve();                                //
+	void        Rewind();  //
+	static void Reserve(); //
 	/// Return to owned storage. An offset beyond its capacity leaves the view unchanged.
 	void                   Rewind(n_t a_off);                        //
 	[[nodiscard]] uint8_t* mutable_data() const;                     //

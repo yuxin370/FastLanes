@@ -86,9 +86,9 @@ private:
 	void close_read_handle();
 
 private:
-	path              m_path;
-	std::FILE*        m_output = nullptr;
-	std::mutex        m_read_mutex;
+	path       m_path;
+	std::FILE* m_output = nullptr;
+	std::mutex m_read_mutex;
 #if defined(__linux__)
 	struct IoUringState;
 	up<IoUringState> m_io_uring;

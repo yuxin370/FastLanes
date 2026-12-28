@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/device_types.cuh
+// gpu/include/fls/gpu/codecs/device_types.cuh
 // ────────────────────────────────────────────────────────
 #ifndef GPU_DEVICE_TYPES_CUH
 #define GPU_DEVICE_TYPES_CUH

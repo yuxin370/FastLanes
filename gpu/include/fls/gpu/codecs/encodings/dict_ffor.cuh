@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/encodings/dict_ffor.cuh
+// gpu/include/fls/gpu/codecs/encodings/dict_ffor.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_COMPRESSION_COLUMNS_DICT_FFOR_CUH
 #define FLS_GPU_COMPRESSION_COLUMNS_DICT_FFOR_CUH
@@ -113,7 +113,7 @@ make_index_ffor_from_bp(const fastlanes::gpu::codec::host::BPColumn<SourceT>& co
 	auto* bws    = fastlanes::gpu::codec::utils::copy_array(col.bit_widths.get(), col.get_n_vecs());
 	auto* offs   = fastlanes::gpu::codec::utils::copy_array(col.vector_offsets.get(), col.get_n_vecs());
 	fastlanes::gpu::codec::host::BPColumn<IndexT> bp {col.n_values, col.n_packed_values, packed, bws, offs};
-	auto* bases = new IndexT[bp.get_n_vecs()] {};
+	auto*                                         bases = new IndexT[bp.get_n_vecs()] {};
 	return fastlanes::gpu::codec::host::FFORColumn<IndexT> {std::move(bp), bases};
 }
 

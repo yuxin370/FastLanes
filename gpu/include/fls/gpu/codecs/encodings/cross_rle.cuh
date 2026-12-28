@@ -1,15 +1,15 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/encodings/cross_rle.cuh
+// gpu/include/fls/gpu/codecs/encodings/cross_rle.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_COMPRESSION_COLUMNS_CROSS_RLE_CUH
 #define FLS_GPU_COMPRESSION_COLUMNS_CROSS_RLE_CUH
 
+#include "fls/gpu/codecs/consts.cuh"
 #include "fls/gpu/codecs/encodings/base.cuh"
 #include "fls/gpu/codecs/encodings/cross_rle_extended.cuh"
 #include "fls/gpu/codecs/encodings/cross_rle_lane_mask.cuh"
-#include "fls/gpu/codecs/consts.cuh"
 #include "fls/gpu/cuda/memory/device_arena.cuh"
 #include "fls/gpu/cuda/memory/gpu_array.cuh"
 #include <cstddef>
@@ -27,13 +27,13 @@ template <typename T>
 struct CROSSRLEColumn {
 	using UINT_T = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	size_t n_values;
-		size_t n_vecs;
+	size_t n_vecs;
 
-		size_t    n_runs; // number of runs : is this needed?
-		UINT_T*   values;
-		uint32_t* lengths;
-		uint32_t* offsets;       //  each vector's start run idx
-		uint32_t* run_positions; // runs' start position (offset) in decompressed array
+	size_t    n_runs; // number of runs : is this needed?
+	UINT_T*   values;
+	uint32_t* lengths;
+	uint32_t* offsets;       //  each vector's start run idx
+	uint32_t* run_positions; // runs' start position (offset) in decompressed array
 };
 
 } // namespace device
@@ -77,13 +77,13 @@ template <typename T>
 struct CROSSRLEColumn {
 	using UINT_T        = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	using DeviceColumnT = typename device::CROSSRLEColumn<T>;
-		size_t n_values;
+	size_t n_values;
 
-		size_t    n_runs; // number of runs : is this needed?
-		HostArray<UINT_T>   values;
-		HostArray<uint32_t> lengths;
-		HostArray<uint32_t> offsets;       //  each vector's start run idx
-		HostArray<uint32_t> run_positions; // runs' start position (offset) in decompressed array
+	size_t              n_runs; // number of runs : is this needed?
+	HostArray<UINT_T>   values;
+	HostArray<uint32_t> lengths;
+	HostArray<uint32_t> offsets;       //  each vector's start run idx
+	HostArray<uint32_t> run_positions; // runs' start position (offset) in decompressed array
 
 	size_t get_n_values() const {
 		return n_values;
@@ -134,8 +134,8 @@ struct CROSSRLEColumn {
 
 		// First pass: count lane runs and build the CSR base.
 		std::vector<uint16_t> lane_run_cnt(n_blocks);
-		auto* lane_run_base      = new uint32_t[n_blocks + 1];
-		auto* lane_boundary_mask = new uint64_t[n_blocks];
+		auto*                 lane_run_base      = new uint32_t[n_blocks + 1];
+		auto*                 lane_boundary_mask = new uint64_t[n_blocks];
 
 		for (size_t i = 0; i < n_blocks; ++i) {
 			lane_run_cnt[i]       = 0;

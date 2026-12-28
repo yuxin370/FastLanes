@@ -1,13 +1,13 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/decode/alp.cuh
+// gpu/src/codecs/decode/alp.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_DECOMPRESSION_ALP_CUH
 #define FLS_GPU_DECOMPRESSION_ALP_CUH
 
-#include "codecs/encodings/all.cuh"
 #include "codecs/device_ops.cuh"
+#include "codecs/encodings/all.cuh"
 #include <cstdint>
 #include <cstdio>
 #include <type_traits>
@@ -59,8 +59,9 @@ public:
 	void __device__ __forceinline__ patch_if_needed(T* out) override {
 	}
 
-	__device__ __forceinline__
-	DummyALPExceptionPatcher(const fastlanes::gpu::codec::device::ALPColumn<T> column, const vi_t vector_index, const lane_t lane) {
+	__device__ __forceinline__ DummyALPExceptionPatcher(const fastlanes::gpu::codec::device::ALPColumn<T> column,
+	                                                    const vi_t                                        vector_index,
+	                                                    const lane_t                                      lane) {
 	}
 };
 
@@ -180,8 +181,9 @@ public:
 		for (int v {0}; v < UNPACK_N_VECTORS; ++v) {
 			const vi_t current_vector_index = vector_index + v;
 
-			const auto offset_count = column.offsets_counts[current_vector_index * fastlanes::gpu::codec::utils::get_n_lanes<T>() + lane];
-			count[v]                = offset_count >> 10;
+			const auto offset_count =
+			    column.offsets_counts[current_vector_index * fastlanes::gpu::codec::utils::get_n_lanes<T>() + lane];
+			count[v] = offset_count >> 10;
 
 			const auto offset = (offset_count & 0x3FF);
 			positions[v]      = column.positions + column.exceptions_offsets[current_vector_index] + offset;
@@ -232,8 +234,9 @@ public:
 		for (int v {0}; v < UNPACK_N_VECTORS; ++v) {
 			const vi_t current_vector_index = vector_index + v;
 
-			const auto offset_count = column.offsets_counts[current_vector_index * fastlanes::gpu::codec::utils::get_n_lanes<T>() + lane];
-			count[v]                = offset_count >> 10;
+			const auto offset_count =
+			    column.offsets_counts[current_vector_index * fastlanes::gpu::codec::utils::get_n_lanes<T>() + lane];
+			count[v] = offset_count >> 10;
 
 			const auto exceptions_offset = column.exceptions_offsets[current_vector_index];
 			const auto lane_offset       = (offset_count & 0x3FF);
@@ -277,8 +280,9 @@ public:
 #pragma unroll
 		for (int v {0}; v < UNPACK_N_VECTORS; ++v) {
 			const vi_t vector_index = first_vector_index + v;
-			const auto offset_count = column.offsets_counts[vector_index * fastlanes::gpu::codec::utils::get_n_lanes<T>() + lane];
-			count[v]                = offset_count >> 10;
+			const auto offset_count =
+			    column.offsets_counts[vector_index * fastlanes::gpu::codec::utils::get_n_lanes<T>() + lane];
+			count[v] = offset_count >> 10;
 
 			const auto exceptions_offset = column.exceptions_offsets[vector_index];
 			const auto lane_offset       = (offset_count & 0x3FF);
@@ -339,8 +343,9 @@ public:
 #pragma unroll
 		for (int v {0}; v < UNPACK_N_VECTORS; ++v) {
 			const auto vector_index = first_vector_index + v;
-			const auto offset_count = column.offsets_counts[vector_index * fastlanes::gpu::codec::utils::get_n_lanes<T>() + lane];
-			count[v]                = offset_count >> 10;
+			const auto offset_count =
+			    column.offsets_counts[vector_index * fastlanes::gpu::codec::utils::get_n_lanes<T>() + lane];
+			count[v] = offset_count >> 10;
 
 			const auto exceptions_offset = column.exceptions_offsets[vector_index];
 			const auto lane_offset       = (offset_count & 0x3FF);
@@ -393,8 +398,9 @@ public:
 #pragma unroll
 		for (int v {0}; v < UNPACK_N_VECTORS; ++v) {
 			const vi_t vector_index = first_vector_index + v;
-			const auto offset_count = column.offsets_counts[vector_index * fastlanes::gpu::codec::utils::get_n_lanes<T>() + lane];
-			count[v]                = offset_count >> 10;
+			const auto offset_count =
+			    column.offsets_counts[vector_index * fastlanes::gpu::codec::utils::get_n_lanes<T>() + lane];
+			count[v] = offset_count >> 10;
 
 			const auto exceptions_offset = column.exceptions_offsets[vector_index];
 			const auto lane_offset       = (offset_count & 0x3FF);

@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/operators/batch_kernel.cuh
+// gpu/src/engine/operators/batch_kernel.cuh
 // ────────────────────────────────────────────────────────
 // Low-level per-Batch kernel launching + finalization. Higher-level workset
 // orchestration (`runtime::launch_typed_batches` etc.) lives in
@@ -30,18 +30,19 @@ namespace fastlanes::gpu::execution::detail {
 
 template <typename T, bool WRITE_OUT = true>
 void launch_batch_no_sync(const fastlanes::gpu::execution::Batch<T>& batch,
-                          const DeviceExpression<T>*       d_exprs,
-                          const WorkItemAny*               d_items,
-                          const size_t                     n_items,
-                          const ExecutionConfig&           cfg,
-                          cudaStream_t                     stream = 0) {
+                          const DeviceExpression<T>*                 d_exprs,
+                          const WorkItemAny*                         d_items,
+                          const size_t                               n_items,
+                          const ExecutionConfig&                     cfg,
+                          cudaStream_t                               stream = 0) {
 	if (batch.device_exprs.empty() || !d_exprs || !d_items || n_items == 0) {
 		return;
 	}
 	uint32_t   threads        = static_cast<uint32_t>(fastlanes::gpu::codec::utils::get_n_lanes<T>());
 	const auto update_threads = [&](const WorkItemAny& work) {
-		threads = std::max(
-		    threads, fastlanes::gpu::execution::semantic_lane_count(type_tag_for<T>(), batch.device_exprs[work.expr_index].plan));
+		threads = std::max(threads,
+		                   fastlanes::gpu::execution::semantic_lane_count(type_tag_for<T>(),
+		                                                                  batch.device_exprs[work.expr_index].plan));
 	};
 	for (const auto& work : batch.work_items) {
 		update_threads(work);

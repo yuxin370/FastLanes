@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/encodings/dict_slpatch.cuh
+// gpu/include/fls/gpu/codecs/encodings/dict_slpatch.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_COMPRESSION_COLUMNS_DICT_SLPATCH_CUH
 #define FLS_GPU_COMPRESSION_COLUMNS_DICT_SLPATCH_CUH
@@ -57,20 +57,20 @@ struct DICTSLPATCHColumn {
 		const size_t sl_nvecs        = index.n_vecs;
 		auto         i_packed =
 		    arena.template add<UINT_IDX>(index.ffor.bp.n_packed_values, index.ffor.bp.packed_array, bp_buffer_elems);
-		auto i_bw               = arena.template add<vbw_t>(index.ffor.bp.get_n_vecs(), index.ffor.bp.bit_widths);
-		auto i_bp_off           = arena.template add<uint32_t>(index.ffor.bp.get_n_vecs(), index.ffor.bp.vector_offsets);
-		auto i_bases            = arena.template add<UINT_IDX>(index.ffor.bp.get_n_vecs(), index.ffor.bases);
-		auto i_exc_off          = arena.template add<uint32_t>(sl_nvecs, index.exceptions_offsets);
-		auto i_exc              = arena.template add<IndexT>(index.n_exceptions, index.exceptions, buf);
-		auto i_pos              = arena.template add<uint16_t>(index.n_exceptions, index.positions, buf);
-		auto i_cnt              = arena.template add<uint16_t>(sl_nvecs, index.counts);
-		auto i_keys             = arena.template add<KEY_T>(key_count, keys);
-		out.n_values            = get_n_values();
-		out.key_count           = key_count;
-		out.index.n_values      = index.n_values;
-		out.index.n_vecs        = sl_nvecs;
-		out.index.n_exceptions  = index.n_exceptions;
-		out.index.ffor.n_values = index.ffor.get_n_values();
+		auto i_bw              = arena.template add<vbw_t>(index.ffor.bp.get_n_vecs(), index.ffor.bp.bit_widths);
+		auto i_bp_off          = arena.template add<uint32_t>(index.ffor.bp.get_n_vecs(), index.ffor.bp.vector_offsets);
+		auto i_bases           = arena.template add<UINT_IDX>(index.ffor.bp.get_n_vecs(), index.ffor.bases);
+		auto i_exc_off         = arena.template add<uint32_t>(sl_nvecs, index.exceptions_offsets);
+		auto i_exc             = arena.template add<IndexT>(index.n_exceptions, index.exceptions, buf);
+		auto i_pos             = arena.template add<uint16_t>(index.n_exceptions, index.positions, buf);
+		auto i_cnt             = arena.template add<uint16_t>(sl_nvecs, index.counts);
+		auto i_keys            = arena.template add<KEY_T>(key_count, keys);
+		out.n_values           = get_n_values();
+		out.key_count          = key_count;
+		out.index.n_values     = index.n_values;
+		out.index.n_vecs       = sl_nvecs;
+		out.index.n_exceptions = index.n_exceptions;
+		out.index.ffor.n_values    = index.ffor.get_n_values();
 		out.index.ffor.bp.n_values = index.ffor.bp.n_values;
 		out.index.ffor.bp.n_vecs   = index.ffor.bp.get_n_vecs();
 		arena.resolve_to(reinterpret_cast<void**>(&out.index.ffor.bp.packed_array), i_packed);

@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/cuda/memory/gpu_array.cuh
+// gpu/include/fls/gpu/cuda/memory/gpu_array.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_MEMORY_GPU_ARRAY_CUH
 #define FLS_GPU_MEMORY_GPU_ARRAY_CUH
@@ -28,7 +28,7 @@ class GPUArray {
 private:
 	size_t allocation_size = 0;
 	size_t memory_size     = 0;
-	T*     device_ptr = nullptr;
+	T*     device_ptr      = nullptr;
 
 	static size_t checked_bytes(size_t count, size_t buffer = 0) {
 		if (count > std::numeric_limits<size_t>::max() / sizeof(T) ||
@@ -137,9 +137,7 @@ public:
 	~GPUArray() {
 		try {
 			free_device_pointer(device_ptr);
-		} catch (const std::exception& e) {
-			std::fprintf(stderr, "GPUArray destructor: %s\n", e.what());
-		}
+		} catch (const std::exception& e) { std::fprintf(stderr, "GPUArray destructor: %s\n", e.what()); }
 	}
 
 	void copy_to_host(T* host_p) {

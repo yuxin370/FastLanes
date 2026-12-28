@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/operators/expr_ops.cuh
+// gpu/src/engine/operators/expr_ops.cuh
 // ────────────────────────────────────────────────────────
 // Per-DeviceExpression helpers: pack host-column payload into the expression's
 // union slot (fill), tear it down (free), decide FREQ patcher mode, and push
@@ -40,8 +40,8 @@ constexpr PlanKind plan_for_host_col() {
 
 template <typename T>
 bool should_use_freq_extended(const fastlanes::gpu::codec::host::FREQColumn<T>& host_col,
-                              const FreqPatcher                       mode,
-                              const float                             branchless_threshold) {
+                              const FreqPatcher                                 mode,
+                              const float                                       branchless_threshold) {
 	switch (mode) {
 	case FreqPatcher::Stateful:
 		return false;
@@ -62,10 +62,10 @@ bool should_use_freq_extended(const fastlanes::gpu::codec::host::FREQColumn<T>& 
 // The runtime `plan` argument is redundant with the trait's compile-time `plan_kind`,
 // but is still checked to catch mismatches arising from type-erased call paths.
 template <typename T, typename HostColT>
-void fill_device_expr(DeviceExpression<T>&       expr,
-                      const HostColT&            host_col,
-                      const PlanKind             plan,
-                      const bool                 freq_use_extended,
+void fill_device_expr(DeviceExpression<T>&                 expr,
+                      const HostColT&                      host_col,
+                      const PlanKind                       plan,
+                      const bool                           freq_use_extended,
                       fastlanes::gpu::memory::DeviceArena& arena) {
 	if (plan != ColumnKindTraits<HostColT>::plan_kind) {
 		throw std::runtime_error("fill_device_expr(arena): plan/column type mismatch, plan=" +
@@ -130,27 +130,27 @@ void free_device_expr(const DeviceExpression<T>& expr) {
 // Arena-based overload: emplaces expr into pre-reserved batch, packs column data into shared arena.
 // batch.device_exprs MUST be pre-reserved to avoid reallocation (resolver callbacks capture &out).
 template <typename T, typename HostColT>
-void add_expression_to_batch(const size_t                 expr_index,
-                             const HostColT&              host_col,
-                             const PlanKind               plan,
-                             Batch<T>&                    batch,
-                             const size_t                 output_offset,
-                             const FreqPatcher            freq_patcher,
-                             const float                  freq_branchless_threshold,
-                             const bool                   emit_typed_work_items,
-                             fastlanes::gpu::memory::DeviceArena&   arena,
-                             const std::vector<uint32_t>* selected_vectors      = nullptr,
-                             const uint32_t               selected_vector_width = 1) {
+void add_expression_to_batch(const size_t                         expr_index,
+                             const HostColT&                      host_col,
+                             const PlanKind                       plan,
+                             Batch<T>&                            batch,
+                             const size_t                         output_offset,
+                             const FreqPatcher                    freq_patcher,
+                             const float                          freq_branchless_threshold,
+                             const bool                           emit_typed_work_items,
+                             fastlanes::gpu::memory::DeviceArena& arena,
+                             const std::vector<uint32_t>*         selected_vectors      = nullptr,
+                             const uint32_t                       selected_vector_width = 1) {
 	// Emplace into pre-reserved vector — address is stable.
 	batch.device_exprs.emplace_back();
 	const size_t output_vector_width = selected_vector_width == 0 ? 1U : static_cast<size_t>(selected_vector_width);
 	auto&        expr                = batch.device_exprs.back();
 	expr.plan                        = plan;
 	expr.n_values                    = host_col.get_n_values();
-	expr.output_n_values = selected_vectors != nullptr ? selected_vectors->size() * output_vector_width *
-	                                                         fastlanes::gpu::codec::consts::VALUES_PER_VECTOR
-	                                                   : expr.n_values;
-	expr.out             = nullptr;
+	expr.output_n_values             = selected_vectors != nullptr ? selected_vectors->size() * output_vector_width *
+                                                             fastlanes::gpu::codec::consts::VALUES_PER_VECTOR
+	                                                               : expr.n_values;
+	expr.out                         = nullptr;
 	batch.output_offsets.push_back(output_offset);
 
 	bool use_freq_extended = false;
@@ -185,7 +185,8 @@ void add_expression_to_batch(const size_t                 expr_index,
 		const size_t decode_vector_width = output_vector_width;
 		const size_t full_n_vecs =
 		    decode_vector_width <= 1U ? n_vecs : (n_vecs / decode_vector_width) * decode_vector_width;
-		batch.work_items.reserve(batch.work_items.size() + (full_n_vecs + decode_vector_width - 1U) / decode_vector_width);
+		batch.work_items.reserve(batch.work_items.size() +
+		                         (full_n_vecs + decode_vector_width - 1U) / decode_vector_width);
 		for (size_t vec = 0; vec < full_n_vecs; vec += decode_vector_width) {
 			batch.work_items.push_back(
 			    WorkItemAny {device_idx, static_cast<uint32_t>(vec), type_tag_for<T>(), static_cast<uint32_t>(vec)});

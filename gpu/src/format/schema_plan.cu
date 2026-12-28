@@ -1,10 +1,10 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/format/schema_plan.cu
+// gpu/src/format/schema_plan.cu
 // ────────────────────────────────────────────────────────
-#include "format/schema_plan.cuh"
 #include "fls/expression/rpn.hpp"
+#include "format/schema_plan.cuh"
 #include <flatbuffers/base.h>
 #include <sstream>
 #include <stdexcept>

@@ -150,13 +150,14 @@ template <typename T>
 void check_float_reload() {
 	using Token                   = fastlanes::OperatorToken;
 	using Bits                    = std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>;
-	constexpr bool single         = std::is_same_v<T, float>;
-	constexpr auto alp            = single ? Token::EXP_ALP_FLT : Token::EXP_ALP_DBL;
-	constexpr auto galp           = single ? Token::EXP_GALP_FLT : Token::EXP_GALP_DBL;
-	constexpr auto wrong          = single ? Token::EXP_GALP_DBL : Token::EXP_GALP_FLT;
-	const auto     nan            = std::bit_cast<Bits>(std::numeric_limits<T>::quiet_NaN());
-	const auto     inf            = std::numeric_limits<T>::infinity();
-	const std::array<T, 6> values {T(0), -T(0), inf, -inf, std::bit_cast<T>(nan | Bits(1)), std::bit_cast<T>(nan | Bits(2))};
+	constexpr bool         single = std::is_same_v<T, float>;
+	constexpr auto         alp    = single ? Token::EXP_ALP_FLT : Token::EXP_ALP_DBL;
+	constexpr auto         galp   = single ? Token::EXP_GALP_FLT : Token::EXP_GALP_DBL;
+	constexpr auto         wrong  = single ? Token::EXP_GALP_DBL : Token::EXP_GALP_FLT;
+	const auto             nan    = std::bit_cast<Bits>(std::numeric_limits<T>::quiet_NaN());
+	const auto             inf    = std::numeric_limits<T>::infinity();
+	const std::array<T, 6> values {
+	    T(0), -T(0), inf, -inf, std::bit_cast<T>(nan | Bits(1)), std::bit_cast<T>(nan | Bits(2))};
 	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span(values)}}};
 	const std::array<fastlanes::n_t, 2>          layout {4, 2};
 	const auto                                   file = float_path();
@@ -177,8 +178,8 @@ void check_float_reload() {
 				auto table  = source->materialize();
 				ASSERT_EQ(table->m_rowgroups.size(), pool ? 1U : layout.size());
 				for (size_t i = 0; i < table->m_rowgroups.size(); ++i) {
-					const auto group = source->get_rowgroup_reader(i);
-					const auto* col = group->get_descriptor().m_column_descriptors()->Get(0);
+					const auto  group = source->get_rowgroup_reader(i);
+					const auto* col   = group->get_descriptor().m_column_descriptors()->Get(0);
 					EXPECT_EQ(col->encoding_rpn()->operator_tokens()->Get(0), token);
 				}
 				check_stored_float_bits<T>(*table, values);

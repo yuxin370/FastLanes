@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/table/pipeline_state.cuh
+// gpu/src/engine/table/pipeline_state.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_ENGINE_TABLE_PIPELINE_STATE_CUH
 #define FLS_GPU_ENGINE_TABLE_PIPELINE_STATE_CUH
@@ -36,7 +36,7 @@ size_t                choose_pinned_prewarm_slots(size_t pooled_slots,
                                                   size_t prefetch_depth_slots,
                                                   size_t active_io_workers);
 size_t choose_direct_pinned_prewarm_slots(size_t pooled_slots, size_t total_rowgroups, size_t max_rowgroups_per_chunk);
-RowgroupReadResult read_rowgroup(fastlanes::gpu::format::FlsReader&                         rdr,
+RowgroupReadResult read_rowgroup(fastlanes::gpu::format::FlsReader&               rdr,
                                  size_t                                           rowgroup_index,
                                  const std::shared_ptr<PinnedRowgroupBufferPool>& pinned_pool = {});
 

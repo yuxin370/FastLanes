@@ -1,14 +1,19 @@
+// ────────────────────────────────────────────────────────
+// |                      FastLanes                       |
+// ────────────────────────────────────────────────────────
+// gpu/tests/delta_test.cu
+// ────────────────────────────────────────────────────────
 #include "codecs/device_ops/functors.cuh"
-#include "codecs/device_ops/unsumer.cuh"
 #include "codecs/device_ops/unpackers.cuh"
+#include "codecs/device_ops/unsumer.cuh"
 #include "cuda/memory/gpu_array.cuh"
 #include "engine/unpack_dispatch.cuh"
 #include <algorithm>
 #include <cstring>
 #include <cuda_runtime.h>
 #include <gtest/gtest.h>
-#include <string>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -45,13 +50,13 @@ struct DeltaUnsumerTestUnpacker {
 template <typename T, unsigned UNPACK_N_VECTORS>
 __global__ void run_delta_unsumer_test(const typename fastlanes::gpu::codec::utils::same_width_uint<T>::type* bases,
                                        const typename fastlanes::gpu::codec::utils::same_width_uint<T>::type* deltas,
-                                       T*                                                           out) {
+                                       T*                                                                     out) {
 	if (blockIdx.x != 0 || threadIdx.x != 0) {
 		return;
 	}
 	using UIntT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
-	DeltaUnsumerTestColumn<UIntT>                          column {bases};
-	DeltaUnsumerTestUnpacker<UIntT, UNPACK_N_VECTORS>      unpacker {deltas};
+	DeltaUnsumerTestColumn<UIntT>                                    column {bases};
+	DeltaUnsumerTestUnpacker<UIntT, UNPACK_N_VECTORS>                unpacker {deltas};
 	fastlanes::gpu::codec::device::DeltaUnsumer<T, UNPACK_N_VECTORS> unsumer(column, 0, 0);
 	for (unsigned position = 0; position < fastlanes::gpu::codec::utils::get_values_per_lane<T>(); ++position) {
 		unsumer.unsum_next_into(unpacker, out + position * UNPACK_N_VECTORS);
@@ -59,9 +64,10 @@ __global__ void run_delta_unsumer_test(const typename fastlanes::gpu::codec::uti
 }
 
 template <typename T, unsigned UNPACK_N_VECTORS>
-__global__ void run_delta_register_unsumer_test(const typename fastlanes::gpu::codec::utils::same_width_uint<T>::type* bases,
-                                                const typename fastlanes::gpu::codec::utils::same_width_uint<T>::type* deltas,
-                                                T*                                                           out) {
+__global__ void
+run_delta_register_unsumer_test(const typename fastlanes::gpu::codec::utils::same_width_uint<T>::type* bases,
+                                const typename fastlanes::gpu::codec::utils::same_width_uint<T>::type* deltas,
+                                T*                                                                     out) {
 	if (blockIdx.x != 0 || threadIdx.x != 0) {
 		return;
 	}
@@ -88,22 +94,17 @@ __global__ void run_delta_register_unsumer_test(const typename fastlanes::gpu::c
 }
 
 template <typename UIntT, unsigned UNPACK_N_VECTORS>
-__global__ void run_delta_lane_tile_unpacker_test(const UIntT*  packed,
-	                                               const uint32_t* vector_offsets,
-	                                               const vbw_t*    bit_widths,
-	                                               UIntT*          out) {
+__global__ void run_delta_lane_tile_unpacker_test(const UIntT*    packed,
+                                                  const uint32_t* vector_offsets,
+                                                  const vbw_t*    bit_widths,
+                                                  UIntT*          out) {
 	if (blockIdx.x != 0 || threadIdx.x != 0) {
 		return;
 	}
 	constexpr unsigned positions = fastlanes::gpu::codec::utils::get_values_per_lane<UIntT>();
-	using UnpackerT = fastlanes::gpu::codec::device::BitUnpackerLaneTile<
-	    UIntT, UNPACK_N_VECTORS, positions, fastlanes::gpu::codec::device::BPFunctor<UIntT>>;
-	UnpackerT unpacker(packed,
-	                   vector_offsets,
-	                   bit_widths,
-	                   0,
-	                   0,
-	                   fastlanes::gpu::codec::device::BPFunctor<UIntT> {});
+	using UnpackerT              = fastlanes::gpu::codec::device::
+	    BitUnpackerLaneTile<UIntT, UNPACK_N_VECTORS, positions, fastlanes::gpu::codec::device::BPFunctor<UIntT>>;
+	UnpackerT unpacker(packed, vector_offsets, bit_widths, 0, 0, fastlanes::gpu::codec::device::BPFunctor<UIntT> {});
 	unpacker.unpack_next_into(out);
 }
 
@@ -115,8 +116,9 @@ T signed_bits(const typename fastlanes::gpu::codec::utils::same_width_uint<T>::t
 }
 
 template <typename T, unsigned UNPACK_N_VECTORS>
-std::vector<T> run_delta_unsumer(const std::vector<typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>& vector_bases,
-                                 const std::vector<typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>& deltas) {
+std::vector<T>
+run_delta_unsumer(const std::vector<typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>& vector_bases,
+                  const std::vector<typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>& deltas) {
 	using UIntT                  = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	constexpr size_t   positions = fastlanes::gpu::codec::utils::get_values_per_lane<T>();
 	constexpr size_t   lanes     = fastlanes::gpu::codec::utils::get_n_lanes<T>();
@@ -136,9 +138,9 @@ std::vector<T> run_delta_unsumer(const std::vector<typename fastlanes::gpu::code
 }
 
 template <typename T, unsigned UNPACK_N_VECTORS>
-std::vector<T>
-run_delta_register_unsumer(const std::vector<typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>& vector_bases,
-                           const std::vector<typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>& deltas) {
+std::vector<T> run_delta_register_unsumer(
+    const std::vector<typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>& vector_bases,
+    const std::vector<typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>& deltas) {
 	using UIntT                  = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	constexpr size_t   positions = fastlanes::gpu::codec::utils::get_values_per_lane<T>();
 	constexpr size_t   lanes     = fastlanes::gpu::codec::utils::get_n_lanes<T>();
@@ -200,9 +202,9 @@ std::vector<UIntT> run_delta_lane_tile_unpacker(const std::vector<vbw_t>& bit_wi
 
 	for (unsigned vector = 0; vector < UNPACK_N_VECTORS; ++vector) {
 		const unsigned bit_width = bit_widths[vector];
-		const UIntT mask = fastlanes::gpu::codec::utils::set_first_n_bits<UIntT>(static_cast<int32_t>(bit_width));
+		const UIntT    mask = fastlanes::gpu::codec::utils::set_first_n_bits<UIntT>(static_cast<int32_t>(bit_width));
 		for (unsigned position = 0; position < positions; ++position) {
-			const UIntT value = static_cast<UIntT>((position * 37U + vector * 53U + 5U) & mask);
+			const UIntT value                       = static_cast<UIntT>((position * 37U + vector * 53U + 5U) & mask);
 			expected[vector * positions + position] = value;
 			if (bit_width == 0U) {
 				continue;
@@ -210,20 +212,19 @@ std::vector<UIntT> run_delta_lane_tile_unpacker(const std::vector<vbw_t>& bit_wi
 			const unsigned bit_position = position * bit_width;
 			const unsigned line         = bit_position / type_bits;
 			const unsigned offset       = bit_position % type_bits;
-			packed[offsets[vector] + line * lanes] = static_cast<UIntT>(
-			    packed[offsets[vector] + line * lanes] | static_cast<UIntT>(value << offset));
+			packed[offsets[vector] + line * lanes] =
+			    static_cast<UIntT>(packed[offsets[vector] + line * lanes] | static_cast<UIntT>(value << offset));
 			if (offset + bit_width > type_bits) {
 				packed[offsets[vector] + (line + 1U) * lanes] = static_cast<UIntT>(
-				    packed[offsets[vector] + (line + 1U) * lanes] |
-				    static_cast<UIntT>(value >> (type_bits - offset)));
+				    packed[offsets[vector] + (line + 1U) * lanes] | static_cast<UIntT>(value >> (type_bits - offset)));
 			}
 		}
 	}
 
-	fastlanes::gpu::GPUArray<UIntT>  device_packed(packed.size(), packed.data());
+	fastlanes::gpu::GPUArray<UIntT>    device_packed(packed.size(), packed.data());
 	fastlanes::gpu::GPUArray<uint32_t> device_offsets(offsets.size(), offsets.data());
-	fastlanes::gpu::GPUArray<vbw_t>  device_widths(bit_widths.size(), bit_widths.data());
-	fastlanes::gpu::GPUArray<UIntT>  device_out(expected.size());
+	fastlanes::gpu::GPUArray<vbw_t>    device_widths(bit_widths.size(), bit_widths.data());
+	fastlanes::gpu::GPUArray<UIntT>    device_out(expected.size());
 	run_delta_lane_tile_unpacker_test<UIntT, UNPACK_N_VECTORS>
 	    <<<1, 1>>>(device_packed.get(), device_offsets.get(), device_widths.get(), device_out.get());
 	CUDA_SAFE_CALL(cudaGetLastError());
@@ -336,8 +337,7 @@ TEST(DeltaUnsumer, RegisterI8FourVectorILP) {
 	std::vector<uint8_t> deltas(fastlanes::gpu::codec::utils::get_values_per_lane<int8_t>() * vectors);
 	for (size_t position = 0; position < fastlanes::gpu::codec::utils::get_values_per_lane<int8_t>(); ++position) {
 		for (size_t vector = 0; vector < vectors; ++vector) {
-			deltas[position * vectors + vector] =
-			    static_cast<uint8_t>((position + 1U) * (vector + 3U) + vector);
+			deltas[position * vectors + vector] = static_cast<uint8_t>((position + 1U) * (vector + 3U) + vector);
 		}
 	}
 	EXPECT_EQ((run_delta_register_unsumer<int8_t, vectors>(bases, deltas)),
@@ -353,8 +353,7 @@ TEST(DeltaUnsumer, RegisterI16FourVectorILP) {
 	std::vector<uint16_t> deltas(fastlanes::gpu::codec::utils::get_values_per_lane<int16_t>() * vectors);
 	for (size_t position = 0; position < fastlanes::gpu::codec::utils::get_values_per_lane<int16_t>(); ++position) {
 		for (size_t vector = 0; vector < vectors; ++vector) {
-			deltas[position * vectors + vector] =
-			    static_cast<uint16_t>((position + 7U) * (vector + 5U) * 997U);
+			deltas[position * vectors + vector] = static_cast<uint16_t>((position + 7U) * (vector + 5U) * 997U);
 		}
 	}
 	EXPECT_EQ((run_delta_register_unsumer<int16_t, vectors>(bases, deltas)),

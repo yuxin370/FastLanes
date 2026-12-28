@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/encodings/rle.cuh
+// gpu/include/fls/gpu/codecs/encodings/rle.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_COMPRESSION_COLUMNS_RLE_CUH
 #define FLS_GPU_COMPRESSION_COLUMNS_RLE_CUH
@@ -47,13 +47,13 @@ template <typename T, typename IndexT>
 struct RLEColumn {
 	using DeviceColumnT = typename device::RLEColumn<T, IndexT>;
 
-	size_t             n_values;
-	size_t             n_vecs;
-	FFORColumn<IndexT> ffor;
-	HostArray<IndexT>  rsum_bases;
-	HostArray<T>       rle_values;
+	size_t              n_values;
+	size_t              n_vecs;
+	FFORColumn<IndexT>  ffor;
+	HostArray<IndexT>   rsum_bases;
+	HostArray<T>        rle_values;
 	HostArray<uint32_t> rle_offsets;
-	size_t             n_rle_values;
+	size_t              n_rle_values;
 
 	size_t get_n_values() const {
 		return n_values;
@@ -73,16 +73,17 @@ struct RLEColumn {
 	void copy_to_device(fastlanes::gpu::memory::DeviceArena& arena, device::RLEColumn<T, IndexT>& out) const {
 		using UINT_IDX               = typename fastlanes::gpu::codec::utils::same_width_uint<IndexT>::type;
 		const size_t bp_buffer_elems = fastlanes::gpu::codec::utils::get_n_lanes<IndexT>() * 4;
-		auto i_packed    = arena.template add<UINT_IDX>(ffor.bp.n_packed_values, ffor.bp.packed_array, bp_buffer_elems);
-		auto i_bw        = arena.template add<vbw_t>(ffor.bp.get_n_vecs(), ffor.bp.bit_widths);
-		auto i_bp_off    = arena.template add<uint32_t>(ffor.bp.get_n_vecs(), ffor.bp.vector_offsets);
-		auto i_bases     = arena.template add<UINT_IDX>(ffor.bp.get_n_vecs(), ffor.bases);
-		auto i_rsum      = arena.template add<IndexT>(n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<IndexT>(), rsum_bases);
-		auto i_vals      = arena.template add<T>(n_rle_values, rle_values);
-		auto i_offs      = arena.template add<uint32_t>(n_vecs, rle_offsets);
-		out.n_values     = n_values;
-		out.n_vecs       = n_vecs;
-		out.n_rle_values = n_rle_values;
+		auto i_packed = arena.template add<UINT_IDX>(ffor.bp.n_packed_values, ffor.bp.packed_array, bp_buffer_elems);
+		auto i_bw     = arena.template add<vbw_t>(ffor.bp.get_n_vecs(), ffor.bp.bit_widths);
+		auto i_bp_off = arena.template add<uint32_t>(ffor.bp.get_n_vecs(), ffor.bp.vector_offsets);
+		auto i_bases  = arena.template add<UINT_IDX>(ffor.bp.get_n_vecs(), ffor.bases);
+		auto i_rsum =
+		    arena.template add<IndexT>(n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<IndexT>(), rsum_bases);
+		auto i_vals          = arena.template add<T>(n_rle_values, rle_values);
+		auto i_offs          = arena.template add<uint32_t>(n_vecs, rle_offsets);
+		out.n_values         = n_values;
+		out.n_vecs           = n_vecs;
+		out.n_rle_values     = n_rle_values;
 		out.ffor.n_values    = ffor.get_n_values();
 		out.ffor.bp.n_values = ffor.bp.n_values;
 		out.ffor.bp.n_vecs   = ffor.bp.get_n_vecs();
@@ -100,13 +101,13 @@ template <typename T, typename IndexT>
 struct RLESLPATCHColumn {
 	using DeviceColumnT = typename device::RLESLPATCHColumn<T, IndexT>;
 
-	size_t             n_values;
-	size_t             n_vecs;
+	size_t                n_values;
+	size_t                n_vecs;
 	SLPATCHColumn<IndexT> index;
-	HostArray<IndexT>  rsum_bases;
-	HostArray<T>       rle_values;
-	HostArray<uint32_t> rle_offsets;
-	size_t             n_rle_values;
+	HostArray<IndexT>     rsum_bases;
+	HostArray<T>          rle_values;
+	HostArray<uint32_t>   rle_offsets;
+	size_t                n_rle_values;
 
 	size_t get_n_values() const {
 		return n_values;
@@ -125,7 +126,8 @@ struct RLESLPATCHColumn {
 
 	void copy_to_device(fastlanes::gpu::memory::DeviceArena& arena, device::RLESLPATCHColumn<T, IndexT>& out) const {
 		index.copy_to_device(arena, out.index);
-		auto i_rsum      = arena.template add<IndexT>(n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<IndexT>(), rsum_bases);
+		auto i_rsum =
+		    arena.template add<IndexT>(n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<IndexT>(), rsum_bases);
 		auto i_vals      = arena.template add<T>(n_rle_values, rle_values);
 		auto i_offs      = arena.template add<uint32_t>(n_vecs, rle_offsets);
 		out.n_values     = n_values;

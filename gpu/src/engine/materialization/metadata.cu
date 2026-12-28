@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/materialization/metadata.cu
+// gpu/src/engine/materialization/metadata.cu
 // ────────────────────────────────────────────────────────
 #include "engine/materialization/metadata.cuh"
 #include <chrono>
@@ -48,9 +48,9 @@ size_t resolve_alias(const std::vector<fastlanes::gpu::expression::Expression>& 
 	}
 }
 
-void apply_aliases(RowgroupData&                                    data,
+void apply_aliases(RowgroupData&                                              data,
                    const std::vector<fastlanes::gpu::expression::Expression>& expressions,
-                   const ExecutionConfig&                           cfg) {
+                   const ExecutionConfig&                                     cfg) {
 	for (size_t i = 0; i < expressions.size(); ++i) {
 		const auto* col = expressions[i].column;
 		if (!col || !col->alias_of.has_value()) {
@@ -79,9 +79,9 @@ void apply_aliases(RowgroupData&                                    data,
 	}
 }
 
-void populate_materialized_metadata(RowgroupData&                                    data,
+void populate_materialized_metadata(RowgroupData&                                              data,
                                     const std::vector<fastlanes::gpu::expression::Expression>& expressions,
-                                    const ExecutionConfig&                           cfg) {
+                                    const ExecutionConfig&                                     cfg) {
 	for (size_t i = 0; i < expressions.size(); ++i) {
 		const auto* col = expressions[i].column;
 		if (!col || !data.columns[i].has_value()) {
@@ -93,9 +93,9 @@ void populate_materialized_metadata(RowgroupData&                               
 	}
 }
 
-RowgroupData materialize_workset(ExecutionWorkset&                                workset,
+RowgroupData materialize_workset(ExecutionWorkset&                                          workset,
                                  const std::vector<fastlanes::gpu::expression::Expression>& expressions,
-                                 const ExecutionConfig&                           cfg) {
+                                 const ExecutionConfig&                                     cfg) {
 	RowgroupData result {};
 	result.columns.resize(expressions.size());
 
@@ -133,15 +133,15 @@ void release_workset(ExecutionWorkset& workset,
 		device_batch.owned_exprs.reset();
 		device_batch.owned_items.reset();
 		device_batch.owned_scalar_tail_items.reset();
-		device_batch.d_exprs = nullptr;
-		device_batch.d_items = nullptr;
+		device_batch.d_exprs             = nullptr;
+		device_batch.d_items             = nullptr;
 		device_batch.d_scalar_tail_items = nullptr;
-		device_batch.n_items = 0;
+		device_batch.n_items             = 0;
 		device_batch.n_scalar_tail_items = 0;
 	});
 	workset.slots.owned.reset();
 	workset.slots.owned_scalar_tail.reset();
-	workset.slots.d = nullptr;
+	workset.slots.d             = nullptr;
 	workset.slots.d_scalar_tail = nullptr;
 	workset.slots.mixed.clear();
 	workset.slots.scalar_tail_mixed.clear();
@@ -166,7 +166,7 @@ void release_workset(ExecutionWorkset& workset,
 	}
 	if (!preserve_resources) {
 		workset.outputs.arena.reset();
-		workset.outputs.capacity_bytes = 0;
+		workset.outputs.capacity_bytes         = 0;
 		workset.outputs.minimum_capacity_bytes = 0;
 	}
 	if (!preserve_resources) {

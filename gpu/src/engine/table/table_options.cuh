@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/table/table_options.cuh
+// gpu/src/engine/table/table_options.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_EXECUTION_TABLE_OPTIONS_CUH
 #define ENGINE_EXECUTION_TABLE_OPTIONS_CUH
@@ -14,7 +14,7 @@ namespace fastlanes::gpu::execution {
 
 inline TableDecompressionScope to_table_scope(const fastlanes::gpu::TableDecompressionScope scope) {
 	return scope == fastlanes::gpu::TableDecompressionScope::PerRowgroup ? TableDecompressionScope::PerRowgroup
-	                                                           : TableDecompressionScope::WholeTable;
+	                                                                     : TableDecompressionScope::WholeTable;
 }
 
 inline void apply_table_streaming_options(TableDecompressionConfig& cfg,

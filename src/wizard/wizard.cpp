@@ -28,8 +28,8 @@
 #include <algorithm> // std::min_element
 #include <cstdint>   // int8_t, int16_t, int32_t, int64_t, uint8_t, uint16_t
 #include <cstring>
-#include <limits>        // std::numeric_limits
-#include <memory>        // for unique_ptr, make_unique
+#include <limits> // std::numeric_limits
+#include <memory> // for unique_ptr, make_unique
 #include <stdexcept>
 #include <type_traits>   // std::conditional_t
 #include <unordered_map> // std::unordered_map
@@ -1490,7 +1490,7 @@ void select_float_encoding(const TypedCol<T>& col, ColumnDescriptorT& descriptor
 }
 
 void rowgroup_check(const rowgroup_pt& rowgroup, RowgroupDescriptorT& footer, const Connection& fls) {
-	auto& column_descriptors = footer.m_column_descriptors;
+	auto&      column_descriptors = footer.m_column_descriptors;
 	const bool forced             = fls.is_forced_schema();
 	const bool pool               = fls.is_forced_schema_pool();
 	if (forced && fls.get_forced_schema().size() != column_descriptors.size()) {

@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/workset/streams.cuh
+// gpu/src/engine/workset/streams.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_RUNTIME_WORKSET_STREAMS_CUH
 #define ENGINE_RUNTIME_WORKSET_STREAMS_CUH

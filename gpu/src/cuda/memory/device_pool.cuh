@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/cuda/memory/device_pool.cuh
+// gpu/src/cuda/memory/device_pool.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_MEMORY_DEVICE_POOL_CUH
 #define FLS_GPU_MEMORY_DEVICE_POOL_CUH
@@ -118,7 +118,7 @@ public:
 			return;
 		}
 		std::lock_guard lock(mutex_);
-		auto                        it = in_use_.find(ptr);
+		auto            it = in_use_.find(ptr);
 		if (it != in_use_.end()) {
 			// Preserve the real arena-base allocation record when a zero-sized entry
 			// aliases offset 0. Re-registering an existing sub-allocation is harmless.
@@ -180,15 +180,19 @@ public:
 		}
 		AllocationOperation operation(*this, dst);
 		track_device_transfer(dst, stream);
-		tracker_.submit(stream, [&](void*& pinned) {
-			if (use_pinned_staging) {
-				pinned = pinned_pool_.alloc(bytes);
-				std::memcpy(pinned, src, bytes);
-			}
-		}, [&](void*& pinned) {
-			CUDA_SAFE_CALL(
-			    cudaMemcpyAsync(dst, pinned != nullptr ? pinned : src, bytes, cudaMemcpyHostToDevice, stream));
-		}, make_release_pinned_fn());
+		tracker_.submit(
+		    stream,
+		    [&](void*& pinned) {
+			    if (use_pinned_staging) {
+				    pinned = pinned_pool_.alloc(bytes);
+				    std::memcpy(pinned, src, bytes);
+			    }
+		    },
+		    [&](void*& pinned) {
+			    CUDA_SAFE_CALL(
+			        cudaMemcpyAsync(dst, pinned != nullptr ? pinned : src, bytes, cudaMemcpyHostToDevice, stream));
+		    },
+		    make_release_pinned_fn());
 	}
 
 	// Issue an async upload from storage whose pinned lifetime is owned by the
@@ -321,18 +325,20 @@ private:
 	class AllocationOperation {
 	public:
 		AllocationOperation(DevicePool& pool, void* ptr, bool allow_missing = false)
-		    : pool_(pool), ptr_(ptr) {
+		    : pool_(pool)
+		    , ptr_(ptr) {
 			std::lock_guard lock(pool_.mutex_);
-			auto it = pool_.in_use_.find(ptr_);
+			auto            it = pool_.in_use_.find(ptr_);
 			if (it == pool_.in_use_.end()) {
-				if (allow_missing) return;
+				if (allow_missing)
+					return;
 				throw std::invalid_argument("DevicePool copy/free requires a live pool allocation");
 			}
 			if (it->second.busy) {
 				throw std::logic_error("DevicePool concurrent copy/free on the same allocation is not allowed");
 			}
 			it->second.busy = true;
-			active_ = true;
+			active_         = true;
 		}
 		~AllocationOperation() {
 			if (active_) {
@@ -340,14 +346,19 @@ private:
 				pool_.in_use_.at(ptr_).busy = false;
 			}
 		}
-		void removed() { active_ = false; } // called under mutex_, before reuse
-		bool owns_record() const { return active_; }
-		AllocationOperation(const AllocationOperation&) = delete;
+		void removed() {
+			active_ = false;
+		} // called under mutex_, before reuse
+		bool owns_record() const {
+			return active_;
+		}
+		AllocationOperation(const AllocationOperation&)            = delete;
 		AllocationOperation& operator=(const AllocationOperation&) = delete;
+
 	private:
 		DevicePool& pool_;
-		void* ptr_;
-		bool active_ = false;
+		void*       ptr_;
+		bool        active_ = false;
 	};
 
 	struct CachedBlock {
@@ -403,7 +414,7 @@ private:
 		int current_device = 0;
 		CUDA_SAFE_CALL(cudaGetDevice(&current_device));
 		std::unique_lock lock(mutex_);
-		auto                         it = in_use_.find(ptr);
+		auto             it = in_use_.find(ptr);
 		if (it->second.sub_alloc) {
 			return; // Arena owns completion of the backing allocation.
 		}
@@ -451,7 +462,8 @@ private:
 			try {
 				bucket->second.push_back(CachedBlock {ptr, info.device});
 			} catch (...) {
-				if (inserted) free_sync_by_size_.erase(bucket);
+				if (inserted)
+					free_sync_by_size_.erase(bucket);
 				throw; // the input allocation still belongs to in_use_
 			}
 			free_cached_bytes_ += info.size;
@@ -513,8 +525,8 @@ private:
 		for (; it != free_sync_by_size_.end() && reusable_size(request_bytes, it->first); ++it) {
 			auto& list  = it->second;
 			auto  block = std::find_if(list.begin(), list.end(), [device](const CachedBlock& candidate) {
-				return candidate.device == device;
-			});
+                return candidate.device == device;
+            });
 			if (block == list.end()) {
 				continue;
 			}
@@ -572,18 +584,18 @@ private:
 	}
 
 	std::mutex mutex_;
-	bool                                    enabled_                = true;
-	bool                                    use_async_              = true;
-	bool                                    use_pinned_             = true;
-	size_t                                  small_copy_threshold_   = 256 * 1024;
-	size_t                                  free_cache_limit_bytes_ = 0;
-	size_t                                  max_reuse_slack_bytes_  = 0;
-	size_t                                  free_cached_bytes_      = 0;
-	size_t                                  in_use_bytes_           = 0;
-	size_t                                  peak_in_use_bytes_      = 0;
-	size_t                                  allocation_requests_    = 0;
-	size_t                                  cuda_allocation_count_  = 0;
-	size_t                                  cuda_allocation_bytes_  = 0;
+	bool       enabled_                = true;
+	bool       use_async_              = true;
+	bool       use_pinned_             = true;
+	size_t     small_copy_threshold_   = 256 * 1024;
+	size_t     free_cache_limit_bytes_ = 0;
+	size_t     max_reuse_slack_bytes_  = 0;
+	size_t     free_cached_bytes_      = 0;
+	size_t     in_use_bytes_           = 0;
+	size_t     peak_in_use_bytes_      = 0;
+	size_t     allocation_requests_    = 0;
+	size_t     cuda_allocation_count_  = 0;
+	size_t     cuda_allocation_bytes_  = 0;
 
 	std::map<size_t, std::vector<CachedBlock>> free_sync_by_size_;
 	struct PendingFree {

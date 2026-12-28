@@ -44,7 +44,7 @@ TEST(Buffer, BorrowedStorageRemainsBorrowedAcrossMoves) {
 	Buf           owner(8);
 	const uint8_t value = 9;
 	owner.Append(&value, 1);
-	Buf view(2);
+	Buf         view(2);
 	const auto* own_data = view.data();
 	view.Swap(owner);
 	Buf moved(std::move(view));

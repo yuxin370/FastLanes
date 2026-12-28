@@ -1,14 +1,14 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/table/chunk_state.cuh
+// gpu/src/engine/table/chunk_state.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_RUNTIME_TABLE_CHUNK_STATE_CUH
 #define ENGINE_RUNTIME_TABLE_CHUNK_STATE_CUH
 
 #include "cuda/launch/launch.cuh"
-#include "engine/pipeline/streaming_pipeline.cuh"
 #include "engine/materialization/types.cuh"
+#include "engine/pipeline/streaming_pipeline.cuh"
 #include "engine/table/resources.cuh"
 #include <vector>
 
@@ -20,13 +20,13 @@ struct GlobalExprLocation {
 };
 
 struct PendingRowgroup {
-	size_t                                    rowgroup_index = 0;
-	size_t                                    logical_bytes  = 0;
-	size_t                                    active_columns = 0;
+	size_t                                              rowgroup_index = 0;
+	size_t                                              logical_bytes  = 0;
+	size_t                                              active_columns = 0;
 	fastlanes::gpu::format::Rowgroup                    rowgroup {};
 	std::vector<fastlanes::gpu::expression::Expression> expressions;
-	RowgroupData                              materialized;
-	bool                                      direct_append = false;
+	RowgroupData                                        materialized;
+	bool                                                direct_append = false;
 };
 
 struct TableChunkState {

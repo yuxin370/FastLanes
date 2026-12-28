@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/operators/batch.cuh
+// gpu/src/engine/operators/batch.cuh
 // ────────────────────────────────────────────────────────
 // Host- and device-side batch containers plus their TypeList-driven
 // parameter-pack wrappers. No dispatch logic — just the data shapes that
@@ -57,10 +57,10 @@ struct DeviceBatch {
 	std::optional<GPUArray<DeviceExpression<T>>> owned_exprs;
 	std::optional<GPUArray<WorkItemAny>>         owned_items;
 	std::optional<GPUArray<WorkItemAny>>         owned_scalar_tail_items;
-	DeviceExpression<T>*                         d_exprs = nullptr;
-	WorkItemAny*                                 d_items = nullptr;
+	DeviceExpression<T>*                         d_exprs             = nullptr;
+	WorkItemAny*                                 d_items             = nullptr;
 	WorkItemAny*                                 d_scalar_tail_items = nullptr;
-	size_t                                       n_items = 0;
+	size_t                                       n_items             = 0;
 	size_t                                       n_scalar_tail_items = 0;
 };
 

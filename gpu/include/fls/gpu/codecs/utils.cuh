@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/utils.cuh
+// gpu/include/fls/gpu/codecs/utils.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FASTLANES_UTILS_H
 #define FASTLANES_UTILS_H
@@ -14,7 +14,6 @@
 #include <type_traits>
 
 namespace fastlanes::gpu::codec::utils { // internal functions
-	              //
 template <typename T>
 struct same_width_int {
 	using type = typename std::conditional<
@@ -97,7 +96,8 @@ constexpr int32_t get_compressed_vector_size(int32_t value_bit_width) {
 }
 
 constexpr size_t get_n_vecs_from_size(const size_t size) {
-	return (size + fastlanes::gpu::codec::consts::VALUES_PER_VECTOR - 1) / fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
+	return (size + fastlanes::gpu::codec::consts::VALUES_PER_VECTOR - 1) /
+	       fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
 }
 
 template <typename T>

@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/cuda/memory/pinned_host_pool.cuh
+// gpu/src/cuda/memory/pinned_host_pool.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_MEMORY_PINNED_HOST_POOL_CUH
 #define FLS_GPU_MEMORY_PINNED_HOST_POOL_CUH
@@ -253,21 +253,21 @@ private:
 		size_t bytes;
 		bool   releasing = false;
 	};
-	std::mutex                              cleanup_mutex_;
-	std::optional<PendingFree>              pending_free_;
-	std::mutex mutex_;
-	bool                                    use_pinned_      = true;
-	bool                                    cleanup_enabled_ = true;
-	size_t                                  cache_limit_bytes_;
-	size_t                                  max_reuse_slack_bytes_;
-	size_t                                  in_use_bytes_          = 0;
-	size_t                                  peak_in_use_bytes_     = 0;
-	size_t                                  cached_bytes_          = 0;
-	size_t                                  allocation_requests_   = 0;
-	size_t                                  cuda_allocation_count_ = 0;
-	size_t                                  cuda_allocation_bytes_ = 0;
-	std::map<size_t, std::vector<void*>>    free_by_size_;
-	std::unordered_map<void*, Allocation>   in_use_;
+	std::mutex                            cleanup_mutex_;
+	std::optional<PendingFree>            pending_free_;
+	std::mutex                            mutex_;
+	bool                                  use_pinned_      = true;
+	bool                                  cleanup_enabled_ = true;
+	size_t                                cache_limit_bytes_;
+	size_t                                max_reuse_slack_bytes_;
+	size_t                                in_use_bytes_          = 0;
+	size_t                                peak_in_use_bytes_     = 0;
+	size_t                                cached_bytes_          = 0;
+	size_t                                allocation_requests_   = 0;
+	size_t                                cuda_allocation_count_ = 0;
+	size_t                                cuda_allocation_bytes_ = 0;
+	std::map<size_t, std::vector<void*>>  free_by_size_;
+	std::unordered_map<void*, Allocation> in_use_;
 };
 
 } // namespace fastlanes::gpu::memory

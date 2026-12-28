@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/encodings/ffor.cuh
+// gpu/include/fls/gpu/codecs/encodings/ffor.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_COMPRESSION_COLUMNS_FFOR_CUH
 #define FLS_GPU_COMPRESSION_COLUMNS_FFOR_CUH
@@ -13,10 +13,10 @@ namespace device {
 
 template <typename T>
 struct FFORColumn {
-		using UINT_T = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
-		size_t      n_values;
-		BPColumn<T>        bp;
-		UINT_T*            bases;
+	using UINT_T = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
+	size_t      n_values;
+	BPColumn<T> bp;
+	UINT_T*     bases;
 };
 
 } // namespace device
@@ -28,8 +28,8 @@ struct FFORColumn {
 	using UINT_T        = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	using DeviceColumnT = typename device::FFORColumn<T>;
 
-		BPColumn<T> bp;
-		HostArray<UINT_T> bases;
+	BPColumn<T>       bp;
+	HostArray<UINT_T> bases;
 
 	size_t get_n_values() const {
 		return bp.n_values;

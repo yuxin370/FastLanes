@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/workset/model.cuh
+// gpu/src/engine/workset/model.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_RUNTIME_WORKSET_MODEL_CUH
 #define ENGINE_RUNTIME_WORKSET_MODEL_CUH

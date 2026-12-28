@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/format/zero_copy_materializer.cuh
+// gpu/src/engine/materialization/zero_copy_materializer.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_ENGINE_FORMAT_ZERO_COPY_MATERIALIZER_CUH
 #define FLS_GPU_ENGINE_FORMAT_ZERO_COPY_MATERIALIZER_CUH

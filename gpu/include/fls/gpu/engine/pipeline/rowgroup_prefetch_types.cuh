@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/pipeline/rowgroup_prefetch_types.cuh
+// gpu/include/fls/gpu/engine/pipeline/rowgroup_prefetch_types.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_EXECUTION_INTERNAL_ROWGROUP_PREFETCH_TYPES_CUH
 #define ENGINE_EXECUTION_INTERNAL_ROWGROUP_PREFETCH_TYPES_CUH
@@ -55,29 +55,29 @@ struct RowgroupReadTiming {
 };
 
 struct RowgroupPrefetchTiming {
-	double depth_block_ms          = 0.0;
-	double byte_block_ms           = 0.0;
-	size_t worker_id               = PinnedRowgroupBufferPool::kNoOwner;
-	bool   pool_slot_owner_reused  = false;
+	double depth_block_ms           = 0.0;
+	double byte_block_ms            = 0.0;
+	size_t worker_id                = PinnedRowgroupBufferPool::kNoOwner;
+	bool   pool_slot_owner_reused   = false;
 	bool   pool_slot_owner_migrated = false;
-	bool   pool_slot_allocated     = false;
+	bool   pool_slot_allocated      = false;
 };
 
 struct RowgroupReadResult {
-	size_t                 rowgroup_index = 0;
-	fastlanes::gpu::format::Rowgroup       rowgroup {};
-	size_t                 storage_bytes = 0;
-	size_t                 selected_storage_bytes = 0;
-	size_t                 full_storage_bytes = 0;
-	size_t                 pread_count = 0;
-	bool                   sparse_read_supported = false;
-	bool                   used_sparse_read = false;
-	bool                   used_pinned_backing = false;
-	bool                   used_vector_bundle_read = false;
-	bool                   used_vector_bundle_envelope_read = false;
-	std::string            sparse_fallback_reason;
-	RowgroupReadTiming     timing {};
-	RowgroupPrefetchTiming prefetch {};
+	size_t                           rowgroup_index = 0;
+	fastlanes::gpu::format::Rowgroup rowgroup {};
+	size_t                           storage_bytes                    = 0;
+	size_t                           selected_storage_bytes           = 0;
+	size_t                           full_storage_bytes               = 0;
+	size_t                           pread_count                      = 0;
+	bool                             sparse_read_supported            = false;
+	bool                             used_sparse_read                 = false;
+	bool                             used_pinned_backing              = false;
+	bool                             used_vector_bundle_read          = false;
+	bool                             used_vector_bundle_envelope_read = false;
+	std::string                      sparse_fallback_reason;
+	RowgroupReadTiming               timing {};
+	RowgroupPrefetchTiming           prefetch {};
 };
 
 } // namespace fastlanes::gpu::runtime

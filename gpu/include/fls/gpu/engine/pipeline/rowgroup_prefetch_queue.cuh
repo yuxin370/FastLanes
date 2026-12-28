@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/pipeline/rowgroup_prefetch_queue.cuh
+// gpu/include/fls/gpu/engine/pipeline/rowgroup_prefetch_queue.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_EXECUTION_INTERNAL_ROWGROUP_PREFETCH_QUEUE_CUH
 #define ENGINE_EXECUTION_INTERNAL_ROWGROUP_PREFETCH_QUEUE_CUH
@@ -39,14 +39,14 @@ inline std::vector<size_t> make_contiguous_rowgroup_schedule(const size_t start,
 // consumer while slots_[schedule_pos % depth] provides back-pressure.
 class RowgroupPrefetchQueue {
 public:
-	RowgroupPrefetchQueue(std::shared_ptr<fastlanes::gpu::format::FlsReader>  shared_reader,
-	                      const size_t                              start,
-	                      const size_t                              end,
-	                      const size_t                              depth,
-	                      const size_t                              num_workers,
-	                      std::shared_ptr<PinnedRowgroupBufferPool> pinned_pool                = {},
-	                      const size_t                              max_inflight_storage_bytes = 0,
-	                      std::vector<std::vector<uint32_t>>        selected_vectors            = {})
+	RowgroupPrefetchQueue(std::shared_ptr<fastlanes::gpu::format::FlsReader> shared_reader,
+	                      const size_t                                       start,
+	                      const size_t                                       end,
+	                      const size_t                                       depth,
+	                      const size_t                                       num_workers,
+	                      std::shared_ptr<PinnedRowgroupBufferPool>          pinned_pool                = {},
+	                      const size_t                                       max_inflight_storage_bytes = 0,
+	                      std::vector<std::vector<uint32_t>>                 selected_vectors           = {})
 	    : RowgroupPrefetchQueue(std::move(shared_reader),
 	                            make_contiguous_rowgroup_schedule(start, end),
 	                            depth,
@@ -56,13 +56,13 @@ public:
 	                            std::move(selected_vectors)) {
 	}
 
-	RowgroupPrefetchQueue(std::shared_ptr<fastlanes::gpu::format::FlsReader>  shared_reader,
-	                      std::vector<size_t>                       rowgroups,
-	                      const size_t                              depth,
-	                      const size_t                              num_workers,
-	                      std::shared_ptr<PinnedRowgroupBufferPool> pinned_pool                = {},
-	                      const size_t                              max_inflight_storage_bytes = 0,
-	                      std::vector<std::vector<uint32_t>>        selected_vectors            = {})
+	RowgroupPrefetchQueue(std::shared_ptr<fastlanes::gpu::format::FlsReader> shared_reader,
+	                      std::vector<size_t>                                rowgroups,
+	                      const size_t                                       depth,
+	                      const size_t                                       num_workers,
+	                      std::shared_ptr<PinnedRowgroupBufferPool>          pinned_pool                = {},
+	                      const size_t                                       max_inflight_storage_bytes = 0,
+	                      std::vector<std::vector<uint32_t>>                 selected_vectors           = {})
 	    : rowgroups_(std::move(rowgroups))
 	    , selected_vectors_(std::move(selected_vectors))
 	    , depth_(std::max<size_t>(1, depth))
@@ -109,7 +109,7 @@ public:
 						{
 							std::unique_lock<std::mutex> lock(mutex_);
 							const auto                   depth_ready = [&]() {
-								return schedule_pos - next_out_.load(std::memory_order_relaxed) < depth_;
+                                return schedule_pos - next_out_.load(std::memory_order_relaxed) < depth_;
 							};
 							const auto budget_order_ready = [&]() {
 								return max_inflight_storage_bytes_ == 0 || schedule_pos == next_budget_reserve_;
@@ -137,12 +137,12 @@ public:
 						}
 						const auto depth_block_end = std::chrono::steady_clock::now();
 
-						RowgroupReadResult                    prefetched {};
-						const auto                            read_start = std::chrono::steady_clock::now();
-						fastlanes::gpu::format::ZeroCopyRowgroup        zero_copy {};
-						fastlanes::gpu::format::ZeroCopyReadTiming      io_timing {};
-						std::chrono::steady_clock::time_point file_read_start {};
-						prefetched.rowgroup_index      = rg_idx;
+						RowgroupReadResult                         prefetched {};
+						const auto                                 read_start = std::chrono::steady_clock::now();
+						fastlanes::gpu::format::ZeroCopyRowgroup   zero_copy {};
+						fastlanes::gpu::format::ZeroCopyReadTiming io_timing {};
+						std::chrono::steady_clock::time_point      file_read_start {};
+						prefetched.rowgroup_index     = rg_idx;
 						prefetched.full_storage_bytes = storage_bytes;
 						prefetched.prefetch.depth_block_ms =
 						    std::chrono::duration<double, std::milli>(depth_block_end - depth_block_start).count();
@@ -153,12 +153,12 @@ public:
 						const auto* selected = selected_vectors_.empty() || selected_vectors_[schedule_pos].empty()
 						                           ? nullptr
 						                           : &selected_vectors_[schedule_pos];
-						const bool use_packed_device_scatter =
+						const bool  use_packed_device_scatter =
 						    selected != nullptr && std::getenv("FLS_GPU_VECTOR_BUNDLE_DEVICE_SCATTER") != nullptr;
 						if (use_packed_device_scatter) {
 							file_read_start = std::chrono::steady_clock::now();
-							zero_copy = rdr.read_rowgroup_zero_copy_selected_vectors_packed(
-							    rg_idx, *selected, &io_timing);
+							zero_copy =
+							    rdr.read_rowgroup_zero_copy_selected_vectors_packed(rg_idx, *selected, &io_timing);
 						} else if (pinned_pool && storage_bytes != 0U) {
 							const auto                             acquire_start = std::chrono::steady_clock::now();
 							PinnedRowgroupBufferPool::AcquireStats acquire_stats {};
@@ -171,25 +171,27 @@ public:
 							prefetched.prefetch.pool_slot_owner_migrated = acquire_stats.owner_migrated;
 							prefetched.prefetch.pool_slot_allocated      = acquire_stats.allocated;
 							file_read_start                              = acquire_end;
-							zero_copy = selected != nullptr
-							                ? rdr.read_rowgroup_zero_copy_selected_vectors_into(rg_idx,
-							                                                                    *selected,
-							                                                                    std::move(lease.owner),
-							                                                                    lease.data,
-							                                                                    lease.capacity,
-							                                                                    /*backing_is_pinned=*/true,
-							                                                                    &io_timing)
-							                : rdr.read_rowgroup_zero_copy_into(rg_idx,
-							                                                     std::move(lease.owner),
-							                                                     lease.data,
-							                                                     lease.capacity,
-							                                                     /*backing_is_pinned=*/true,
-							                                                     &io_timing);
+							zero_copy =
+							    selected != nullptr
+							        ? rdr.read_rowgroup_zero_copy_selected_vectors_into(rg_idx,
+							                                                            *selected,
+							                                                            std::move(lease.owner),
+							                                                            lease.data,
+							                                                            lease.capacity,
+							                                                            /*backing_is_pinned=*/true,
+							                                                            &io_timing)
+							        : rdr.read_rowgroup_zero_copy_into(rg_idx,
+							                                           std::move(lease.owner),
+							                                           lease.data,
+							                                           lease.capacity,
+							                                           /*backing_is_pinned=*/true,
+							                                           &io_timing);
 						} else {
 							file_read_start = std::chrono::steady_clock::now();
-							zero_copy = selected != nullptr
-							                ? rdr.read_rowgroup_zero_copy_selected_vectors(rg_idx, *selected, &io_timing)
-							                : rdr.read_rowgroup_zero_copy(rg_idx, &io_timing);
+							zero_copy =
+							    selected != nullptr
+							        ? rdr.read_rowgroup_zero_copy_selected_vectors(rg_idx, *selected, &io_timing)
+							        : rdr.read_rowgroup_zero_copy(rg_idx, &io_timing);
 						}
 
 						const auto file_read_end = std::chrono::steady_clock::now();
@@ -200,20 +202,20 @@ public:
 						    std::chrono::duration<double, std::milli>(file_read_end - file_read_start).count();
 						prefetched.timing.rowgroup_build_ms =
 						    std::chrono::duration<double, std::milli>(build_end - build_start).count();
-						prefetched.timing.pread_ms                = io_timing.pread_ms;
-							prefetched.storage_bytes                  = io_timing.storage_bytes;
-							prefetched.selected_storage_bytes         = io_timing.selected_storage_bytes;
-							prefetched.full_storage_bytes             = io_timing.full_storage_bytes;
-						prefetched.pread_count                    = io_timing.pread_count;
-						prefetched.sparse_read_supported          = io_timing.sparse_read_supported;
-						prefetched.used_sparse_read               = io_timing.used_sparse_read;
-						prefetched.used_pinned_backing             = io_timing.used_pinned_backing;
-						prefetched.used_vector_bundle_read        = io_timing.used_vector_bundle_read;
+						prefetched.timing.pread_ms                  = io_timing.pread_ms;
+						prefetched.storage_bytes                    = io_timing.storage_bytes;
+						prefetched.selected_storage_bytes           = io_timing.selected_storage_bytes;
+						prefetched.full_storage_bytes               = io_timing.full_storage_bytes;
+						prefetched.pread_count                      = io_timing.pread_count;
+						prefetched.sparse_read_supported            = io_timing.sparse_read_supported;
+						prefetched.used_sparse_read                 = io_timing.used_sparse_read;
+						prefetched.used_pinned_backing              = io_timing.used_pinned_backing;
+						prefetched.used_vector_bundle_read          = io_timing.used_vector_bundle_read;
 						prefetched.used_vector_bundle_envelope_read = io_timing.used_vector_bundle_envelope_read;
-						prefetched.sparse_fallback_reason         = io_timing.sparse_fallback_reason;
-						prefetched.timing.zero_copy_view_setup_ms = io_timing.zero_copy_view_setup_ms;
-						prefetched.timing.timeline.pread_start    = io_timing.pread_start;
-						prefetched.timing.timeline.pread_end      = io_timing.pread_end;
+						prefetched.sparse_fallback_reason           = io_timing.sparse_fallback_reason;
+						prefetched.timing.zero_copy_view_setup_ms   = io_timing.zero_copy_view_setup_ms;
+						prefetched.timing.timeline.pread_start      = io_timing.pread_start;
+						prefetched.timing.timeline.pread_end        = io_timing.pread_end;
 						prefetched.timing.timeline.read_submit =
 						    (io_timing.pread_start == std::chrono::steady_clock::time_point {}) ? file_read_start
 						                                                                        : io_timing.pread_start;
@@ -319,29 +321,29 @@ public:
 	}
 
 private:
-	const std::vector<size_t>                      rowgroups_;
-	const std::vector<std::vector<uint32_t>>       selected_vectors_;
-	const size_t                                   depth_                      = 1;
-	const size_t                                   max_inflight_storage_bytes_ = 0;
-	std::atomic<size_t>                            next_claim_;
-	std::atomic<size_t>                            next_out_;
-	size_t                                         next_budget_reserve_ = 0;
-	std::vector<std::thread>                       workers_;
-	size_t                                         worker_count_ = 0;
-	mutable std::mutex                             mutex_;
-	std::condition_variable                        cv_not_empty_;
-	std::condition_variable                        cv_not_full_;
-	std::vector<std::optional<RowgroupReadResult>> slots_;
-	size_t                                         inflight_storage_bytes_ = 0;
-	size_t                                         ready_count_            = 0;
-	size_t                                         workers_finished_       = 0;
-	std::exception_ptr                             error_;
-	std::atomic<bool>                              stop_requested_ {false};
-	bool                                           done_    = false;
-	bool                                           stop_    = false;
-	double                                         wait_ms_ = 0.0;
-	std::shared_ptr<PinnedRowgroupBufferPool>      pinned_pool_;
-	std::shared_ptr<fastlanes::gpu::format::FlsReader>       shared_reader_;
+	const std::vector<size_t>                          rowgroups_;
+	const std::vector<std::vector<uint32_t>>           selected_vectors_;
+	const size_t                                       depth_                      = 1;
+	const size_t                                       max_inflight_storage_bytes_ = 0;
+	std::atomic<size_t>                                next_claim_;
+	std::atomic<size_t>                                next_out_;
+	size_t                                             next_budget_reserve_ = 0;
+	std::vector<std::thread>                           workers_;
+	size_t                                             worker_count_ = 0;
+	mutable std::mutex                                 mutex_;
+	std::condition_variable                            cv_not_empty_;
+	std::condition_variable                            cv_not_full_;
+	std::vector<std::optional<RowgroupReadResult>>     slots_;
+	size_t                                             inflight_storage_bytes_ = 0;
+	size_t                                             ready_count_            = 0;
+	size_t                                             workers_finished_       = 0;
+	std::exception_ptr                                 error_;
+	std::atomic<bool>                                  stop_requested_ {false};
+	bool                                               done_    = false;
+	bool                                               stop_    = false;
+	double                                             wait_ms_ = 0.0;
+	std::shared_ptr<PinnedRowgroupBufferPool>          pinned_pool_;
+	std::shared_ptr<fastlanes::gpu::format::FlsReader> shared_reader_;
 };
 
 } // namespace fastlanes::gpu::runtime

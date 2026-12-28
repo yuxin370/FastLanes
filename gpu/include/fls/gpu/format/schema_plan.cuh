@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/format/schema_plan.cuh
+// gpu/include/fls/gpu/format/schema_plan.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_ENGINE_FORMAT_SCHEMA_PLAN_CUH
 #define FLS_GPU_ENGINE_FORMAT_SCHEMA_PLAN_CUH

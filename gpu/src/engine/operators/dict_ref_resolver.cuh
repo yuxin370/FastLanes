@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/operators/dict_ref_resolver.cuh
+// gpu/src/engine/operators/dict_ref_resolver.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_EXECUTION_DICT_REF_RESOLVER_CUH
 #define ENGINE_EXECUTION_DICT_REF_RESOLVER_CUH
@@ -72,7 +72,7 @@ inline bool is_dict_ref_payload(const fastlanes::gpu::execution::EncodedPayload&
 
 struct DictRefResolveResult {
 	fastlanes::gpu::execution::EncodedPayload payload;
-	fastlanes::OperatorToken        token;
+	fastlanes::OperatorToken                  token;
 };
 
 template <typename ValueT, typename IndexT>
@@ -101,27 +101,26 @@ constexpr fastlanes::OperatorToken dict_slpatch_token() {
 
 template <typename ValueT, typename IndexT>
 DictRefResolveResult make_dict_ffor_result(fastlanes::gpu::codec::host::DICTREFColumn<ValueT, IndexT>& dict_ref,
-	                                       fastlanes::gpu::codec::host::FFORColumn<IndexT>              index) {
+                                           fastlanes::gpu::codec::host::FFORColumn<IndexT>             index) {
 	auto keys = std::move(dict_ref.keys);
-	return DictRefResolveResult {
-	    fastlanes::gpu::codec::host::DICTFFORColumn<ValueT, IndexT> {std::move(index), std::move(keys), dict_ref.key_count},
-	    dict_ffor_token<ValueT, IndexT>()};
+	return DictRefResolveResult {fastlanes::gpu::codec::host::DICTFFORColumn<ValueT, IndexT> {
+	                                 std::move(index), std::move(keys), dict_ref.key_count},
+	                             dict_ffor_token<ValueT, IndexT>()};
 }
 
 template <typename ValueT, typename IndexT>
-DictRefResolveResult make_dict_slpatch_result(
-	fastlanes::gpu::codec::host::DICTREFColumn<ValueT, IndexT>& dict_ref,
-	fastlanes::gpu::codec::host::SLPATCHColumn<IndexT>           index) {
+DictRefResolveResult make_dict_slpatch_result(fastlanes::gpu::codec::host::DICTREFColumn<ValueT, IndexT>& dict_ref,
+                                              fastlanes::gpu::codec::host::SLPATCHColumn<IndexT>          index) {
 	auto keys = std::move(dict_ref.keys);
-	return DictRefResolveResult {
-	    fastlanes::gpu::codec::host::DICTSLPATCHColumn<ValueT, IndexT> {std::move(index), std::move(keys), dict_ref.key_count},
-	    dict_slpatch_token<ValueT, IndexT>()};
+	return DictRefResolveResult {fastlanes::gpu::codec::host::DICTSLPATCHColumn<ValueT, IndexT> {
+	                                 std::move(index), std::move(keys), dict_ref.key_count},
+	                             dict_slpatch_token<ValueT, IndexT>()};
 }
 
 template <typename ValueT, typename IndexT>
 std::optional<DictRefResolveResult>
 try_resolve_dict_ref(fastlanes::gpu::codec::host::DICTREFColumn<ValueT, IndexT>& dict_ref,
-	                 const fastlanes::gpu::execution::EncodedPayload&            index_payload) {
+                     const fastlanes::gpu::execution::EncodedPayload&            index_payload) {
 	using SignedIndexT = std::make_signed_t<IndexT>;
 	std::optional<DictRefResolveResult> result;
 
@@ -132,8 +131,8 @@ try_resolve_dict_ref(fastlanes::gpu::codec::host::DICTREFColumn<ValueT, IndexT>&
 			    result.emplace(make_dict_ffor_result(
 			        dict_ref, fastlanes::gpu::codec::host::make_index_ffor_from_ffor<IndexT>(index_col)));
 		    } else if constexpr (std::is_same_v<IndexHostT, fastlanes::gpu::codec::host::BPColumn<SignedIndexT>>) {
-			    result.emplace(
-			        make_dict_ffor_result(dict_ref, fastlanes::gpu::codec::host::make_index_ffor_from_bp<IndexT>(index_col)));
+			    result.emplace(make_dict_ffor_result(
+			        dict_ref, fastlanes::gpu::codec::host::make_index_ffor_from_bp<IndexT>(index_col)));
 		    } else if constexpr (std::is_same_v<IndexHostT, fastlanes::gpu::codec::host::SLPATCHColumn<SignedIndexT>>) {
 			    result.emplace(make_dict_slpatch_result(
 			        dict_ref, fastlanes::gpu::codec::host::make_index_slpatch_from_slpatch<IndexT>(index_col)));
@@ -147,7 +146,8 @@ try_resolve_dict_ref(fastlanes::gpu::codec::host::DICTREFColumn<ValueT, IndexT>&
 			    using SourceIndexT = typename DictSlpatchTraits<IndexHostT>::index_type;
 			    if constexpr (std::is_same_v<SourceIndexT, IndexT>) {
 				    result.emplace(make_dict_slpatch_result(
-				        dict_ref, fastlanes::gpu::codec::host::make_index_slpatch_from_slpatch<IndexT>(index_col.index)));
+				        dict_ref,
+				        fastlanes::gpu::codec::host::make_index_slpatch_from_slpatch<IndexT>(index_col.index)));
 			    }
 		    }
 	    },
@@ -174,8 +174,8 @@ inline std::string dependency_cycle_message(const std::vector<size_t>& stack, co
 }
 
 inline size_t resolve_alias_target(const std::vector<fastlanes::gpu::expression::Expression>& expressions,
-                                   const size_t                                     dict_ref_column,
-                                   size_t                                           source_index) {
+                                   const size_t                                               dict_ref_column,
+                                   size_t                                                     source_index) {
 	for (size_t depth = 0; depth <= expressions.size(); ++depth) {
 		if (source_index >= expressions.size()) {
 			std::ostringstream message;
@@ -199,9 +199,9 @@ inline size_t resolve_alias_target(const std::vector<fastlanes::gpu::expression:
 
 template <typename ValueT, typename IndexT>
 DictRefResolveResult resolve_typed_dict_ref(fastlanes::gpu::codec::host::DICTREFColumn<ValueT, IndexT>& dict_ref,
-	                                       const fastlanes::gpu::execution::Column&                    source,
-	                                       const size_t                                      dict_ref_column,
-	                                       const size_t                                      source_column) {
+                                            const fastlanes::gpu::execution::Column&                    source,
+                                            const size_t                                                dict_ref_column,
+                                            const size_t                                                source_column) {
 	static_assert(std::is_unsigned_v<IndexT>);
 	if (dict_ref.key_count > static_cast<size_t>(std::numeric_limits<IndexT>::max()) + 1U) {
 		std::ostringstream message;
@@ -217,8 +217,8 @@ DictRefResolveResult resolve_typed_dict_ref(fastlanes::gpu::codec::host::DICTREF
 	const size_t source_n_values = std::visit([](const auto& column) { return column.get_n_values(); }, source.host);
 	if (source_n_values != dict_ref.n_values) {
 		std::ostringstream message;
-		message << "DICTREF column " << dict_ref_column << " has " << dict_ref.n_values
-		        << " values, but source column " << source_column << " has " << source_n_values;
+		message << "DICTREF column " << dict_ref_column << " has " << dict_ref.n_values << " values, but source column "
+		        << source_column << " has " << source_n_values;
 		throw std::runtime_error(message.str());
 	}
 	if (auto resolved = try_resolve_dict_ref(dict_ref, source.host)) {
@@ -226,16 +226,17 @@ DictRefResolveResult resolve_typed_dict_ref(fastlanes::gpu::codec::host::DICTREF
 	}
 
 	std::ostringstream message;
-	message << "DICTREF column " << dict_ref_column << " expects a " << (sizeof(IndexT) * 8U)
-	        << "-bit BP/FFOR/SLPATCH index payload (or a local dictionary with the same index width), but source column "
-	        << source_column << " has token " << fastlanes::token_to_string(source.token);
+	message
+	    << "DICTREF column " << dict_ref_column << " expects a " << (sizeof(IndexT) * 8U)
+	    << "-bit BP/FFOR/SLPATCH index payload (or a local dictionary with the same index width), but source column "
+	    << source_column << " has token " << fastlanes::token_to_string(source.token);
 	throw std::runtime_error(message.str());
 }
 
 inline DictRefResolveResult resolve_typed_payload(fastlanes::gpu::execution::EncodedPayload& dict_ref_payload,
-	                                              const fastlanes::gpu::execution::Column&   source,
-	                                              const size_t                     dict_ref_column,
-	                                              const size_t                     source_column) {
+                                                  const fastlanes::gpu::execution::Column&   source,
+                                                  const size_t                               dict_ref_column,
+                                                  const size_t                               source_column) {
 	std::optional<DictRefResolveResult> result;
 	std::visit(
 	    [&](auto& dict_ref) {
@@ -328,7 +329,7 @@ inline void resolve_dict_refs(std::vector<fastlanes::gpu::expression::Expression
 				    }
 			    },
 			    column->host);
-			source_index = detail::resolve_alias_target(expressions, idx, source_index);
+			source_index       = detail::resolve_alias_target(expressions, idx, source_index);
 			const auto* source = expressions[source_index].column;
 			if (source == nullptr) {
 				std::ostringstream message;

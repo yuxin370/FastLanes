@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/device_ops/functors.cuh
+// gpu/src/codecs/device_ops/functors.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_DECOMPRESSION_PRIMITIVES_FUNCTORS_CUH
 #define FLS_GPU_DECOMPRESSION_PRIMITIVES_FUNCTORS_CUH
@@ -40,7 +40,9 @@ struct FFORFunctor : FunctorBase<T> {
 	}
 };
 
-template <typename T, unsigned UNPACK_N_VECTORS, typename IndexT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>
+template <typename T,
+          unsigned UNPACK_N_VECTORS,
+          typename IndexT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>
 struct DICTFunctor : FunctorBase<T> {
 	using KEY_T = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	const KEY_T* __restrict__ keys;

@@ -1,13 +1,13 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/lane_policy.cuh
+// gpu/src/core/lane_policy.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_LANE_POLICY_CUH
 #define ENGINE_LANE_POLICY_CUH
 
-#include "core/expression.cuh"
 #include "codecs/utils.cuh"
+#include "core/expression.cuh"
 
 namespace fastlanes::gpu::execution {
 

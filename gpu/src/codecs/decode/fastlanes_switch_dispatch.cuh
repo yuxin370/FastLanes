@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/decode/fastlanes_switch_dispatch.cuh
+// gpu/src/codecs/decode/fastlanes_switch_dispatch.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_DECOMPRESSION_FASTLANES_SWITCH_DISPATCH_CUH
 #define FLS_GPU_DECOMPRESSION_FASTLANES_SWITCH_DISPATCH_CUH
@@ -17,8 +17,9 @@ template <typename T,
           typename LoaderT,
           vbw_t    VALUE_BIT_WIDTH,
           unsigned START_INDEX>
-__device__ void
-switch_leaf(const typename fastlanes::gpu::codec::utils::same_width_uint<T>::type* __restrict in, T* __restrict out, processor_T processor) {
+__device__ void switch_leaf(const typename fastlanes::gpu::codec::utils::same_width_uint<T>::type* __restrict in,
+                            T* __restrict out,
+                            processor_T processor) {
 	using UINT_T                      = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	constexpr uint8_t  LANE_BIT_WIDTH = fastlanes::gpu::codec::utils::get_lane_bitwidth<UINT_T>();
 	constexpr uint32_t N_LANES        = fastlanes::gpu::codec::utils::get_n_lanes<UINT_T>();
@@ -26,7 +27,8 @@ switch_leaf(const typename fastlanes::gpu::codec::utils::same_width_uint<T>::typ
 	constexpr uint16_t BUFFER_OFFSET  = PRECEDING_BITS % LANE_BIT_WIDTH;
 	constexpr uint16_t N_INPUT_LINE   = PRECEDING_BITS / LANE_BIT_WIDTH;
 
-	LoaderT loader(in + N_INPUT_LINE * N_LANES, fastlanes::gpu::codec::utils::get_compressed_vector_size<UINT_T>(VALUE_BIT_WIDTH));
+	LoaderT loader(in + N_INPUT_LINE * N_LANES,
+	               fastlanes::gpu::codec::utils::get_compressed_vector_size<UINT_T>(VALUE_BIT_WIDTH));
 
 	constexpr T VALUE_MASK = fastlanes::gpu::codec::utils::h_set_first_n_bits<UINT_T>(VALUE_BIT_WIDTH);
 
@@ -465,11 +467,12 @@ __device__ void switch_start_index(const typename fastlanes::gpu::codec::utils::
 }
 
 template <typename T, unsigned UNPACK_N_VECTORS, unsigned UNPACK_N_VALUES, typename processor_T, typename LoaderT>
-__device__ void switch_value_bit_width(const typename fastlanes::gpu::codec::utils::same_width_uint<T>::type* __restrict in,
-                                       T* __restrict out,
-                                       processor_T processor,
-                                       const vbw_t value_bit_width,
-                                       const si_t  start_index) {
+__device__ void
+switch_value_bit_width(const typename fastlanes::gpu::codec::utils::same_width_uint<T>::type* __restrict in,
+                       T* __restrict out,
+                       processor_T processor,
+                       const vbw_t value_bit_width,
+                       const si_t  start_index) {
 	constexpr int N_BITS = fastlanes::gpu::codec::utils::sizeof_in_bits<T>();
 
 	switch (value_bit_width) {

@@ -1,13 +1,13 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/device_ops/unpackers.cuh
+// gpu/src/codecs/device_ops/unpackers.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_DECOMPRESSION_PRIMITIVES_UNPACKERS_CUH
 #define FLS_GPU_DECOMPRESSION_PRIMITIVES_UNPACKERS_CUH
 
-#include "codecs/device_types.cuh"
 #include "codecs/decode/fastlanes_legacy_unpack.cuh"
+#include "codecs/device_types.cuh"
 #include "codecs/encodings/all.cuh"
 #include "codecs/utils.cuh"
 #include <assert.h>
@@ -34,12 +34,12 @@ struct BitUnpackerDummy : fastlanes::gpu::codec::device::BitUnpackerBase<T> {
 	const UINT_T*   in;
 	OutputProcessor processor;
 
-	__device__ __forceinline__ BitUnpackerDummy(const UINT_T* __restrict    packed_array,
+	__device__ __forceinline__ BitUnpackerDummy(const UINT_T* __restrict packed_array,
 	                                            [[maybe_unused]] const uint32_t* vector_offsets,
 	                                            [[maybe_unused]] const vbw_t*    bit_widths,
-	                                            const vi_t                   vector_index,
-	                                            const lane_t                 lane,
-	                                            OutputProcessor              processor)
+	                                            const vi_t                       vector_index,
+	                                            const lane_t                     lane,
+	                                            OutputProcessor                  processor)
 	    : in(packed_array + vector_offsets[vector_index] + lane)
 	    , processor(processor) {};
 
@@ -50,7 +50,8 @@ struct BitUnpackerDummy : fastlanes::gpu::codec::device::BitUnpackerBase<T> {
 		for (int v = 0; v < UNPACK_N_VECTORS; ++v) {
 #pragma unroll
 			for (int j = 0; j < UNPACK_N_VALUES; ++j) {
-				out[v * UNPACK_N_VALUES + j] = processor(in[v * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + j * N_LANES], v);
+				out[v * UNPACK_N_VALUES + j] =
+				    processor(in[v * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + j * N_LANES], v);
 			}
 		}
 
@@ -66,17 +67,18 @@ struct BitUnpackerOldFls : fastlanes::gpu::codec::device::BitUnpackerBase<T> {
 	const vbw_t     value_bit_width;
 	OutputProcessor processor;
 
-	__device__ __forceinline__ BitUnpackerOldFls(const UINT_T* __restrict    packed_array,
-	                                             const uint32_t*             vector_offsets,
-	                                             const vbw_t*                bit_widths,
-	                                             const vi_t                  vector_index,
-	                                             const lane_t                lane,
-	                                             OutputProcessor             processor)
+	__device__ __forceinline__ BitUnpackerOldFls(const UINT_T* __restrict packed_array,
+	                                             const uint32_t* vector_offsets,
+	                                             const vbw_t*    bit_widths,
+	                                             const vi_t      vector_index,
+	                                             const lane_t    lane,
+	                                             OutputProcessor processor)
 	    : in(packed_array + vector_offsets[vector_index] + lane)
 	    , value_bit_width(bit_widths[vector_index])
 	    , processor(processor) {
 		static_assert(UNPACK_N_VECTORS == 1, "Old FLS can only unpack 1 at a time");
-		static_assert(UNPACK_N_VALUES == fastlanes::gpu::codec::utils::get_values_per_lane<T>(), "Old FLS can only unpack entire lanes");
+		static_assert(UNPACK_N_VALUES == fastlanes::gpu::codec::utils::get_values_per_lane<T>(),
+		              "Old FLS can only unpack entire lanes");
 	};
 
 	__device__ __forceinline__ void unpack_next_into(T* __restrict out) {
@@ -149,7 +151,8 @@ struct LocalMemoryLoader : LoaderBase<T> {
 			for (int v {0}; v < UNPACK_N_VECTORS; ++v) {
 #pragma unroll
 				for (int b {0}; b < BUFFER_SIZE; ++b) {
-					buffers[v * BUFFER_SIZE + b] = *(in + v * vector_offset + b * fastlanes::gpu::codec::utils::get_n_lanes<T>());
+					buffers[v * BUFFER_SIZE + b] =
+					    *(in + v * vector_offset + b * fastlanes::gpu::codec::utils::get_n_lanes<T>());
 				}
 			}
 			in += BUFFER_SIZE * fastlanes::gpu::codec::utils::get_n_lanes<T>();
@@ -193,7 +196,8 @@ struct SharedMemoryLoader : LoaderBase<T> {
 			for (int v {0}; v < UNPACK_N_VECTORS; ++v) {
 #pragma unroll
 				for (int b {0}; b < BUFFER_SIZE; ++b) {
-					buffers[v * BUFFER_SIZE + b] = *(in + v * vector_offset + b * fastlanes::gpu::codec::utils::get_n_lanes<T>());
+					buffers[v * BUFFER_SIZE + b] =
+					    *(in + v * vector_offset + b * fastlanes::gpu::codec::utils::get_n_lanes<T>());
 				}
 			}
 			in += BUFFER_SIZE * fastlanes::gpu::codec::utils::get_n_lanes<T>();
@@ -263,7 +267,8 @@ struct RegisterLoader : LoaderBase<T> {
 			for (int v {0}; v < UNPACK_N_VECTORS; ++v) {
 #pragma unroll
 				for (int b {0}; b < BUFFER_SIZE; ++b) {
-					buffers[v * BUFFER_SIZE + b] = *(in + v * vector_offset + b * fastlanes::gpu::codec::utils::get_n_lanes<T>());
+					buffers[v * BUFFER_SIZE + b] =
+					    *(in + v * vector_offset + b * fastlanes::gpu::codec::utils::get_n_lanes<T>());
 				}
 			}
 			in += BUFFER_SIZE * fastlanes::gpu::codec::utils::get_n_lanes<T>();
@@ -301,7 +306,8 @@ struct RegisterBranchlessLoader : LoaderBase<T> {
 			for (int v {0}; v < UNPACK_N_VECTORS; ++v) {
 #pragma unroll
 				for (int b {0}; b < BUFFER_SIZE; ++b) {
-					buffers[v * BUFFER_SIZE + b] = *(in + v * vector_offset + b * fastlanes::gpu::codec::utils::get_n_lanes<T>());
+					buffers[v * BUFFER_SIZE + b] =
+					    *(in + v * vector_offset + b * fastlanes::gpu::codec::utils::get_n_lanes<T>());
 				}
 			}
 			in += BUFFER_SIZE * fastlanes::gpu::codec::utils::get_n_lanes<T>();
@@ -365,13 +371,14 @@ struct Masker {
 };
 
 template <typename T, unsigned UNPACK_N_VECTORS, unsigned UNPACK_N_VALUES, typename processor_T, typename LoaderT>
-__device__ void unpack_vector_stateless(const typename fastlanes::gpu::codec::utils::same_width_uint<T>::type* __restrict in,
-                                        T* __restrict out,
-                                        const lane_t lane,
-                                        const vbw_t  value_bit_width,
-                                        const si_t   start_index,
-                                        processor_T  processor,
-                                        int32_t      vector_offset) {
+__device__ void
+unpack_vector_stateless(const typename fastlanes::gpu::codec::utils::same_width_uint<T>::type* __restrict in,
+                        T* __restrict out,
+                        const lane_t lane,
+                        const vbw_t  value_bit_width,
+                        const si_t   start_index,
+                        processor_T  processor,
+                        int32_t      vector_offset) {
 	using UINT_T                      = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	constexpr uint8_t  LANE_BIT_WIDTH = fastlanes::gpu::codec::utils::get_lane_bitwidth<UINT_T>();
 	constexpr uint32_t N_LANES        = fastlanes::gpu::codec::utils::get_n_lanes<UINT_T>();
@@ -444,13 +451,14 @@ struct BitUnpackerStateless : BitUnpackerBase<T> {
 };
 
 template <typename T, unsigned UNPACK_N_VECTORS, unsigned UNPACK_N_VALUES, typename processor_T>
-__device__ void unpack_vector_stateless_branchless(const typename fastlanes::gpu::codec::utils::same_width_uint<T>::type* __restrict in,
-                                                   T* __restrict out,
-                                                   const lane_t  lane,
-                                                   const vbw_t   value_bit_width,
-                                                   const si_t    start_index,
-                                                   processor_T   processor,
-                                                   const int32_t vector_offset) {
+__device__ void
+unpack_vector_stateless_branchless(const typename fastlanes::gpu::codec::utils::same_width_uint<T>::type* __restrict in,
+                                   T* __restrict out,
+                                   const lane_t  lane,
+                                   const vbw_t   value_bit_width,
+                                   const si_t    start_index,
+                                   processor_T   processor,
+                                   const int32_t vector_offset) {
 	using UINT_T                     = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	constexpr int32_t LANE_BIT_WIDTH = fastlanes::gpu::codec::utils::get_lane_bitwidth<UINT_T>();
 	constexpr int32_t N_LANES        = fastlanes::gpu::codec::utils::get_n_lanes<UINT_T>();
@@ -573,10 +581,10 @@ struct BitUnpackerStatefulBranchless : BitUnpackerBase<OutT> {
 
 	__device__ __forceinline__ BitUnpackerStatefulBranchless(const UINT_T* __restrict packed_array,
 	                                                         const uint32_t* __restrict vector_offsets,
-	                                                         const vbw_t* __restrict    bit_widths,
-	                                                         const vi_t                 vector_index,
-	                                                         const lane_t               lane,
-	                                                         OutputProcessor            processor)
+	                                                         const vbw_t* __restrict bit_widths,
+	                                                         const vi_t      vector_index,
+	                                                         const lane_t    lane,
+	                                                         OutputProcessor processor)
 	    : processor(processor) {
 #pragma unroll
 		for (int32_t v {0}; v < UNPACK_N_VECTORS; v++) {
@@ -622,7 +630,7 @@ template <typename OutT,
           typename OutputProcessor,
           typename InT = OutT>
 struct BitUnpackerLaneTile : BitUnpackerBase<OutT> {
-	using UINT_T = typename fastlanes::gpu::codec::utils::same_width_uint<InT>::type;
+	using UINT_T                        = typename fastlanes::gpu::codec::utils::same_width_uint<InT>::type;
 	static constexpr unsigned BIT_COUNT = fastlanes::gpu::codec::utils::sizeof_in_bits<UINT_T>();
 	static constexpr unsigned N_LANES   = fastlanes::gpu::codec::utils::get_n_lanes<UINT_T>();
 
@@ -635,27 +643,27 @@ struct BitUnpackerLaneTile : BitUnpackerBase<OutT> {
 	vbw_t           value_bit_width[UNPACK_N_VECTORS];
 	UINT_T          value_mask[UNPACK_N_VECTORS];
 
-	__device__ __forceinline__ BitUnpackerLaneTile(const UINT_T* __restrict    packed_array,
+	__device__ __forceinline__ BitUnpackerLaneTile(const UINT_T* __restrict packed_array,
 	                                               const uint32_t* __restrict vector_offsets,
-	                                               const vbw_t* __restrict    bit_widths,
-	                                               const vi_t                 vector_index,
-	                                               const lane_t               lane,
-	                                               OutputProcessor            processor)
+	                                               const vbw_t* __restrict bit_widths,
+	                                               const vi_t      vector_index,
+	                                               const lane_t    lane,
+	                                               OutputProcessor processor)
 	    : processor(processor) {
 #pragma unroll
 		for (unsigned vector = 0; vector < UNPACK_N_VECTORS; ++vector) {
-			const vbw_t bit_width    = bit_widths[vector_index + vector];
-			in[vector]                = packed_array + vector_offsets[vector_index + vector] + lane;
-			value_bit_width[vector]   = bit_width;
-			value_mask[vector]        = fastlanes::gpu::codec::utils::set_first_n_bits<UINT_T>(bit_width);
+			const vbw_t bit_width   = bit_widths[vector_index + vector];
+			in[vector]              = packed_array + vector_offsets[vector_index + vector] + lane;
+			value_bit_width[vector] = bit_width;
+			value_mask[vector]      = fastlanes::gpu::codec::utils::set_first_n_bits<UINT_T>(bit_width);
 		}
 	}
 
 	__device__ __forceinline__ void unpack_next_into(OutT* __restrict out) {
 #pragma unroll
 		for (unsigned vector = 0; vector < UNPACK_N_VECTORS; ++vector) {
-			const unsigned bit_width = value_bit_width[vector];
-			uint32_t       reservoir = 0;
+			const unsigned bit_width     = value_bit_width[vector];
+			uint32_t       reservoir     = 0;
 			unsigned       buffered_bits = 0;
 			unsigned       input_line    = 0;
 
@@ -668,7 +676,7 @@ struct BitUnpackerLaneTile : BitUnpackerBase<OutT> {
 					++input_line;
 					buffered_bits += BIT_COUNT;
 				}
-				const UINT_T raw = static_cast<UINT_T>(reservoir) & value_mask[vector];
+				const UINT_T raw                         = static_cast<UINT_T>(reservoir) & value_mask[vector];
 				out[vector * UNPACK_N_VALUES + position] = processor(static_cast<InT>(raw), vector);
 				reservoir >>= bit_width;
 				buffered_bits -= bit_width;

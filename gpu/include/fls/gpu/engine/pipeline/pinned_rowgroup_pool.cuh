@@ -1,20 +1,19 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/pipeline/pinned_rowgroup_pool.cuh
+// gpu/include/fls/gpu/engine/pipeline/pinned_rowgroup_pool.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_EXECUTION_INTERNAL_PINNED_ROWGROUP_POOL_CUH
 #define ENGINE_EXECUTION_INTERNAL_PINNED_ROWGROUP_POOL_CUH
 
 #include "fls/gpu/memory.hpp"
-
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <functional>
 #include <limits>
@@ -98,13 +97,13 @@ public:
 		return acquire_for_owner_cancelable(owner, min_bytes, stats, nullptr);
 	}
 
-	Lease acquire_for_owner_cancelable(const size_t           owner,
-	                                   const size_t           min_bytes,
-	                                   AcquireStats*          stats,
+	Lease acquire_for_owner_cancelable(const size_t             owner,
+	                                   const size_t             min_bytes,
+	                                   AcquireStats*            stats,
 	                                   const std::atomic<bool>* cancel_requested) {
 		std::unique_lock<std::mutex> lock(mutex_);
-		const auto cancelled = [&]() {
-			return cancel_requested != nullptr && cancel_requested->load(std::memory_order_acquire);
+		const auto                   cancelled = [&]() {
+            return cancel_requested != nullptr && cancel_requested->load(std::memory_order_acquire);
 		};
 		cv_.wait(lock, [&]() {
 			return stopping_ || cancelled() ||
@@ -169,7 +168,7 @@ public:
 		}
 
 		const size_t alloc_bytes = round_up_capacity(min_bytes);
-		const size_t byte_budget  = prewarm_byte_budget();
+		const size_t byte_budget = prewarm_byte_budget();
 		if (byte_budget == 0) {
 			return 0;
 		}
@@ -178,7 +177,7 @@ public:
 			return 0;
 		}
 
-		const bool slab_available = ensure_slab(alloc_bytes, max_slots);
+		const bool        slab_available = ensure_slab(alloc_bytes, max_slots);
 		std::vector<bool> slab_used(slab_slot_count_, false);
 		if (slab_available) {
 			for (const auto& slot : slots_) {
@@ -202,12 +201,12 @@ public:
 				const size_t slab_index = next_free_slab_index(slab_used);
 				if (slab_index != kNoOwner) {
 					release_slot_allocation(slot);
-					slot.ptr       = static_cast<std::byte*>(slab_ptr_) + slab_index * slab_slot_capacity_;
-					slot.capacity  = slab_slot_capacity_;
-					slot.from_slab = true;
-					slot.slab_index = slab_index;
+					slot.ptr              = static_cast<std::byte*>(slab_ptr_) + slab_index * slab_slot_capacity_;
+					slot.capacity         = slab_slot_capacity_;
+					slot.from_slab        = true;
+					slot.slab_index       = slab_index;
 					slab_used[slab_index] = true;
-					assigned_from_slab = true;
+					assigned_from_slab    = true;
 				}
 			}
 
@@ -321,21 +320,22 @@ public:
 			result.warmed_bytes += slot.capacity;
 			result.largest_class = std::max(result.largest_class, slot.capacity);
 		}
-		result.complete = result.requested_slots <= slots_.size() &&
-		                  result.warmed_slots == result.requested_slots &&
+		result.complete = result.requested_slots <= slots_.size() && result.warmed_slots == result.requested_slots &&
 		                  result.requested_bytes <= budget;
 		return result;
 	}
 
 private:
-	explicit PinnedRowgroupBufferPool(const size_t slots) : slots_(std::max<size_t>(1, slots)) {}
+	explicit PinnedRowgroupBufferPool(const size_t slots)
+	    : slots_(std::max<size_t>(1, slots)) {
+	}
 
 	struct Slot {
-		void*  ptr       = nullptr;
+		void*  ptr        = nullptr;
 		size_t capacity   = 0;
-		bool   in_use    = false;
-		size_t owner     = kNoOwner;
-		bool   from_slab = false;
+		bool   in_use     = false;
+		size_t owner      = kNoOwner;
+		bool   from_slab  = false;
 		size_t slab_index = kNoOwner;
 	};
 
@@ -475,7 +475,7 @@ private:
 	size_t                  slab_bytes_         = 0;
 	size_t                  slab_slot_capacity_ = 0;
 	size_t                  slab_slot_count_    = 0;
-	bool                    stopping_ = false;
+	bool                    stopping_           = false;
 };
 
 } // namespace fastlanes::gpu::runtime

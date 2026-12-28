@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/workset/streams.cu
+// gpu/src/engine/workset/streams.cu
 // ────────────────────────────────────────────────────────
 #include "engine/workset/streams.cuh"
 #include <cstdlib>

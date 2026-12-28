@@ -1,3 +1,8 @@
+// ────────────────────────────────────────────────────────
+// |                      FastLanes                       |
+// ────────────────────────────────────────────────────────
+// src/reader/vector_read_plan.cpp
+// ────────────────────────────────────────────────────────
 #include "fls/reader/vector_read_plan.hpp"
 #include "fls/footer/operator_token_generated.h"
 #include <algorithm>

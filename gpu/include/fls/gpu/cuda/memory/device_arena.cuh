@@ -1,14 +1,14 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/cuda/memory/device_arena.cuh
+// gpu/include/fls/gpu/cuda/memory/device_arena.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_MEMORY_DEVICE_ARENA_CUH
 #define FLS_GPU_MEMORY_DEVICE_ARENA_CUH
 
 #include "fls/gpu/cuda/cuda_macros.cuh"
-#include "fls/gpu/memory.hpp"
 #include "fls/gpu/cuda/memory/upload_metrics.cuh"
+#include "fls/gpu/memory.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -132,50 +132,50 @@ private:
 	void          run_resolvers();
 	void          index_new_region(size_t region_index);
 	void          rebuild_region_index();
-	int find_region(const void* host_src, const size_t bytes) const {
-		if (host_src == nullptr || bytes == 0 || regions_.empty()) {
-			return -1;
-		}
-		const auto src = reinterpret_cast<std::uintptr_t>(host_src);
-		if (bytes > std::numeric_limits<std::uintptr_t>::max() - src) {
-			throw std::overflow_error("DeviceArena source range overflow");
-		}
-		const auto contains = [&](const BackingRegion& region) {
-			const auto base = reinterpret_cast<std::uintptr_t>(region.base);
-			if (src < base) {
-				return false;
-			}
-			const auto offset = static_cast<size_t>(src - base);
-			return offset <= region.bytes && bytes <= region.bytes - offset;
-		};
-		if (last_region_index_ < regions_.size() && contains(regions_[last_region_index_])) {
-			return static_cast<int>(last_region_index_);
-		}
-		if (regions_disjoint_) {
-			const auto position = std::upper_bound(region_order_.begin(),
-			                                       region_order_.end(),
-			                                       src,
-			                                       [&](const std::uintptr_t address, const size_t region_index) {
-				                                       return address < reinterpret_cast<std::uintptr_t>(
-				                                                            regions_[region_index].base);
-			                                       });
-			if (position == region_order_.begin()) {
-				return -1;
-			}
-			const size_t index = *(position - 1);
-			if (contains(regions_[index])) {
-				last_region_index_ = index;
-				return static_cast<int>(index);
-			}
-			return -1;
-		}
-		for (size_t index = 0U; index < regions_.size(); ++index) {
-			if (contains(regions_[index])) {
-				last_region_index_ = index;
-				return static_cast<int>(index);
-			}
-		}
-		return -1;
+	int           find_region(const void* host_src, const size_t bytes) const {
+		          if (host_src == nullptr || bytes == 0 || regions_.empty()) {
+			          return -1;
+        }
+		          const auto src = reinterpret_cast<std::uintptr_t>(host_src);
+		          if (bytes > std::numeric_limits<std::uintptr_t>::max() - src) {
+			          throw std::overflow_error("DeviceArena source range overflow");
+        }
+		          const auto contains = [&](const BackingRegion& region) {
+            const auto base = reinterpret_cast<std::uintptr_t>(region.base);
+            if (src < base) {
+                return false;
+            }
+            const auto offset = static_cast<size_t>(src - base);
+            return offset <= region.bytes && bytes <= region.bytes - offset;
+        };
+		          if (last_region_index_ < regions_.size() && contains(regions_[last_region_index_])) {
+			          return static_cast<int>(last_region_index_);
+        }
+		          if (regions_disjoint_) {
+			          const auto position =
+			              std::upper_bound(region_order_.begin(),
+                                 region_order_.end(),
+                                 src,
+                                 [&](const std::uintptr_t address, const size_t region_index) {
+                                     return address < reinterpret_cast<std::uintptr_t>(regions_[region_index].base);
+                                 });
+			          if (position == region_order_.begin()) {
+				          return -1;
+            }
+			          const size_t index = *(position - 1);
+			          if (contains(regions_[index])) {
+				          last_region_index_ = index;
+				          return static_cast<int>(index);
+            }
+			          return -1;
+        }
+		          for (size_t index = 0U; index < regions_.size(); ++index) {
+			          if (contains(regions_[index])) {
+				          last_region_index_ = index;
+				          return static_cast<int>(index);
+            }
+        }
+		          return -1;
 	}
 	bool          ensure_capacity(size_t alloc_bytes);
 	bool          ensure_pinned_capacity(size_t alloc_bytes);
@@ -185,21 +185,21 @@ private:
 	static size_t round_up_pow2(size_t bytes, size_t min_bucket);
 	static bool   should_measure_h2d();
 
-	cudaStream_t                       stream_                = nullptr;
-	char*                              device_base_           = nullptr;
-	char*                              pinned_base_           = nullptr;
-	size_t                             capacity_bytes_        = 0;
-	size_t                             pinned_capacity_bytes_ = 0;
-	size_t                             minimum_capacity_bytes_ = 0;
-	size_t                             staged_bytes_          = 0;
-	std::vector<Entry>                 entries_;
-	std::vector<size_t>                staged_entry_indices_;
-	std::vector<BackingRegion>         regions_;
+	cudaStream_t               stream_                 = nullptr;
+	char*                      device_base_            = nullptr;
+	char*                      pinned_base_            = nullptr;
+	size_t                     capacity_bytes_         = 0;
+	size_t                     pinned_capacity_bytes_  = 0;
+	size_t                     minimum_capacity_bytes_ = 0;
+	size_t                     staged_bytes_           = 0;
+	std::vector<Entry>         entries_;
+	std::vector<size_t>        staged_entry_indices_;
+	std::vector<BackingRegion> regions_;
 	// Stable region indices sorted by host address. A batched read contributes
 	// disjoint pinned shard arenas, while small codec operands often live
 	// outside every arena; indexed negative lookups avoid a full shard scan.
-	std::vector<size_t>                region_order_;
-	bool                               regions_disjoint_ = true;
+	std::vector<size_t> region_order_;
+	bool                regions_disjoint_ = true;
 	// Workset construction registers one backing and then appends many codec
 	// chunks from that same region. Cache its index so the common containment
 	// lookup is O(1); mutations that can reorder or clear regions invalidate it.

@@ -1,3 +1,8 @@
+// ────────────────────────────────────────────────────────
+// |                      FastLanes                       |
+// ────────────────────────────────────────────────────────
+// gpu/include/fls/gpu/table.hpp
+// ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_TABLE_HPP
 #define FLS_GPU_TABLE_HPP
 
@@ -24,8 +29,7 @@ public:
 	[[nodiscard]] bool               empty() const;
 
 	template <typename T>
-	requires(std::is_same_v<T, int8_t> || std::is_same_v<T, int16_t>)
-	[[nodiscard]] std::span<const T> values() const {
+	requires(std::is_same_v<T, int8_t> || std::is_same_v<T, int16_t>) [[nodiscard]] std::span<const T> values() const {
 		const auto untyped = values_untyped(data_type_for<T>(), sizeof(T));
 		return {static_cast<const T*>(untyped.data), untyped.size};
 	}

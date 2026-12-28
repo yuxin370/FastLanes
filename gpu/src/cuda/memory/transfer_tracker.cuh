@@ -1,3 +1,8 @@
+// ────────────────────────────────────────────────────────
+// |                      FastLanes                       |
+// ────────────────────────────────────────────────────────
+// gpu/src/cuda/memory/transfer_tracker.cuh
+// ────────────────────────────────────────────────────────
 // Internal transfer ownership: entries stay in pending_ through submission,
 // draining and failures. CUDA and pinned-pool operations never hold mutex_.
 #ifndef FLS_GPU_MEMORY_TRANSFER_TRACKER_CUH
@@ -29,8 +34,8 @@ public:
 	template <typename Prepare, typename Submit>
 	void submit(cudaStream_t stream, Prepare&& prepare, Submit&& issue, const ReleasePinnedFn& release_pinned) {
 
-		const auto                                stream_id = key(stream);
-		auto                                      entry     = std::make_shared<PendingEntry>();
+		const auto stream_id = key(stream);
+		auto       entry     = std::make_shared<PendingEntry>();
 		{
 			std::lock_guard lock(mutex_);
 			pending_[stream_id].push_back(entry);
@@ -245,9 +250,9 @@ private:
 		}
 	}
 
-	std::mutex mutex_;
-	std::condition_variable_any              changed_;
-	std::map<StreamKey, Entries>             pending_;
+	std::mutex                   mutex_;
+	std::condition_variable_any  changed_;
+	std::map<StreamKey, Entries> pending_;
 };
 } // namespace fastlanes::gpu::memory
 #endif

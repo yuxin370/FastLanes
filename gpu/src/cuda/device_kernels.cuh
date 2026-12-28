@@ -1,25 +1,25 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/cuda/device_kernels.cuh
+// gpu/src/cuda/device_kernels.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_CUDA_DEVICE_KERNELS_CUH
 #define FLS_GPU_CUDA_DEVICE_KERNELS_CUH
 
-#include "cuda/device_utils.cuh"
 #include "codecs/consts.cuh"
 #include "codecs/decode/alp.cuh"
+#include "cuda/device_utils.cuh"
 #include <cstddef>
 #include <cstdint>
 
 namespace fastlanes::gpu::kernels::device {
 
 template <typename T,
-	      int UNPACK_N_VECTORS,
-	      int UNPACK_N_VALUES,
-	      typename DecompressorT,
-	      typename ColumnT,
-	      typename UntransposerT = fastlanes::gpu::codec::device::IdentityUntransposer>
+          int UNPACK_N_VECTORS,
+          int UNPACK_N_VALUES,
+          typename DecompressorT,
+          typename ColumnT,
+          typename UntransposerT = fastlanes::gpu::codec::device::IdentityUntransposer>
 __global__ void
 decompress_column(const ColumnT column, T* out, const size_t scheduled_n_vecs = 0, const size_t vector_offset = 0) {
 	constexpr uint32_t N_VALUES           = UNPACK_N_VALUES * UNPACK_N_VECTORS;
@@ -55,7 +55,7 @@ decompress_column(const ColumnT column, T* out, const size_t scheduled_n_vecs = 
 #pragma unroll
 			for (int w {0}; w < UNPACK_N_VALUES; ++w) {
 				const uint32_t in_idx  = static_cast<uint32_t>(lane) + static_cast<uint32_t>(i + w) * mapping.N_LANES;
-				const size_t out_idx = static_cast<size_t>(v) * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR +
+				const size_t   out_idx = static_cast<size_t>(v) * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR +
 				                       UntransposerT::map_index(in_idx);
 				if (vector_base + out_idx < column.n_values) {
 					out[out_idx] = registers[w + v * UNPACK_N_VALUES];
@@ -75,13 +75,13 @@ template <typename T,
           typename ColumnT,
           typename UntransposerT = fastlanes::gpu::codec::device::IdentityUntransposer>
 __global__ void decompress_delta_register_column(const ColumnT column,
-	                                                T* __restrict out,
-	                                                const size_t scheduled_n_vecs = 0,
-	                                                const size_t vector_offset    = 0) {
-	using UIntT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
-	constexpr int N_VALUES = fastlanes::gpu::codec::utils::get_values_per_lane<T>();
-	const auto    mapping  = VectorToWarpMapping<T, UNPACK_N_VECTORS>();
-	const lane_t  lane     = mapping.get_lane();
+                                                 T* __restrict out,
+                                                 const size_t scheduled_n_vecs = 0,
+                                                 const size_t vector_offset    = 0) {
+	using UIntT                      = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
+	constexpr int N_VALUES           = fastlanes::gpu::codec::utils::get_values_per_lane<T>();
+	const auto    mapping            = VectorToWarpMapping<T, UNPACK_N_VECTORS>();
+	const lane_t  lane               = mapping.get_lane();
 	const size_t  local_vector_index = static_cast<size_t>(mapping.get_vector_index());
 
 	const size_t n_vecs = fastlanes::gpu::codec::utils::get_n_vecs_from_size(column.n_values);
@@ -97,8 +97,8 @@ __global__ void decompress_delta_register_column(const ColumnT column,
 		return;
 	}
 	const auto vector_index = static_cast<vi_t>(vector_index_size);
-	UIntT     registers[N_VALUES * UNPACK_N_VECTORS];
-	auto      decoder = DecompressorT(column, vector_index, lane);
+	UIntT      registers[N_VALUES * UNPACK_N_VECTORS];
+	auto       decoder = DecompressorT(column, vector_index, lane);
 	decoder.decode_lane_into(registers);
 
 #pragma unroll
@@ -106,7 +106,7 @@ __global__ void decompress_delta_register_column(const ColumnT column,
 #pragma unroll
 		for (int position = 0; position < N_VALUES; ++position) {
 			const uint32_t in_idx = static_cast<uint32_t>(lane) + static_cast<uint32_t>(position) * mapping.N_LANES;
-			const size_t output_index =
+			const size_t   output_index =
 			    (vector_index_size + static_cast<size_t>(vector)) * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR +
 			    UntransposerT::map_index(in_idx);
 			if (output_index < column.n_values) {

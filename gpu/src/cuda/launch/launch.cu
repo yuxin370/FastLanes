@@ -1,3 +1,8 @@
+// ────────────────────────────────────────────────────────
+// |                      FastLanes                       |
+// ────────────────────────────────────────────────────────
+// gpu/src/cuda/launch/launch.cu
+// ────────────────────────────────────────────────────────
 #include "cuda/launch/launch.cuh"
 #include "engine/dispatch.cuh"
 #include "engine/operators/batch_kernel.cuh"
@@ -30,11 +35,11 @@ inline void launch_typed_batches(ExecutionWorkset& workset, const ExecutionConfi
 		}
 		if (device_batch.d_scalar_tail_items != nullptr && device_batch.n_scalar_tail_items != 0) {
 			fastlanes::gpu::execution::detail::launch_batch_no_sync<T, WRITE_OUT>(host_batch,
-			                                                                device_batch.d_exprs,
-			                                                                device_batch.d_scalar_tail_items,
-			                                                                device_batch.n_scalar_tail_items,
-			                                                                scalar_tail_cfg,
-			                                                                stream);
+			                                                                      device_batch.d_exprs,
+			                                                                      device_batch.d_scalar_tail_items,
+			                                                                      device_batch.n_scalar_tail_items,
+			                                                                      scalar_tail_cfg,
+			                                                                      stream);
 		}
 	});
 }
@@ -43,9 +48,9 @@ template <bool WRITE_OUT>
 inline void launch_mixed_slots(const fastlanes::gpu::execution::DeviceExpression<int8_t>*  exprs_i8,
                                const fastlanes::gpu::execution::DeviceExpression<int16_t>* exprs_i16,
                                const fastlanes::gpu::execution::MixedWorkSlot*             slots,
-                               const size_t                                          n_slots,
-                               const ExecutionConfig&                                cfg,
-                               cudaStream_t                                          stream) {
+                               const size_t                                                n_slots,
+                               const ExecutionConfig&                                      cfg,
+                               cudaStream_t                                                stream) {
 	if (slots == nullptr || n_slots == 0) {
 		return;
 	}

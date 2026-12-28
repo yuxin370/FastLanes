@@ -1,6 +1,8 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
+// src/include/fls/gpu/operator_capabilities.hpp
+// ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_OPERATOR_CAPABILITIES_HPP
 #define FLS_GPU_OPERATOR_CAPABILITIES_HPP
 
@@ -40,12 +42,12 @@ namespace fastlanes::gpu::expression {
 // emit for GPU columns. This header deliberately has no CUDA dependencies so
 // writer validation and audit tools consume the exact same table as dispatch.
 struct OperatorCapability {
-	fastlanes::OperatorToken token;
-	bool                     gpu_supported;
-	bool                     wizard_candidate;
-	bool                     has_static_type;
-	fastlanes::gpu::execution::TypeTag type;
-	bool                     has_static_plan;
+	fastlanes::OperatorToken            token;
+	bool                                gpu_supported;
+	bool                                wizard_candidate;
+	bool                                has_static_type;
+	fastlanes::gpu::execution::TypeTag  type;
+	bool                                has_static_plan;
 	fastlanes::gpu::execution::PlanKind plan;
 	// Sparse range reads use the same per-vector segment entrypoints as GPU
 	// materialization.  Keep the capability explicit so a future operator can

@@ -1,15 +1,15 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/format/compression_column_builder.cuh
+// gpu/src/format/compression_column_builder.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_ENGINE_FORMAT_CODEC_COLUMN_BUILDER_CUH
 #define FLS_GPU_ENGINE_FORMAT_CODEC_COLUMN_BUILDER_CUH
 
-#include "fls/reader/rowgroup_view.hpp"
-#include "fls/reader/segment.hpp"
 #include "codecs/encodings/all.cuh"
 #include "codecs/utils.cuh"
+#include "fls/reader/rowgroup_view.hpp"
+#include "fls/reader/segment.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -190,10 +190,10 @@ inline void for_each_entrypoint(const fastlanes::SegmentView& seg,
 
 template <typename T>
 inline fastlanes::gpu::codec::host::BPColumn<T> make_bp_zero_copy(const fastlanes::SegmentView& seg_bitpacked,
-                                                        const fastlanes::SegmentView& seg_bw,
-                                                        const size_t                  n_values,
-                                                        const size_t                  n_vecs,
-                                                        ZeroCopyHostStorage&          storage) {
+                                                                  const fastlanes::SegmentView& seg_bw,
+                                                                  const size_t                  n_values,
+                                                                  const size_t                  n_vecs,
+                                                                  ZeroCopyHostStorage&          storage) {
 	using PackedT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 
 	auto*  vector_offsets = storage.allocate_array<uint32_t>(n_vecs);
@@ -210,10 +210,10 @@ inline fastlanes::gpu::codec::host::BPColumn<T> make_bp_zero_copy(const fastlane
 	auto*        bit_widths = segment_ptr_or_copy<vbw_t>(seg_bw, storage);
 	const size_t n_bp       = seg_bitpacked.data_span.size() / sizeof(PackedT);
 	return fastlanes::gpu::codec::host::BPColumn<T> {n_values,
-	                                       n_bp,
-	                                       fastlanes::gpu::codec::host::borrow_array(packed),
-	                                       fastlanes::gpu::codec::host::borrow_array(bit_widths),
-	                                       fastlanes::gpu::codec::host::borrow_array(vector_offsets)};
+	                                                 n_bp,
+	                                                 fastlanes::gpu::codec::host::borrow_array(packed),
+	                                                 fastlanes::gpu::codec::host::borrow_array(bit_widths),
+	                                                 fastlanes::gpu::codec::host::borrow_array(vector_offsets)};
 }
 
 template <typename T>
@@ -251,19 +251,19 @@ make_uncompressed_zero_copy(const fastlanes::SegmentView& seg, const size_t n_va
 	}
 
 	return fastlanes::gpu::codec::host::BPColumn<T> {n_values,
-	                                       n_packed_values,
-	                                       fastlanes::gpu::codec::host::borrow_array(packed),
-	                                       fastlanes::gpu::codec::host::borrow_array(bit_widths),
-	                                       fastlanes::gpu::codec::host::borrow_array(vector_offsets)};
+	                                                 n_packed_values,
+	                                                 fastlanes::gpu::codec::host::borrow_array(packed),
+	                                                 fastlanes::gpu::codec::host::borrow_array(bit_widths),
+	                                                 fastlanes::gpu::codec::host::borrow_array(vector_offsets)};
 }
 
 template <typename T>
 inline fastlanes::gpu::codec::host::FFORColumn<T> make_ffor_zero_copy(const fastlanes::SegmentView& seg_bitpacked,
-                                                            const fastlanes::SegmentView& seg_bw,
-                                                            const fastlanes::SegmentView& seg_base,
-                                                            const size_t                  n_values,
-                                                            const size_t                  n_vecs,
-                                                            ZeroCopyHostStorage&          storage) {
+                                                                      const fastlanes::SegmentView& seg_bw,
+                                                                      const fastlanes::SegmentView& seg_base,
+                                                                      const size_t                  n_values,
+                                                                      const size_t                  n_vecs,
+                                                                      ZeroCopyHostStorage&          storage) {
 	using BaseT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	auto  bp    = make_bp_zero_copy<T>(seg_bitpacked, seg_bw, n_values, n_vecs, storage);
 	auto* bases = segment_ptr_or_copy<BaseT>(seg_base, storage);
@@ -272,13 +272,13 @@ inline fastlanes::gpu::codec::host::FFORColumn<T> make_ffor_zero_copy(const fast
 
 template <typename T>
 inline fastlanes::gpu::codec::host::DELTAColumn<T> make_delta_zero_copy(const fastlanes::SegmentView& seg_rsum,
-	                                                          const fastlanes::SegmentView& seg_bitpacked,
-	                                                          const fastlanes::SegmentView& seg_bw,
-	                                                          const fastlanes::SegmentView& seg_base,
-	                                                          const size_t                  n_values,
-	                                                          const size_t                  n_vecs,
-	                                                          ZeroCopyHostStorage&          storage) {
-	using UINT_T = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
+                                                                        const fastlanes::SegmentView& seg_bitpacked,
+                                                                        const fastlanes::SegmentView& seg_bw,
+                                                                        const fastlanes::SegmentView& seg_base,
+                                                                        const size_t                  n_values,
+                                                                        const size_t                  n_vecs,
+                                                                        ZeroCopyHostStorage&          storage) {
+	using UINT_T                = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	const size_t expected_bases = n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<T>();
 	if (seg_rsum.data_span.size() != expected_bases * sizeof(UINT_T)) {
 		std::ostringstream msg;
@@ -286,9 +286,10 @@ inline fastlanes::gpu::codec::host::DELTAColumn<T> make_delta_zero_copy(const fa
 		    << ", actual=" << seg_rsum.data_span.size() << ")";
 		throw std::runtime_error(msg.str());
 	}
-	auto ffor  = make_ffor_zero_copy<UINT_T>(seg_bitpacked, seg_bw, seg_base, n_values, n_vecs, storage);
+	auto  ffor = make_ffor_zero_copy<UINT_T>(seg_bitpacked, seg_bw, seg_base, n_values, n_vecs, storage);
 	auto* rsum = segment_ptr_or_copy<UINT_T>(seg_rsum, storage);
-	return fastlanes::gpu::codec::host::DELTAColumn<T> {std::move(ffor), fastlanes::gpu::codec::host::borrow_array(rsum)};
+	return fastlanes::gpu::codec::host::DELTAColumn<T> {std::move(ffor),
+	                                                    fastlanes::gpu::codec::host::borrow_array(rsum)};
 }
 
 inline SegmentOffsets build_entrypoint_offsets(const fastlanes::SegmentView& seg,
@@ -345,14 +346,14 @@ inline void validate_matching_entrypoint_offsets(const fastlanes::SegmentView& s
 
 template <typename T>
 inline fastlanes::gpu::codec::host::SLPATCHColumn<T> make_slpatch_zero_copy(const fastlanes::SegmentView& seg_exc,
-                                                                  const fastlanes::SegmentView& seg_pos,
-                                                                  const fastlanes::SegmentView& seg_cnt,
-                                                                  const fastlanes::SegmentView& seg_bitpacked,
-                                                                  const fastlanes::SegmentView& seg_bw,
-                                                                  const fastlanes::SegmentView& seg_base,
-                                                                  const size_t                  n_values,
-                                                                  const size_t                  n_vecs,
-                                                                  ZeroCopyHostStorage&          storage) {
+                                                                            const fastlanes::SegmentView& seg_pos,
+                                                                            const fastlanes::SegmentView& seg_cnt,
+                                                                            const fastlanes::SegmentView& seg_bitpacked,
+                                                                            const fastlanes::SegmentView& seg_bw,
+                                                                            const fastlanes::SegmentView& seg_base,
+                                                                            const size_t                  n_values,
+                                                                            const size_t                  n_vecs,
+                                                                            ZeroCopyHostStorage&          storage) {
 	auto ffor = make_ffor_zero_copy<T>(seg_bitpacked, seg_bw, seg_base, n_values, n_vecs, storage);
 
 	auto exc = build_entrypoint_offsets(seg_exc, n_vecs, sizeof(T), storage);
@@ -364,23 +365,23 @@ inline fastlanes::gpu::codec::host::SLPATCHColumn<T> make_slpatch_zero_copy(cons
 	auto* exceptions = segment_ptr_or_copy<T>(seg_exc, storage);
 
 	return fastlanes::gpu::codec::host::SLPATCHColumn<T> {n_values,
-	                                            n_vecs,
-	                                            std::move(ffor),
-	                                            exc.total,
-	                                            fastlanes::gpu::codec::host::borrow_array(exc.offsets),
-	                                            fastlanes::gpu::codec::host::borrow_array(exceptions),
-	                                            fastlanes::gpu::codec::host::borrow_array(positions),
-	                                            fastlanes::gpu::codec::host::borrow_array(counts)};
+	                                                      n_vecs,
+	                                                      std::move(ffor),
+	                                                      exc.total,
+	                                                      fastlanes::gpu::codec::host::borrow_array(exc.offsets),
+	                                                      fastlanes::gpu::codec::host::borrow_array(exceptions),
+	                                                      fastlanes::gpu::codec::host::borrow_array(positions),
+	                                                      fastlanes::gpu::codec::host::borrow_array(counts)};
 }
 
 template <typename T>
 inline fastlanes::gpu::codec::host::FREQColumn<T> make_frequency_zero_copy(const fastlanes::SegmentView& seg_fv,
-                                                                 const fastlanes::SegmentView& seg_exc,
-                                                                 const fastlanes::SegmentView& seg_pos,
-                                                                 const fastlanes::SegmentView& seg_cnt,
-                                                                 const size_t                  n_values,
-                                                                 const size_t                  n_vecs,
-                                                                 ZeroCopyHostStorage&          storage) {
+                                                                           const fastlanes::SegmentView& seg_exc,
+                                                                           const fastlanes::SegmentView& seg_pos,
+                                                                           const fastlanes::SegmentView& seg_cnt,
+                                                                           const size_t                  n_values,
+                                                                           const size_t                  n_vecs,
+                                                                           ZeroCopyHostStorage&          storage) {
 	if (seg_fv.data_span.size() != sizeof(T)) {
 		throw std::runtime_error("EXP_FREQUENCY: invalid frequent value size");
 	}
@@ -396,21 +397,21 @@ inline fastlanes::gpu::codec::host::FREQColumn<T> make_frequency_zero_copy(const
 	auto* exceptions = segment_ptr_or_copy<T>(seg_exc, storage);
 
 	return fastlanes::gpu::codec::host::FREQColumn<T> {n_values,
-	                                         n_vecs,
-	                                         fv,
-	                                         exc.total,
-	                                         fastlanes::gpu::codec::host::borrow_array(exc.offsets),
-	                                         fastlanes::gpu::codec::host::borrow_array(exceptions),
-	                                         fastlanes::gpu::codec::host::borrow_array(positions),
-	                                         fastlanes::gpu::codec::host::borrow_array(counts)};
+	                                                   n_vecs,
+	                                                   fv,
+	                                                   exc.total,
+	                                                   fastlanes::gpu::codec::host::borrow_array(exc.offsets),
+	                                                   fastlanes::gpu::codec::host::borrow_array(exceptions),
+	                                                   fastlanes::gpu::codec::host::borrow_array(positions),
+	                                                   fastlanes::gpu::codec::host::borrow_array(counts)};
 }
 
 template <typename T>
 inline fastlanes::gpu::codec::host::CROSSRLEColumn<T> make_cross_rle_zero_copy(const fastlanes::SegmentView& seg_vals,
-                                                                     const fastlanes::SegmentView& seg_lens,
-                                                                     const size_t                  n_values,
-                                                                     const size_t                  n_vecs,
-                                                                     ZeroCopyHostStorage&          storage) {
+                                                                               const fastlanes::SegmentView& seg_lens,
+                                                                               const size_t                  n_values,
+                                                                               const size_t                  n_vecs,
+                                                                               ZeroCopyHostStorage&          storage) {
 	using ValueT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	if ((seg_lens.data_span.size() % sizeof(uint32_t)) != 0) {
 		throw std::runtime_error("EXP_CROSS_RLE lengths segment byte size is not uint32_t-aligned");
@@ -468,11 +469,11 @@ inline fastlanes::gpu::codec::host::CROSSRLEColumn<T> make_cross_rle_zero_copy(c
 	offsets[n_vecs] = checked_u32_offset(n_runs, "EXP_CROSS_RLE final run offset");
 
 	return fastlanes::gpu::codec::host::CROSSRLEColumn<T> {n_values,
-	                                             n_runs,
-	                                             fastlanes::gpu::codec::host::borrow_array(values),
-	                                             fastlanes::gpu::codec::host::borrow_array(lengths),
-	                                             fastlanes::gpu::codec::host::borrow_array(offsets),
-	                                             fastlanes::gpu::codec::host::borrow_array(run_positions)};
+	                                                       n_runs,
+	                                                       fastlanes::gpu::codec::host::borrow_array(values),
+	                                                       fastlanes::gpu::codec::host::borrow_array(lengths),
+	                                                       fastlanes::gpu::codec::host::borrow_array(offsets),
+	                                                       fastlanes::gpu::codec::host::borrow_array(run_positions)};
 }
 
 template <typename T, typename IndexT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>
@@ -492,25 +493,28 @@ make_dict_ffor_zero_copy(const fastlanes::SegmentView& seg_keys,
 }
 
 template <typename T, typename IndexT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type>
-inline fastlanes::gpu::codec::host::DICTREFColumn<T, IndexT> make_dict_ref_zero_copy(const fastlanes::SegmentView& seg_keys,
-                                                                           const uint32_t                index_col_idx,
-                                                                           const size_t                  n_values,
-                                                                           ZeroCopyHostStorage&          storage) {
+inline fastlanes::gpu::codec::host::DICTREFColumn<T, IndexT>
+make_dict_ref_zero_copy(const fastlanes::SegmentView& seg_keys,
+                        const uint32_t                index_col_idx,
+                        const size_t                  n_values,
+                        ZeroCopyHostStorage&          storage) {
 	using KeyT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	auto* keys = segment_ptr_or_copy<KeyT>(seg_keys, storage);
-	return fastlanes::gpu::codec::host::DICTREFColumn<T, IndexT> {
-	    n_values, index_col_idx, fastlanes::gpu::codec::host::borrow_array(keys), seg_keys.data_span.size() / sizeof(KeyT)};
+	return fastlanes::gpu::codec::host::DICTREFColumn<T, IndexT> {n_values,
+	                                                              index_col_idx,
+	                                                              fastlanes::gpu::codec::host::borrow_array(keys),
+	                                                              seg_keys.data_span.size() / sizeof(KeyT)};
 }
 
 template <typename T, typename IndexT>
 inline fastlanes::gpu::codec::host::RLEColumn<T, IndexT> make_rle_zero_copy(const fastlanes::SegmentView& seg_vals,
-                                                                  const fastlanes::SegmentView& seg_rsum,
-                                                                  const fastlanes::SegmentView& seg_bitpacked,
-                                                                  const fastlanes::SegmentView& seg_bw,
-                                                                  const fastlanes::SegmentView& seg_base,
-                                                                  const size_t                  n_values,
-                                                                  const size_t                  n_vecs,
-                                                                  ZeroCopyHostStorage&          storage) {
+                                                                            const fastlanes::SegmentView& seg_rsum,
+                                                                            const fastlanes::SegmentView& seg_bitpacked,
+                                                                            const fastlanes::SegmentView& seg_bw,
+                                                                            const fastlanes::SegmentView& seg_base,
+                                                                            const size_t                  n_values,
+                                                                            const size_t                  n_vecs,
+                                                                            ZeroCopyHostStorage&          storage) {
 	auto ffor = make_ffor_zero_copy<IndexT>(seg_bitpacked, seg_bw, seg_base, n_values, n_vecs, storage);
 
 	const size_t expected_bases = n_vecs * fastlanes::gpu::codec::utils::get_n_lanes<IndexT>();
@@ -527,12 +531,12 @@ inline fastlanes::gpu::codec::host::RLEColumn<T, IndexT> make_rle_zero_copy(cons
 	const size_t n_rle_values = seg_vals.data_span.size() / sizeof(T);
 
 	return fastlanes::gpu::codec::host::RLEColumn<T, IndexT> {n_values,
-	                                                n_vecs,
-	                                                std::move(ffor),
-	                                                fastlanes::gpu::codec::host::borrow_array(rsum_bases),
-	                                                fastlanes::gpu::codec::host::borrow_array(values),
-	                                                fastlanes::gpu::codec::host::borrow_array(offsets),
-	                                                n_rle_values};
+	                                                          n_vecs,
+	                                                          std::move(ffor),
+	                                                          fastlanes::gpu::codec::host::borrow_array(rsum_bases),
+	                                                          fastlanes::gpu::codec::host::borrow_array(values),
+	                                                          fastlanes::gpu::codec::host::borrow_array(offsets),
+	                                                          n_rle_values};
 }
 
 template <typename T, typename IndexT>
@@ -564,13 +568,14 @@ make_rle_slpatch_zero_copy(const fastlanes::SegmentView& seg_vals,
 	auto*        values       = segment_ptr_or_copy<T>(seg_vals, storage);
 	const size_t n_rle_values = seg_vals.data_span.size() / sizeof(T);
 
-	return fastlanes::gpu::codec::host::RLESLPATCHColumn<T, IndexT> {n_values,
-	                                                       n_vecs,
-	                                                       std::move(index),
-	                                                       fastlanes::gpu::codec::host::borrow_array(rsum_bases),
-	                                                       fastlanes::gpu::codec::host::borrow_array(values),
-	                                                       fastlanes::gpu::codec::host::borrow_array(offsets),
-	                                                       n_rle_values};
+	return fastlanes::gpu::codec::host::RLESLPATCHColumn<T, IndexT> {
+	    n_values,
+	    n_vecs,
+	    std::move(index),
+	    fastlanes::gpu::codec::host::borrow_array(rsum_bases),
+	    fastlanes::gpu::codec::host::borrow_array(values),
+	    fastlanes::gpu::codec::host::borrow_array(offsets),
+	    n_rle_values};
 }
 
 template <typename T>
@@ -589,24 +594,27 @@ inline T* clone_array(const T* in, const size_t n_elements) {
 template <typename T>
 inline fastlanes::gpu::codec::host::BPColumn<T> clone_column(const fastlanes::gpu::codec::host::BPColumn<T>& col) {
 	return fastlanes::gpu::codec::host::BPColumn<T> {col.n_values,
-	                                       col.n_packed_values,
-	                                       clone_array(col.packed_array.get(), col.n_packed_values),
-	                                       clone_array(col.bit_widths.get(), col.get_n_vecs()),
-	                                       clone_array(col.vector_offsets.get(), col.get_n_vecs())};
+	                                                 col.n_packed_values,
+	                                                 clone_array(col.packed_array.get(), col.n_packed_values),
+	                                                 clone_array(col.bit_widths.get(), col.get_n_vecs()),
+	                                                 clone_array(col.vector_offsets.get(), col.get_n_vecs())};
 }
 
 template <typename T>
 inline fastlanes::gpu::codec::host::FFORColumn<T> clone_column(const fastlanes::gpu::codec::host::FFORColumn<T>& col) {
-	return fastlanes::gpu::codec::host::FFORColumn<T> {clone_column(col.bp), clone_array(col.bases.get(), col.get_n_vecs())};
+	return fastlanes::gpu::codec::host::FFORColumn<T> {clone_column(col.bp),
+	                                                   clone_array(col.bases.get(), col.get_n_vecs())};
 }
 
 template <typename T>
-inline fastlanes::gpu::codec::host::CONSTANTColumn<T> clone_column(const fastlanes::gpu::codec::host::CONSTANTColumn<T>& col) {
+inline fastlanes::gpu::codec::host::CONSTANTColumn<T>
+clone_column(const fastlanes::gpu::codec::host::CONSTANTColumn<T>& col) {
 	return col;
 }
 
 template <typename T>
-inline fastlanes::gpu::codec::host::DELTAColumn<T> clone_column(const fastlanes::gpu::codec::host::DELTAColumn<T>& col) {
+inline fastlanes::gpu::codec::host::DELTAColumn<T>
+clone_column(const fastlanes::gpu::codec::host::DELTAColumn<T>& col) {
 	return fastlanes::gpu::codec::host::DELTAColumn<T> {
 	    clone_column(col.ffor),
 	    clone_array(col.rsum_bases.get(), col.get_n_vecs() * fastlanes::gpu::codec::utils::get_n_lanes<T>())};
@@ -615,36 +623,38 @@ inline fastlanes::gpu::codec::host::DELTAColumn<T> clone_column(const fastlanes:
 template <typename T>
 inline fastlanes::gpu::codec::host::FREQColumn<T> clone_column(const fastlanes::gpu::codec::host::FREQColumn<T>& col) {
 	return fastlanes::gpu::codec::host::FREQColumn<T> {col.n_values,
-	                                         col.n_vecs,
-	                                         col.frequent_value,
-	                                         col.n_exceptions,
-	                                         clone_array(col.exceptions_offsets.get(), col.n_vecs),
-	                                         clone_array(col.exceptions.get(), col.n_exceptions),
-	                                         clone_array(col.positions.get(), col.n_exceptions),
-	                                         clone_array(col.counts.get(), col.n_vecs)};
+	                                                   col.n_vecs,
+	                                                   col.frequent_value,
+	                                                   col.n_exceptions,
+	                                                   clone_array(col.exceptions_offsets.get(), col.n_vecs),
+	                                                   clone_array(col.exceptions.get(), col.n_exceptions),
+	                                                   clone_array(col.positions.get(), col.n_exceptions),
+	                                                   clone_array(col.counts.get(), col.n_vecs)};
 }
 
 template <typename T>
-inline fastlanes::gpu::codec::host::SLPATCHColumn<T> clone_column(const fastlanes::gpu::codec::host::SLPATCHColumn<T>& col) {
+inline fastlanes::gpu::codec::host::SLPATCHColumn<T>
+clone_column(const fastlanes::gpu::codec::host::SLPATCHColumn<T>& col) {
 	return fastlanes::gpu::codec::host::SLPATCHColumn<T> {col.n_values,
-	                                            col.n_vecs,
-	                                            clone_column(col.ffor),
-	                                            col.n_exceptions,
-	                                            clone_array(col.exceptions_offsets.get(), col.n_vecs),
-	                                            clone_array(col.exceptions.get(), col.n_exceptions),
-	                                            clone_array(col.positions.get(), col.n_exceptions),
-	                                            clone_array(col.counts.get(), col.n_vecs)};
+	                                                      col.n_vecs,
+	                                                      clone_column(col.ffor),
+	                                                      col.n_exceptions,
+	                                                      clone_array(col.exceptions_offsets.get(), col.n_vecs),
+	                                                      clone_array(col.exceptions.get(), col.n_exceptions),
+	                                                      clone_array(col.positions.get(), col.n_exceptions),
+	                                                      clone_array(col.counts.get(), col.n_vecs)};
 }
 
 template <typename T>
-inline fastlanes::gpu::codec::host::CROSSRLEColumn<T> clone_column(const fastlanes::gpu::codec::host::CROSSRLEColumn<T>& col) {
+inline fastlanes::gpu::codec::host::CROSSRLEColumn<T>
+clone_column(const fastlanes::gpu::codec::host::CROSSRLEColumn<T>& col) {
 	const size_t n_vecs = col.get_n_vecs();
 	return fastlanes::gpu::codec::host::CROSSRLEColumn<T> {col.n_values,
-	                                             col.n_runs,
-	                                             clone_array(col.values.get(), col.n_runs),
-	                                             clone_array(col.lengths.get(), col.n_runs),
-	                                             clone_array(col.offsets.get(), n_vecs + 1),
-	                                             clone_array(col.run_positions.get(), col.n_runs)};
+	                                                       col.n_runs,
+	                                                       clone_array(col.values.get(), col.n_runs),
+	                                                       clone_array(col.lengths.get(), col.n_runs),
+	                                                       clone_array(col.offsets.get(), n_vecs + 1),
+	                                                       clone_array(col.run_positions.get(), col.n_runs)};
 }
 
 template <typename T, typename IndexT>
@@ -669,7 +679,8 @@ clone_column(const fastlanes::gpu::codec::host::DICTSLPATCHColumn<T, IndexT>& co
 }
 
 template <typename T, typename IndexT>
-inline fastlanes::gpu::codec::host::RLEColumn<T, IndexT> clone_column(const fastlanes::gpu::codec::host::RLEColumn<T, IndexT>& col) {
+inline fastlanes::gpu::codec::host::RLEColumn<T, IndexT>
+clone_column(const fastlanes::gpu::codec::host::RLEColumn<T, IndexT>& col) {
 	return fastlanes::gpu::codec::host::RLEColumn<T, IndexT> {
 	    col.n_values,
 	    col.n_vecs,

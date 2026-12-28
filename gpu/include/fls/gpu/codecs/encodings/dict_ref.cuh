@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/encodings/dict_ref.cuh
+// gpu/include/fls/gpu/codecs/encodings/dict_ref.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_COMPRESSION_COLUMNS_DICT_REF_CUH
 #define FLS_GPU_COMPRESSION_COLUMNS_DICT_REF_CUH
@@ -16,8 +16,8 @@ struct DICTREFColumn {
 	using KEY_T   = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	using INDEX_T = IndexT;
 
-	size_t   n_values;
-	uint32_t index_column_index;
+	size_t           n_values;
+	uint32_t         index_column_index;
 	HostArray<KEY_T> keys;
 	size_t           key_count;
 

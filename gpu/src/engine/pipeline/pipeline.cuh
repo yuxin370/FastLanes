@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/pipeline/pipeline.cuh
+// gpu/src/engine/pipeline/pipeline.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_RUNTIME_PIPELINE_CUH
 #define ENGINE_RUNTIME_PIPELINE_CUH
@@ -28,9 +28,9 @@ inline std::vector<size_t> select_rowgroups_for_prefetch(const TableExecutionReq
                                                          RowgroupPredicate&            should_process) {
 	std::vector<size_t> rowgroups;
 	const auto          append_if_selected = [&](const size_t rowgroup_index) {
-		if (should_process(rowgroup_index)) {
-			rowgroups.push_back(rowgroup_index);
-		}
+        if (should_process(rowgroup_index)) {
+            rowgroups.push_back(rowgroup_index);
+        }
 	};
 
 	if (!request.rowgroup_schedule.empty()) {
@@ -79,10 +79,10 @@ inline PreparedTableResources prepare_table_resources(const std::filesystem::pat
 
 	PreparedTableResources resources {};
 	const auto             reader_open_start = std::chrono::steady_clock::now();
-	resources.shared_rdr         = std::make_shared<fastlanes::gpu::format::FlsReader>(fls_path, request.load_column_names);
+	resources.shared_rdr = std::make_shared<fastlanes::gpu::format::FlsReader>(fls_path, request.load_column_names);
 	fastlanes::gpu::format::FlsReader& rdr = *resources.shared_rdr;
-	resources.n_rowgroups        = rdr.rowgroup_count();
-	const auto reader_open_end   = std::chrono::steady_clock::now();
+	resources.n_rowgroups                  = rdr.rowgroup_count();
+	const auto reader_open_end             = std::chrono::steady_clock::now();
 	observer.on_reader_open(std::chrono::duration<double, std::milli>(reader_open_end - reader_open_start).count());
 	detail::check_rowgroup_index(resources.n_rowgroups, request.rowgroup);
 	detail::check_rowgroup_schedule(resources.n_rowgroups, request.rowgroup_schedule);
@@ -200,8 +200,8 @@ inline TableData execute_prepared_table_pipeline(PreparedTableResources&        
 	detail::check_rowgroup_index(resources.n_rowgroups, request.rowgroup);
 	detail::check_rowgroup_schedule(resources.n_rowgroups, request.rowgroup_schedule);
 
-	fastlanes::gpu::format::FlsReader& rdr         = *resources.shared_rdr;
-	constexpr bool collect_logical_bytes = !std::is_same_v<std::decay_t<Observer>, NoopTableExecutionObserver>;
+	fastlanes::gpu::format::FlsReader& rdr = *resources.shared_rdr;
+	constexpr bool collect_logical_bytes   = !std::is_same_v<std::decay_t<Observer>, NoopTableExecutionObserver>;
 	if constexpr (collect_logical_bytes) {
 		if (resources.table_descriptor == nullptr) {
 			resources.table_descriptor = rdr.table_descriptor();

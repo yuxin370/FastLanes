@@ -6,10 +6,10 @@
 #ifndef ALP_ENCODER_HPP
 #define ALP_ENCODER_HPP
 
-#include "fls/api/api.hpp"
 #include "alp/common.hpp"
 #include "alp/config.hpp"
 #include "alp/state.hpp"
+#include "fls/api/api.hpp"
 #include <list>
 #include <map>
 #include <vector>
@@ -68,11 +68,11 @@ struct encoder {
 	                            const uint8_t* null_map);
 
 	static FLS_API void encode(const PT*      input_vector,
-	                   PT*            exceptions,
-	                   uint16_t*      exceptions_positions,
-	                   ST*            encoded_integers,
-	                   state<PT>&     stt,
-	                   const uint8_t* null_map);
+	                           PT*            exceptions,
+	                           uint16_t*      exceptions_positions,
+	                           ST*            encoded_integers,
+	                           state<PT>&     stt,
+	                           const uint8_t* null_map);
 
 	static FLS_API void init(const PT* rowgroup_data_p, uint64_t rowgroup_size, PT* sample_arr, state<PT>& stt);
 };

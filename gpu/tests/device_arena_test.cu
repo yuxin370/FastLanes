@@ -1,12 +1,16 @@
+// ────────────────────────────────────────────────────────
+// |                      FastLanes                       |
+// ────────────────────────────────────────────────────────
+// gpu/tests/device_arena_test.cu
+// ────────────────────────────────────────────────────────
 #include "cuda/memory/device_arena.cuh"
-
 #include <array>
 #include <cstddef>
 #include <gtest/gtest.h>
 
 TEST(DeviceArenaBackingRegions, KeepsTouchingHalfOpenRangesSeparate) {
 	alignas(256) std::array<std::byte, 64> backing {};
-	fastlanes::gpu::memory::DeviceArena arena(nullptr);
+	fastlanes::gpu::memory::DeviceArena    arena(nullptr);
 
 	arena.register_backing(backing.data(), 32U);
 	arena.register_backing(backing.data() + 32U, 32U);
@@ -19,7 +23,7 @@ TEST(DeviceArenaBackingRegions, KeepsTouchingHalfOpenRangesSeparate) {
 
 TEST(DeviceArenaBackingRegions, StillCoalescesTrueOverlap) {
 	alignas(256) std::array<std::byte, 64> backing {};
-	fastlanes::gpu::memory::DeviceArena arena(nullptr);
+	fastlanes::gpu::memory::DeviceArena    arena(nullptr);
 
 	arena.register_backing(backing.data(), 48U);
 	arena.register_backing(backing.data() + 32U, 32U);

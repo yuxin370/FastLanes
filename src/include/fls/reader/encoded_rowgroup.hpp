@@ -1,3 +1,8 @@
+// ────────────────────────────────────────────────────────
+// |                      FastLanes                       |
+// ────────────────────────────────────────────────────────
+// src/include/fls/reader/encoded_rowgroup.hpp
+// ────────────────────────────────────────────────────────
 #ifndef FLS_READER_ENCODED_ROWGROUP_HPP
 #define FLS_READER_ENCODED_ROWGROUP_HPP
 

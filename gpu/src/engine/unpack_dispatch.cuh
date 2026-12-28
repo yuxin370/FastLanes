@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/unpack_dispatch.cuh
+// gpu/src/engine/unpack_dispatch.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_ENGINE_UNPACK_DISPATCH_CUH
 #define FLS_GPU_ENGINE_UNPACK_DISPATCH_CUH
@@ -51,9 +51,11 @@ template <typename Fn>
 decltype(auto) with_delta_decoder(const ExecutionConfig& cfg, Fn&& fn) {
 	switch (fastlanes::gpu::execution::resolve_delta_decoder(cfg.delta_decoder)) {
 	case fastlanes::gpu::execution::DeltaDecoder::Stateful:
-		return fn(std::integral_constant<fastlanes::gpu::execution::DeltaDecoder, fastlanes::gpu::execution::DeltaDecoder::Stateful> {});
+		return fn(std::integral_constant<fastlanes::gpu::execution::DeltaDecoder,
+		                                 fastlanes::gpu::execution::DeltaDecoder::Stateful> {});
 	case fastlanes::gpu::execution::DeltaDecoder::Register:
-		return fn(std::integral_constant<fastlanes::gpu::execution::DeltaDecoder, fastlanes::gpu::execution::DeltaDecoder::Register> {});
+		return fn(std::integral_constant<fastlanes::gpu::execution::DeltaDecoder,
+		                                 fastlanes::gpu::execution::DeltaDecoder::Register> {});
 	case fastlanes::gpu::execution::DeltaDecoder::Auto:
 		break;
 	default:

@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/config.cuh
+// gpu/src/engine/config.cuh
 // ────────────────────────────────────────────────────────
 // Dispatch-layer knobs: launch strategy, unpack tile sizes, FREQ-patcher
 // mode. Kept in its own header so consumers that only need the config
@@ -46,13 +46,13 @@ constexpr bool delta_uses_register(const DeltaDecoder decoder) {
 inline constexpr float kFreqHybridBranchlessThreshold = 6.0f;
 
 struct ExecutionConfig {
-	unsigned       unpack_n_vectors          = 1;
-	unsigned       unpack_n_values           = 1;
-	LaunchStrategy launch_strategy           = LaunchStrategy::MixedDispatch;
-	bool           write_out                 = true;
-	DeltaDecoder   delta_decoder             = DeltaDecoder::Auto;
-	FreqPatcher    freq_patcher              = FreqPatcher::Stateful;
-	float          freq_branchless_threshold = kFreqHybridBranchlessThreshold;
+	unsigned              unpack_n_vectors          = 1;
+	unsigned              unpack_n_values           = 1;
+	LaunchStrategy        launch_strategy           = LaunchStrategy::MixedDispatch;
+	bool                  write_out                 = true;
+	DeltaDecoder          delta_decoder             = DeltaDecoder::Auto;
+	FreqPatcher           freq_patcher              = FreqPatcher::Stateful;
+	float                 freq_branchless_threshold = kFreqHybridBranchlessThreshold;
 	constexpr DecodeChunk chunk() const {
 		return DecodeChunk {unpack_n_vectors, unpack_n_values};
 	}

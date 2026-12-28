@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/operators/rowgroup.cuh
+// gpu/src/engine/operators/rowgroup.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_EXECUTION_ROWGROUP_CUH
 #define ENGINE_EXECUTION_ROWGROUP_CUH
@@ -16,8 +16,10 @@ namespace fastlanes::gpu::execution {
 
 void free_rowgroup(Rowgroup& rowgroup);
 
-RowgroupData decompress_rowgroup(std::vector<fastlanes::gpu::expression::Expression>& expressions, const ExecutionConfig& cfg = {});
-RowgroupData decompress_rowgroup(const std::vector<fastlanes::gpu::expression::Expression>& expressions, const ExecutionConfig& cfg = {});
+RowgroupData decompress_rowgroup(std::vector<fastlanes::gpu::expression::Expression>& expressions,
+                                 const ExecutionConfig&                               cfg = {});
+RowgroupData decompress_rowgroup(const std::vector<fastlanes::gpu::expression::Expression>& expressions,
+                                 const ExecutionConfig&                                     cfg = {});
 
 } // namespace fastlanes::gpu::execution
 

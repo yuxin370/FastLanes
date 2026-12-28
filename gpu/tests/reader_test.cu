@@ -22,14 +22,14 @@
 #include "fls/expression/data_type.hpp"
 #include "fls/expression/rpn.hpp"
 #include "fls/footer/segment_descriptor.hpp"
+#include "fls/gpu/errors.hpp"
+#include "fls/gpu/reader.hpp"
 #include "fls/io/file.hpp"
 #include "fls/reader/table_reader.hpp"
 #include "fls/table/memory_table.hpp"
 #include "fls/table/rowgroup.hpp"
 #include "format/reader.cuh"
 #include "format/rowgroup_io.cuh"
-#include "fls/gpu/errors.hpp"
-#include "fls/gpu/reader.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -57,9 +57,9 @@ namespace {
 bool cuda_available_for_reader_tests();
 
 TEST(CompactSegment, RangeIsCheckedBeforeIndexing) {
-	fastlanes::EncodedRowgroup rowgroup;
-	fastlanes::EncodedColumn   direct_column;
-	fastlanes::gpu::format::ZeroCopyColumn          column;
+	fastlanes::EncodedRowgroup             rowgroup;
+	fastlanes::EncodedColumn               direct_column;
+	fastlanes::gpu::format::ZeroCopyColumn column;
 	column.encoded_rowgroup = &rowgroup;
 	column.encoded_column   = &direct_column;
 
@@ -105,7 +105,8 @@ TEST(DevicePool, CachedAllocationsStayOnTheirDevice) {
 
 TEST(GPUArray, RejectsOverflow) {
 	EXPECT_THROW((fastlanes::gpu::GPUArray<uint64_t>(std::numeric_limits<size_t>::max())), std::overflow_error);
-	EXPECT_THROW((fastlanes::gpu::GPUArray<uint64_t>(1, std::numeric_limits<size_t>::max(), nullptr)), std::overflow_error);
+	EXPECT_THROW((fastlanes::gpu::GPUArray<uint64_t>(1, std::numeric_limits<size_t>::max(), nullptr)),
+	             std::overflow_error);
 }
 
 TEST(DevicePool, GPUArrayReleasesFailedCopy) {
@@ -113,7 +114,8 @@ TEST(DevicePool, GPUArrayReleasesFailedCopy) {
 		GTEST_SKIP() << "CUDA device not available for failed-copy cleanup test.";
 	}
 	const size_t before = fastlanes::gpu::memory::device_pool_stats().in_use_bytes;
-	EXPECT_THROW((fastlanes::gpu::GPUArray<uint8_t>(1, static_cast<const uint8_t*>(nullptr))), fastlanes::gpu::memory::CudaError);
+	EXPECT_THROW((fastlanes::gpu::GPUArray<uint8_t>(1, static_cast<const uint8_t*>(nullptr))),
+	             fastlanes::gpu::memory::CudaError);
 	EXPECT_EQ(fastlanes::gpu::memory::device_pool_stats().in_use_bytes, before);
 }
 
@@ -122,8 +124,8 @@ TEST(PinnedHostPool, ReusesBestFitAndBoundsReleasedMemory) {
 		GTEST_SKIP() << "CUDA device not available for pinned-host pool test.";
 	}
 	fastlanes::gpu::memory::PinnedHostPool pool(/*cache_limit_bytes=*/8192, /*max_reuse_slack_bytes=*/4096);
-	void* const                 first  = pool.alloc(4096);
-	void* const                 second = pool.alloc(4096);
+	void* const                            first  = pool.alloc(4096);
+	void* const                            second = pool.alloc(4096);
 	ASSERT_NE(first, nullptr);
 	ASSERT_NE(second, nullptr);
 	EXPECT_NE(first, second);
@@ -163,9 +165,9 @@ TEST(DevicePool, CallerOwnedPinnedUploadUsesTrackedStreamWithoutRestaging) {
 	if (!cuda_available_for_reader_tests()) {
 		GTEST_SKIP() << "CUDA device not available for caller-owned pinned upload test.";
 	}
-	auto& pool = fastlanes::gpu::memory::DevicePool::instance();
+	auto&                              pool = fastlanes::gpu::memory::DevicePool::instance();
 	fastlanes::gpu::memory::CudaStream stream(cudaStreamNonBlocking);
-	auto* const host = static_cast<uint32_t*>(pool.alloc_pinned(sizeof(uint32_t)));
+	auto* const                        host = static_cast<uint32_t*>(pool.alloc_pinned(sizeof(uint32_t)));
 	auto* const device = static_cast<uint32_t*>(fastlanes::gpu::memory::device_malloc(sizeof(uint32_t)));
 	ASSERT_NE(host, nullptr);
 	ASSERT_NE(device, nullptr);
@@ -224,9 +226,9 @@ std::filesystem::path reader_fixture_root(const std::string& label) {
 		}
 	};
 	static Directories directories;
-	const auto* test = ::testing::UnitTest::GetInstance()->current_test_info();
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const auto root = std::filesystem::temp_directory_path() /
+	const auto*        test   = ::testing::UnitTest::GetInstance()->current_test_info();
+	const auto         suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+	const auto         root   = std::filesystem::temp_directory_path() /
 	                  (std::string("fls_gpu_reader_") + test->name() + "_" + label + "_" + std::to_string(suffix));
 	directories.paths.push_back(root);
 	return root;
@@ -332,8 +334,7 @@ size_t get_n_values(const fastlanes::gpu::format::HostColumnVariant& host) {
 TEST(SparseReadCoalescer, CanonicalizesRangesAndHonorsExactCap) {
 	fastlanes::gpu::format::SparseReadBoundedCoalesceOptions options;
 	const auto result = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
-	    {{7U, 3U, 100U, {{30U, 10U}, {0U, 0U}, {5U, 10U}, {0U, 10U}, {15U, 5U}}}},
-	    options);
+	    {{7U, 3U, 100U, {{30U, 10U}, {0U, 0U}, {5U, 10U}, {0U, 10U}, {15U, 5U}}}}, options);
 	ASSERT_EQ(result.rowgroups.size(), 1U);
 	const auto& rowgroup = result.rowgroups.front();
 	ASSERT_EQ(rowgroup.exact_ranges.size(), 2U);
@@ -351,8 +352,8 @@ TEST(SparseReadCoalescer, CanonicalizesRangesAndHonorsExactCap) {
 TEST(SparseReadCoalescer, CapBoundaryStableTieAndShardBudgetAreDeterministic) {
 	fastlanes::gpu::format::SparseReadBoundedCoalesceOptions boundary_options;
 	boundary_options.whole_run_amplification_ppm = 1'100'000U;
-	const auto exact_hit = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
-	    {{0U, 0U, 110U, {{0U, 50U}, {60U, 50U}}}}, boundary_options);
+	const auto exact_hit                         = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
+        {{0U, 0U, 110U, {{0U, 50U}, {60U, 50U}}}}, boundary_options);
 	EXPECT_EQ(exact_hit.physical_storage_bytes, 110U);
 	EXPECT_EQ(exact_hit.physical_run_count, 1U);
 	EXPECT_EQ(exact_hit.merged_gap_bytes, 10U);
@@ -365,10 +366,8 @@ TEST(SparseReadCoalescer, CapBoundaryStableTieAndShardBudgetAreDeterministic) {
 	tie_options.whole_run_amplification_ppm    = 1'010'000U;
 	tie_options.per_shard_amplification_ppm    = 1'100'000U;
 	tie_options.per_rowgroup_amplification_ppm = 1'100'000U;
-	const auto tied = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
-	    {{2U, 0U, 102U, {{0U, 50U}, {52U, 50U}}},
-	     {1U, 9U, 102U, {{0U, 50U}, {52U, 50U}}}},
-	    tie_options);
+	const auto tied                            = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
+        {{2U, 0U, 102U, {{0U, 50U}, {52U, 50U}}}, {1U, 9U, 102U, {{0U, 50U}, {52U, 50U}}}}, tie_options);
 	ASSERT_EQ(tied.rowgroups.size(), 2U);
 	EXPECT_EQ(tied.rowgroups[0].physical_ranges.size(), 2U);
 	EXPECT_EQ(tied.rowgroups[1].physical_ranges.size(), 1U);
@@ -378,10 +377,8 @@ TEST(SparseReadCoalescer, CapBoundaryStableTieAndShardBudgetAreDeterministic) {
 	shard_options.whole_run_amplification_ppm    = 1'100'000U;
 	shard_options.per_shard_amplification_ppm    = 1'050'000U;
 	shard_options.per_rowgroup_amplification_ppm = 1'100'000U;
-	const auto shard_limited = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
-	    {{4U, 0U, 110U, {{0U, 50U}, {60U, 50U}}},
-	     {4U, 1U, 110U, {{0U, 50U}, {60U, 50U}}}},
-	    shard_options);
+	const auto shard_limited                     = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
+        {{4U, 0U, 110U, {{0U, 50U}, {60U, 50U}}}, {4U, 1U, 110U, {{0U, 50U}, {60U, 50U}}}}, shard_options);
 	EXPECT_EQ(shard_limited.merged_gap_bytes, 10U);
 	EXPECT_EQ(shard_limited.rowgroups[0].physical_ranges.size(), 1U);
 	EXPECT_EQ(shard_limited.rowgroups[1].physical_ranges.size(), 2U);
@@ -390,10 +387,8 @@ TEST(SparseReadCoalescer, CapBoundaryStableTieAndShardBudgetAreDeterministic) {
 	rowgroup_options.whole_run_amplification_ppm    = 1'100'000U;
 	rowgroup_options.per_shard_amplification_ppm    = 1'100'000U;
 	rowgroup_options.per_rowgroup_amplification_ppm = 1'050'000U;
-	const auto rowgroup_limited = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
-	    {{4U, 0U, 110U, {{0U, 50U}, {60U, 50U}}},
-	     {4U, 1U, 110U, {{0U, 50U}, {60U, 50U}}}},
-	    rowgroup_options);
+	const auto rowgroup_limited                     = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
+        {{4U, 0U, 110U, {{0U, 50U}, {60U, 50U}}}, {4U, 1U, 110U, {{0U, 50U}, {60U, 50U}}}}, rowgroup_options);
 	EXPECT_EQ(rowgroup_limited.merged_gap_bytes, 0U);
 	EXPECT_EQ(rowgroup_limited.physical_run_count, 4U);
 }
@@ -402,49 +397,45 @@ TEST(SparseReadCoalescer, MaxRunOverflowAndOutOfBoundsAreChecked) {
 	fastlanes::gpu::format::SparseReadBoundedCoalesceOptions options;
 	options.whole_run_amplification_ppm = 1'100'000U;
 	options.max_physical_run_bytes      = 20U;
-	const auto limited = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
-	    {{0U, 0U, 21U, {{0U, 10U}, {11U, 10U}}}}, options);
+	const auto limited =
+	    fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded({{0U, 0U, 21U, {{0U, 10U}, {11U, 10U}}}}, options);
 	EXPECT_EQ(limited.physical_run_count, 2U);
 	EXPECT_EQ(limited.max_run_rejected_gap_count, 1U);
-	EXPECT_THROW((void)fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
-	                 {{0U,
-	                   0U,
-	                   std::numeric_limits<size_t>::max(),
-	                   {{std::numeric_limits<size_t>::max() - 2U, 4U}}}},
-	                 options),
-	             std::out_of_range);
-	EXPECT_THROW((void)fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
-	                 {{0U, 0U, 10U, {{9U, 2U}}}}, options),
-	             std::out_of_range);
+	EXPECT_THROW(
+	    (void)fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
+	        {{0U, 0U, std::numeric_limits<size_t>::max(), {{std::numeric_limits<size_t>::max() - 2U, 4U}}}}, options),
+	    std::out_of_range);
+	EXPECT_THROW(
+	    (void)fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded({{0U, 0U, 10U, {{9U, 2U}}}}, options),
+	    std::out_of_range);
 	EXPECT_THROW((void)fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
 	                 {{0U, 0U, std::numeric_limits<size_t>::max(), {{0U, 1U}}},
 	                  {1U, 0U, std::numeric_limits<size_t>::max(), {{0U, 1U}}}},
 	                 options),
 	             std::overflow_error);
 	options.whole_run_amplification_ppm = 1'100'001U;
-	EXPECT_THROW((void)fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded({}, options),
-	             std::invalid_argument);
+	EXPECT_THROW((void)fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded({}, options), std::invalid_argument);
 }
 
 TEST(SparseReadCoalescer, PropertyPreservesExactCoverageWithoutDuplicatePhysicalBytes) {
 	for (size_t fixture = 0U; fixture < 24U; ++fixture) {
 		std::vector<fastlanes::gpu::format::SparseReadRange> exact;
-		size_t cursor = fixture % 5U;
+		size_t                                               cursor = fixture % 5U;
 		for (size_t index = 0U; index < 8U; ++index) {
 			const size_t size = 7U + (fixture * 3U + index * 5U) % 19U;
 			exact.push_back({cursor, size});
 			cursor += size + 1U + (fixture * 11U + index * 7U) % 13U;
 		}
 		const size_t full_bytes = cursor + 17U;
-		const size_t exact_bytes = std::accumulate(
-		    exact.begin(), exact.end(), size_t {0U}, [](const size_t total, const auto& range) {
+		const size_t exact_bytes =
+		    std::accumulate(exact.begin(), exact.end(), size_t {0U}, [](const size_t total, const auto& range) {
 			    return total + range.size;
 		    });
 		for (const uint32_t cap_ppm : {1'000'000U, 1'020'000U, 1'050'000U, 1'100'000U}) {
 			fastlanes::gpu::format::SparseReadBoundedCoalesceOptions options;
 			options.whole_run_amplification_ppm = cap_ppm;
-			const auto result = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
-			    {{3U, fixture, full_bytes, exact}}, options);
+			const auto result                   = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
+                {{3U, fixture, full_bytes, exact}}, options);
 			ASSERT_EQ(result.rowgroups.size(), 1U);
 			const auto& rowgroup = result.rowgroups.front();
 			EXPECT_EQ(rowgroup.exact_storage_bytes, exact_bytes);
@@ -452,16 +443,12 @@ TEST(SparseReadCoalescer, PropertyPreservesExactCoverageWithoutDuplicatePhysical
 			          std::accumulate(rowgroup.physical_ranges.begin(),
 			                          rowgroup.physical_ranges.end(),
 			                          size_t {0U},
-			                          [](const size_t total, const auto& range) {
-				                          return total + range.size;
-			                          }));
+			                          [](const size_t total, const auto& range) { return total + range.size; }));
 			EXPECT_EQ(rowgroup.merged_gap_bytes,
 			          std::accumulate(rowgroup.merged_holes.begin(),
 			                          rowgroup.merged_holes.end(),
 			                          size_t {0U},
-			                          [](const size_t total, const auto& range) {
-				                          return total + range.size;
-			                          }));
+			                          [](const size_t total, const auto& range) { return total + range.size; }));
 			EXPECT_LE(rowgroup.physical_storage_bytes,
 			          static_cast<size_t>(static_cast<unsigned __int128>(exact_bytes) * cap_ppm /
 			                              fastlanes::gpu::format::kSparseReadAmplificationScale));
@@ -474,7 +461,7 @@ TEST(SparseReadCoalescer, PropertyPreservesExactCoverageWithoutDuplicatePhysical
 				size_t covering_runs = 0U;
 				for (const auto& physical : rowgroup.physical_ranges) {
 					covering_runs += physical.offset <= source.offset &&
-					                 physical.offset + physical.size >= source.offset + source.size
+					                         physical.offset + physical.size >= source.offset + source.size
 					                     ? 1U
 					                     : 0U;
 				}
@@ -491,13 +478,12 @@ TEST(SparseReadCoalescer, GreedyGapOrderIsOptimalUnderByteOnlyBudget) {
 		fastlanes::gpu::format::SparseReadBoundedCoalesceOptions options;
 		options.whole_run_amplification_ppm =
 		    fastlanes::gpu::format::kSparseReadAmplificationScale + static_cast<uint32_t>(budget * 10'000U);
-		const auto result = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
-		    {{0U, 0U, 107U, exact}}, options);
+		const auto result =
+		    fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded({{0U, 0U, 107U, exact}}, options);
 		size_t brute_force_best = 0U;
 		for (size_t mask = 0U; mask < 8U; ++mask) {
-			const size_t bytes = ((mask & 1U) != 0U ? 1U : 0U) +
-			                     ((mask & 2U) != 0U ? 2U : 0U) +
-			                     ((mask & 4U) != 0U ? 4U : 0U);
+			const size_t bytes =
+			    ((mask & 1U) != 0U ? 1U : 0U) + ((mask & 2U) != 0U ? 2U : 0U) + ((mask & 4U) != 0U ? 4U : 0U);
 			if (bytes <= budget) {
 				brute_force_best = std::max(brute_force_best, static_cast<size_t>(std::popcount(mask)));
 			}
@@ -508,11 +494,10 @@ TEST(SparseReadCoalescer, GreedyGapOrderIsOptimalUnderByteOnlyBudget) {
 		const auto& rowgroup = result.rowgroups.front();
 		for (const auto& source : exact) {
 			const size_t source_end = source.offset + source.size;
-			EXPECT_TRUE(std::any_of(rowgroup.physical_ranges.begin(), rowgroup.physical_ranges.end(),
-			                        [&](const auto& physical) {
-				                        return physical.offset <= source.offset &&
-				                               physical.offset + physical.size >= source_end;
-			                        }));
+			EXPECT_TRUE(std::any_of(
+			    rowgroup.physical_ranges.begin(), rowgroup.physical_ranges.end(), [&](const auto& physical) {
+				    return physical.offset <= source.offset && physical.offset + physical.size >= source_end;
+			    }));
 		}
 	}
 }
@@ -542,7 +527,7 @@ TEST(Reader, BatchedMetadataReadsPreserveDestinationsAndReportEof) {
 }
 
 TEST(Reader, SparseVectorReadUsesPhysicalSegmentRangesAndReportsFallback) {
-	const auto              fls_path = make_sparse_vector_read_fixture();
+	const auto                        fls_path = make_sparse_vector_read_fixture();
 	fastlanes::gpu::format::FlsReader reader(fls_path);
 	ASSERT_EQ(reader.rowgroup_count(), 1U);
 	std::string capability_reason;
@@ -551,16 +536,16 @@ TEST(Reader, SparseVectorReadUsesPhysicalSegmentRangesAndReportsFallback) {
 	fastlanes::gpu::format::ZeroCopyReadTiming sparse_timing {};
 	auto sparse = reader.read_rowgroup_zero_copy_selected_vectors(0, {1U, 6U}, &sparse_timing);
 	fastlanes::gpu::format::ZeroCopyReadTiming full_timing {};
-	auto                             full             = reader.read_rowgroup_zero_copy(0, &full_timing);
-	const auto                       external_bytes   = reader.rowgroup_storage_bytes(0);
-	auto                             external_backing = std::make_shared<std::vector<std::byte>>(external_bytes);
+	auto                                       full           = reader.read_rowgroup_zero_copy(0, &full_timing);
+	const auto                                 external_bytes = reader.rowgroup_storage_bytes(0);
+	auto external_backing = std::make_shared<std::vector<std::byte>>(external_bytes);
 	fastlanes::gpu::format::ZeroCopyReadTiming external_timing {};
-	auto external = reader.read_rowgroup_zero_copy_into(0,
-	                                                   std::static_pointer_cast<void>(external_backing),
-	                                                   external_backing->data(),
-	                                                   external_backing->size(),
-	                                                   /*backing_is_pinned=*/true,
-	                                                   &external_timing);
+	auto                                       external = reader.read_rowgroup_zero_copy_into(0,
+                                                        std::static_pointer_cast<void>(external_backing),
+                                                        external_backing->data(),
+                                                        external_backing->size(),
+                                                        /*backing_is_pinned=*/true,
+                                                        &external_timing);
 	EXPECT_TRUE(external.backing_is_pinned);
 	EXPECT_TRUE(external_timing.used_pinned_backing);
 	EXPECT_EQ(external_timing.storage_bytes, full_timing.storage_bytes);
@@ -589,9 +574,9 @@ TEST(Reader, SparseVectorReadUsesPhysicalSegmentRangesAndReportsFallback) {
 	ASSERT_NE(segments, nullptr);
 	ASSERT_GT(segments->size(), 0U);
 	for (flatbuffers::uoffset_t segment_index = 0; segment_index < segments->size(); ++segment_index) {
-		const auto* descriptor = segments->Get(segment_index);
-		auto sparse_segment = fastlanes::make_segment_view(sparse.backing_span, *descriptor);
-		auto full_segment   = fastlanes::make_segment_view(full.backing_span, *descriptor);
+		const auto* descriptor     = segments->Get(segment_index);
+		auto        sparse_segment = fastlanes::make_segment_view(sparse.backing_span, *descriptor);
+		auto        full_segment   = fastlanes::make_segment_view(full.backing_span, *descriptor);
 		for (const uint32_t vector : {1U, 6U}) {
 			sparse_segment.PointTo(vector);
 			full_segment.PointTo(vector);
@@ -601,8 +586,8 @@ TEST(Reader, SparseVectorReadUsesPhysicalSegmentRangesAndReportsFallback) {
 	}
 
 	fastlanes::gpu::format::ZeroCopyReadTiming fallback_timing {};
-	auto fallback = reader.read_rowgroup_zero_copy_selected_vectors(
-	    0, {0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U}, &fallback_timing);
+	auto                                       fallback =
+	    reader.read_rowgroup_zero_copy_selected_vectors(0, {0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U}, &fallback_timing);
 	(void)fallback;
 	EXPECT_TRUE(fallback_timing.sparse_read_supported);
 	EXPECT_FALSE(fallback_timing.used_sparse_read);
@@ -612,9 +597,9 @@ TEST(Reader, SparseVectorReadUsesPhysicalSegmentRangesAndReportsFallback) {
 }
 
 TEST(Reader, RowgroupOnlyModeSkipsSparseIndexAndPreservesFullReads) {
-	const auto fls_path = make_sparse_vector_read_fixture();
+	const auto                               fls_path = make_sparse_vector_read_fixture();
 	fastlanes::gpu::format::FlsReaderOptions options;
-	options.load_column_names                 = false;
+	options.load_column_names                  = false;
 	options.enable_sparse_vector_reads         = false;
 	options.build_shared_zero_copy_schema_plan = false;
 	fastlanes::gpu::format::FlsReader reader(fls_path, options);
@@ -626,7 +611,7 @@ TEST(Reader, RowgroupOnlyModeSkipsSparseIndexAndPreservesFullReads) {
 	EXPECT_THROW((void)reader.compile_sparse_vector_read_plan(0U, {1U}), std::runtime_error);
 
 	fastlanes::gpu::format::ZeroCopyReadTiming timing {};
-	auto zero_copy = reader.read_rowgroup_zero_copy(0U, &timing);
+	auto                                       zero_copy = reader.read_rowgroup_zero_copy(0U, &timing);
 	EXPECT_EQ(timing.pread_count, 1U);
 	EXPECT_EQ(timing.storage_bytes, reader.rowgroup_storage_bytes(0U));
 	auto rowgroup = reader.materialize_zero_copy_rowgroup(std::move(zero_copy));
@@ -635,9 +620,9 @@ TEST(Reader, RowgroupOnlyModeSkipsSparseIndexAndPreservesFullReads) {
 }
 
 TEST(Reader, CompiledSparseVectorReadPlanMatchesSourceReadsAndIsReaderBound) {
-	const auto fls_path = make_sparse_vector_read_fixture();
+	const auto                        fls_path = make_sparse_vector_read_fixture();
 	fastlanes::gpu::format::FlsReader reader(fls_path);
-	const auto plan = reader.compile_sparse_vector_read_plan(0, {6U, 1U, 6U});
+	const auto                        plan = reader.compile_sparse_vector_read_plan(0, {6U, 1U, 6U});
 	EXPECT_FALSE(plan.empty());
 	EXPECT_EQ(plan.rowgroup_index(), 0U);
 	EXPECT_EQ(plan.selected_vector_count(), 2U);
@@ -652,9 +637,7 @@ TEST(Reader, CompiledSparseVectorReadPlanMatchesSourceReadsAndIsReaderBound) {
 	fastlanes::gpu::format::ZeroCopyReadTiming reference_timing {};
 	auto reference = reader.read_rowgroup_zero_copy_selected_vectors(0, {1U, 6U}, &reference_timing);
 	ASSERT_EQ(compiled.backing_span.size(), reference.backing_span.size());
-	EXPECT_EQ(std::memcmp(compiled.backing_span.data(),
-	                      reference.backing_span.data(),
-	                      compiled.backing_span.size()),
+	EXPECT_EQ(std::memcmp(compiled.backing_span.data(), reference.backing_span.data(), compiled.backing_span.size()),
 	          0);
 	EXPECT_EQ(compiled_timing.storage_bytes, plan.storage_bytes());
 	EXPECT_EQ(compiled_timing.storage_bytes, reference_timing.storage_bytes);
@@ -666,17 +649,17 @@ TEST(Reader, CompiledSparseVectorReadPlanMatchesSourceReadsAndIsReaderBound) {
 }
 
 TEST(Reader, DirectCompactSparseReadPreservesSelectedSegments) {
-	const auto                  fls_path = make_sparse_vector_bundle_fixture();
-	fastlanes::gpu::format::FlsReader     reader(fls_path);
-	const std::vector<uint32_t> selected {1U, 3U, 4U, 6U};
-	const auto                  exact  = reader.compile_sparse_vector_read_plan(0U, selected);
-	const auto                  ranges = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
+	const auto                        fls_path = make_sparse_vector_bundle_fixture();
+	fastlanes::gpu::format::FlsReader reader(fls_path);
+	const std::vector<uint32_t>       selected {1U, 3U, 4U, 6U};
+	const auto                        exact  = reader.compile_sparse_vector_read_plan(0U, selected);
+	const auto                        ranges = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
         {{0U, 0U, exact.full_storage_bytes(), exact.exact_source_ranges()}}, {});
 	const auto plan = exact.with_bounded_coalescing(
 	    ranges.rowgroups.front(), fastlanes::gpu::format::SparseVectorReadPlan::SubmissionBackend::kIoUring, 8U);
 	std::vector<fastlanes::gpu::format::ZeroCopyReadTiming> timings;
-	auto                    compact  = reader.read_rowgroups_zero_copy_compact({&plan, &plan}, timings);
-	const auto              original = reader.read_rowgroup_zero_copy(0U);
+	auto                              compact  = reader.read_rowgroups_zero_copy_compact({&plan, &plan}, timings);
+	const auto                        original = reader.read_rowgroup_zero_copy(0U);
 	fastlanes::gpu::format::FlsReader other_reader(fls_path);
 	std::vector<fastlanes::gpu::format::ZeroCopyReadTiming> rejected_timings;
 	EXPECT_THROW(other_reader.read_rowgroups_zero_copy_compact({&plan}, rejected_timings), std::invalid_argument);
@@ -692,7 +675,7 @@ TEST(Reader, DirectCompactSparseReadPreservesSelectedSegments) {
 		EXPECT_EQ(timings[index].storage_bytes, plan.storage_bytes());
 		const auto* columns = original.rowgroup_descriptor->m_column_descriptors();
 		for (size_t column = 0; column < columns->size(); ++column) {
-			const auto*                  source_segments = columns->Get(column)->segment_descriptors();
+			const auto*                            source_segments = columns->Get(column)->segment_descriptors();
 			fastlanes::gpu::format::ZeroCopyColumn compact_column;
 			compact_column.column_descriptor = columns->Get(column);
 			compact_column.selected_segments = actual.selected_segments.get();
@@ -721,19 +704,19 @@ TEST(Reader, DirectCompactSparseReadClipsCrossRleRuns) {
 	for (size_t row = 0; row < values.size(); ++row)
 		values[row] = static_cast<int8_t>((row / 1500U) % 3U);
 	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span<const int8_t>(values)}}};
-	fastlanes::Connection writer;
+	fastlanes::Connection                        writer;
 	writer.force_schema({fastlanes::OperatorToken::EXP_CROSS_RLE_I08});
 	writer.set_n_vectors_per_rowgroup(8U).read_memory(columns);
 	writer.to_fls(path);
-	fastlanes::gpu::format::FlsReader     reader(path);
-	const std::vector<uint32_t> selected {0U, 2U, 3U, 7U};
-	const auto                  exact     = reader.compile_sparse_vector_read_plan(0, selected);
-	const auto                  coalesced = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
+	fastlanes::gpu::format::FlsReader reader(path);
+	const std::vector<uint32_t>       selected {0U, 2U, 3U, 7U};
+	const auto                        exact     = reader.compile_sparse_vector_read_plan(0, selected);
+	const auto                        coalesced = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
         {{0, 0, exact.full_storage_bytes(), exact.exact_source_ranges()}}, {});
 	const auto plan = exact.with_bounded_coalescing(
 	    coalesced.rowgroups.front(), fastlanes::gpu::format::SparseVectorReadPlan::SubmissionBackend::kIoUring, 8U);
 	std::vector<fastlanes::gpu::format::ZeroCopyReadTiming> timings;
-	const auto                                    compact = reader.read_rowgroups_zero_copy_compact({&plan}, timings);
+	const auto compact = reader.read_rowgroups_zero_copy_compact({&plan}, timings);
 	ASSERT_EQ(compact.front().n_vecs, selected.size());
 	fastlanes::gpu::format::ZeroCopyColumn column;
 	column.column_descriptor = compact.front().rowgroup_descriptor->m_column_descriptors()->Get(0);
@@ -794,14 +777,14 @@ TEST(Reader, IoUringScatterPreservesDestinationsAndShortReadBoundary) {
 #endif
 
 TEST(Reader, ConcurrentSparseIndexPreparationPreservesSelectedReads) {
-	const auto              fls_path = make_sparse_vector_bundle_fixture(4U);
+	const auto                        fls_path = make_sparse_vector_bundle_fixture(4U);
 	fastlanes::gpu::format::FlsReader reader(fls_path);
 	fastlanes::gpu::format::FlsReader reference(fls_path);
 	ASSERT_EQ(reader.rowgroup_count(), 4U);
-	std::promise<void>                                       ready;
-	const auto                                               start = ready.get_future().share();
+	std::promise<void>                                                 ready;
+	const auto                                                         start = ready.get_future().share();
 	std::vector<std::future<fastlanes::gpu::format::ZeroCopyRowgroup>> reads;
-	const std::vector<size_t>                                rowgroups {0U, 1U, 0U, 2U, 3U, 1U};
+	const std::vector<size_t>                                          rowgroups {0U, 1U, 0U, 2U, 3U, 1U};
 	for (const auto rowgroup : rowgroups) {
 		reads.push_back(std::async(std::launch::async, [&, rowgroup, start] {
 			start.wait();
@@ -819,14 +802,14 @@ TEST(Reader, ConcurrentSparseIndexPreparationPreservesSelectedReads) {
 }
 
 TEST(Reader, CompiledSparseRunsPreserveAdjacentVectorsAndHoles) {
-	const auto              fls_path = make_sparse_vector_read_fixture();
+	const auto                        fls_path = make_sparse_vector_read_fixture();
 	fastlanes::gpu::format::FlsReader reader(fls_path);
-	auto                    full = reader.read_rowgroup_zero_copy(0U);
+	auto                              full = reader.read_rowgroup_zero_copy(0U);
 	for (const std::vector<uint32_t> selected :
 	     {std::vector<uint32_t> {6U, 2U, 3U, 4U, 2U}, std::vector<uint32_t> {0U, 1U, 6U, 7U}}) {
-		const auto                       plan = reader.compile_sparse_vector_read_plan(0U, selected);
+		const auto                                 plan = reader.compile_sparse_vector_read_plan(0U, selected);
 		fastlanes::gpu::format::ZeroCopyReadTiming compiled_timing {}, reference_timing {};
-		auto                             actual = reader.read_rowgroup_zero_copy_compiled(plan, &compiled_timing);
+		auto actual   = reader.read_rowgroup_zero_copy_compiled(plan, &compiled_timing);
 		auto expected = reader.read_rowgroup_zero_copy_selected_vectors(0U, selected, &reference_timing);
 		ASSERT_EQ(actual.backing_span.size(), expected.backing_span.size());
 		EXPECT_EQ(std::memcmp(actual.backing_span.data(), expected.backing_span.data(), actual.backing_span.size()), 0);
@@ -847,17 +830,17 @@ TEST(Reader, CompiledSparseRunsPreserveAdjacentVectorsAndHoles) {
 }
 
 TEST(Reader, BoundedSparseReadClearsMergedHolesAndRestoresStaticPrefix) {
-	const auto fls_path = make_sparse_vector_bundle_fixture();
+	const auto                        fls_path = make_sparse_vector_bundle_fixture();
 	fastlanes::gpu::format::FlsReader reader(fls_path);
-	const auto exact_plan = reader.compile_sparse_vector_read_plan(0U, {1U, 3U, 6U});
+	const auto                        exact_plan = reader.compile_sparse_vector_read_plan(0U, {1U, 3U, 6U});
 	ASSERT_EQ(exact_plan.backend(), fastlanes::gpu::format::SparseVectorReadPlan::Backend::kSourceRanges);
 	const auto exact_ranges = exact_plan.exact_source_ranges();
 	ASSERT_GT(exact_ranges.size(), 1U);
 
 	fastlanes::gpu::format::SparseReadBoundedCoalesceOptions options;
 	options.whole_run_amplification_ppm = 1'100'000U;
-	const auto coalesced = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
-	    {{17U, exact_plan.rowgroup_index(), exact_plan.full_storage_bytes(), exact_ranges}}, options);
+	const auto coalesced                = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
+        {{17U, exact_plan.rowgroup_index(), exact_plan.full_storage_bytes(), exact_ranges}}, options);
 	ASSERT_EQ(coalesced.rowgroups.size(), 1U);
 	ASSERT_GT(coalesced.merged_gap_bytes, 0U);
 	const auto bounded_plan = exact_plan.with_bounded_coalescing(coalesced.rowgroups.front());
@@ -884,40 +867,39 @@ TEST(Reader, BoundedSparseReadClearsMergedHolesAndRestoresStaticPrefix) {
 
 #if defined(__linux__)
 TEST(Reader, BoundedSparseReadIoUringPreservesBackingAndBatchesSubmissions) {
-	const auto fls_path = make_sparse_vector_bundle_fixture();
+	const auto                        fls_path = make_sparse_vector_bundle_fixture();
 	fastlanes::gpu::format::FlsReader reader(fls_path);
-	const auto exact_plan = reader.compile_sparse_vector_read_plan(0U, {1U, 3U, 6U});
-	const auto exact_ranges = exact_plan.exact_source_ranges();
+	const auto                        exact_plan   = reader.compile_sparse_vector_read_plan(0U, {1U, 3U, 6U});
+	const auto                        exact_ranges = exact_plan.exact_source_ranges();
 	ASSERT_GT(exact_ranges.size(), 1U);
 
 	fastlanes::gpu::format::SparseReadBoundedCoalesceOptions options;
 	options.whole_run_amplification_ppm = 1'100'000U;
-	const auto coalesced = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
-	    {{17U, exact_plan.rowgroup_index(), exact_plan.full_storage_bytes(), exact_ranges}}, options);
+	const auto coalesced                = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
+        {{17U, exact_plan.rowgroup_index(), exact_plan.full_storage_bytes(), exact_ranges}}, options);
 	ASSERT_EQ(coalesced.rowgroups.size(), 1U);
 	const auto sync_plan = exact_plan.with_bounded_coalescing(coalesced.rowgroups.front());
-	const auto io_uring_plan = exact_plan.with_bounded_coalescing(
-	    coalesced.rowgroups.front(),
-	    fastlanes::gpu::format::SparseVectorReadPlan::SubmissionBackend::kIoUring,
-	    /*io_uring_queue_depth=*/1U);
+	const auto io_uring_plan =
+	    exact_plan.with_bounded_coalescing(coalesced.rowgroups.front(),
+	                                       fastlanes::gpu::format::SparseVectorReadPlan::SubmissionBackend::kIoUring,
+	                                       /*io_uring_queue_depth=*/1U);
 
 	fastlanes::gpu::format::ZeroCopyReadTiming sync_timing {};
-	auto sync = reader.read_rowgroup_zero_copy_compiled(sync_plan, &sync_timing);
+	auto                                       sync = reader.read_rowgroup_zero_copy_compiled(sync_plan, &sync_timing);
 	fastlanes::gpu::format::ZeroCopyReadTiming io_uring_timing {};
 	auto io_uring = reader.read_rowgroup_zero_copy_compiled(io_uring_plan, &io_uring_timing);
 	ASSERT_EQ(io_uring.backing_span.size(), sync.backing_span.size());
 	EXPECT_EQ(std::memcmp(io_uring.backing_span.data(), sync.backing_span.data(), sync.backing_span.size()), 0);
 	EXPECT_TRUE(io_uring_timing.used_bounded_gap_read);
-	fastlanes::File probe(fls_path);
-	std::byte first;
+	fastlanes::File                      probe(fls_path);
+	std::byte                            first;
 	const fastlanes::FileRangeReadTarget target[] {{&first, 0U, 1U}};
-	const bool available = probe.ReadRangesUnchecked(target);
+	const bool                           available = probe.ReadRangesUnchecked(target);
 	EXPECT_EQ(io_uring_timing.used_io_uring, available);
 	EXPECT_EQ(io_uring_timing.storage_bytes, sync_timing.storage_bytes);
 	EXPECT_EQ(io_uring_timing.pread_count, available ? 0U : sync_timing.pread_count);
 	EXPECT_EQ(io_uring_timing.io_uring_read_request_count, available ? sync_timing.pread_count : 0U);
-	EXPECT_EQ(io_uring_timing.io_uring_completion_count,
-	          io_uring_timing.io_uring_read_request_count);
+	EXPECT_EQ(io_uring_timing.io_uring_completion_count, io_uring_timing.io_uring_read_request_count);
 	auto reused = reader.read_rowgroup_zero_copy_compiled(io_uring_plan);
 	ASSERT_EQ(reused.backing_span.size(), sync.backing_span.size());
 	EXPECT_EQ(std::memcmp(reused.backing_span.data(), sync.backing_span.data(), sync.backing_span.size()), 0);
@@ -927,7 +909,7 @@ TEST(Reader, BoundedSparseReadIoUringPreservesBackingAndBatchesSubmissions) {
 	    {{17U, 0U, other_exact.full_storage_bytes(), other_exact.exact_source_ranges()}}, options);
 	const auto other_plan = other_exact.with_bounded_coalescing(
 	    other_ranges.rowgroups.front(), fastlanes::gpu::format::SparseVectorReadPlan::SubmissionBackend::kIoUring, 1U);
-	auto                                          other = reader.read_rowgroup_zero_copy_compiled(other_plan);
+	auto                                                    other = reader.read_rowgroup_zero_copy_compiled(other_plan);
 	std::vector<fastlanes::gpu::format::ZeroCopyReadTiming> batch_timings;
 	auto batch = reader.read_rowgroups_zero_copy_compiled({&other_plan, &io_uring_plan, &other_plan}, batch_timings);
 	ASSERT_EQ(batch.size(), 3U);
@@ -959,21 +941,18 @@ TEST(Reader, BoundedSparseReadIoUringPreservesBackingAndBatchesSubmissions) {
 #endif
 
 TEST(Reader, SparseReadRecipeRoundTripsAndPreservesReaderBinding) {
-	const auto fls_path    = make_sparse_vector_read_fixture();
-	const auto recipe_path = fls_path.parent_path() / "canonical.sparse_read_recipe.bin";
+	const auto         fls_path           = make_sparse_vector_read_fixture();
+	const auto         recipe_path        = fls_path.parent_path() / "canonical.sparse_read_recipe.bin";
 	constexpr uint64_t source_fingerprint = UINT64_C(0x1020304050607080);
 
 	fastlanes::gpu::format::FlsReader baseline_reader(fls_path);
-	const auto baseline_plan = baseline_reader.compile_sparse_vector_read_plan(0U, {6U, 1U, 6U});
+	const auto                        baseline_plan = baseline_reader.compile_sparse_vector_read_plan(0U, {6U, 1U, 6U});
 	ASSERT_FALSE(baseline_plan.recipe_hit());
 	const auto baseline_ranges = baseline_plan.exact_source_ranges();
 	ASSERT_FALSE(baseline_ranges.empty());
 
 	const auto write_stats = fastlanes::gpu::format::write_sparse_read_recipe(
-	    fls_path,
-	    recipe_path,
-	    source_fingerprint,
-	    {{0U, {6U, 1U, 6U}}});
+	    fls_path, recipe_path, source_fingerprint, {{0U, {6U, 1U, 6U}}});
 	EXPECT_FALSE(write_stats.reused_existing);
 	EXPECT_EQ(write_stats.rowgroup_count, 1U);
 	EXPECT_EQ(write_stats.selected_vector_count, 2U);
@@ -986,7 +965,7 @@ TEST(Reader, SparseReadRecipeRoundTripsAndPreservesReaderBinding) {
 	options.sparse_read_recipe_source_fingerprint = source_fingerprint;
 	options.sparse_read_recipe_rehydrate_workers  = 4U;
 	fastlanes::gpu::format::FlsReader recipe_reader(fls_path, options);
-	const auto& init = recipe_reader.sparse_initialization_stats();
+	const auto&                       init = recipe_reader.sparse_initialization_stats();
 	EXPECT_TRUE(init.sparse_recipe_loaded);
 	EXPECT_EQ(init.sparse_recipe_record_count, 1U);
 	EXPECT_EQ(init.sparse_recipe_sidecar_bytes, write_stats.sidecar_bytes);
@@ -1031,7 +1010,7 @@ TEST(Reader, DirectCompactSparseReadPreservesRecipeBackedPlans) {
 	options.sparse_read_recipe_path               = recipe_path;
 	options.sparse_read_recipe_source_fingerprint = source_fingerprint;
 	fastlanes::gpu::format::FlsReader reader(fls_path, options);
-	const auto              exact = reader.compile_sparse_vector_read_plan(0U, {1U, 6U});
+	const auto                        exact = reader.compile_sparse_vector_read_plan(0U, {1U, 6U});
 	ASSERT_TRUE(exact.recipe_hit());
 	const auto ranges = fastlanes::gpu::format::coalesce_sparse_read_ranges_bounded(
 	    {{0U, 0U, exact.full_storage_bytes(), exact.exact_source_ranges()}}, {});
@@ -1040,8 +1019,8 @@ TEST(Reader, DirectCompactSparseReadPreservesRecipeBackedPlans) {
 	ASSERT_TRUE(plan.recipe_hit());
 
 	std::vector<fastlanes::gpu::format::ZeroCopyReadTiming> timings;
-	const auto                                    actual   = reader.read_rowgroups_zero_copy_compact({&plan}, timings);
-	const auto                                    expected = reader.read_rowgroup_zero_copy_compiled(plan);
+	const auto actual   = reader.read_rowgroups_zero_copy_compact({&plan}, timings);
+	const auto expected = reader.read_rowgroup_zero_copy_compiled(plan);
 	ASSERT_EQ(actual.size(), 1U);
 	ASSERT_EQ(timings.size(), 1U);
 	EXPECT_EQ(actual.front().n_vecs, expected.n_vecs);
@@ -1053,14 +1032,10 @@ TEST(Reader, DirectCompactSparseReadPreservesRecipeBackedPlans) {
 }
 
 TEST(Reader, SparseReadRecipeRejectsIdentityCorruptionTruncationAndTrailingBytes) {
-	const auto fls_path    = make_sparse_vector_read_fixture();
-	const auto recipe_path = fls_path.parent_path() / "validation.sparse_read_recipe.bin";
+	const auto         fls_path           = make_sparse_vector_read_fixture();
+	const auto         recipe_path        = fls_path.parent_path() / "validation.sparse_read_recipe.bin";
 	constexpr uint64_t source_fingerprint = UINT64_C(0xA1B2C3D4E5F60718);
-	(void)fastlanes::gpu::format::write_sparse_read_recipe(
-	    fls_path,
-	    recipe_path,
-	    source_fingerprint,
-	    {{0U, {1U, 6U}}});
+	(void)fastlanes::gpu::format::write_sparse_read_recipe(fls_path, recipe_path, source_fingerprint, {{0U, {1U, 6U}}});
 
 	const auto expect_rejected = [&](const std::filesystem::path& path, const uint64_t fingerprint) {
 		fastlanes::gpu::format::FlsReaderOptions options;
@@ -1115,7 +1090,7 @@ TEST(Reader, SparseReadRecipeRejectsIdentityCorruptionTruncationAndTrailingBytes
 	ASSERT_GT(source_size, 256U);
 	{
 		std::fstream source(fls_path, std::ios::binary | std::ios::in | std::ios::out);
-		const auto mutation_offset = static_cast<std::streamoff>(source_size / 2U);
+		const auto   mutation_offset = static_cast<std::streamoff>(source_size / 2U);
 		source.seekg(mutation_offset);
 		char value = 0;
 		source.read(&value, 1);
@@ -1131,31 +1106,29 @@ TEST(Reader, SparseReadRecipeRejectsIdentityCorruptionTruncationAndTrailingBytes
 }
 
 TEST(Reader, SparseReadRecipeBuilderIsAtomicAndSingleFlight) {
-	const auto fls_path    = make_sparse_vector_read_fixture();
-	const auto recipe_path = fls_path.parent_path() / "single_flight.sparse_read_recipe.bin";
+	const auto         fls_path           = make_sparse_vector_read_fixture();
+	const auto         recipe_path        = fls_path.parent_path() / "single_flight.sparse_read_recipe.bin";
 	constexpr uint64_t source_fingerprint = UINT64_C(0x3141592653589793);
 	const std::vector<fastlanes::gpu::format::SparseReadRecipeSelection> selections {{0U, {1U, 6U}}};
-	const auto first = fastlanes::gpu::format::write_sparse_read_recipe(
-	    fls_path, recipe_path, source_fingerprint, selections);
+	const auto                                                           first =
+	    fastlanes::gpu::format::write_sparse_read_recipe(fls_path, recipe_path, source_fingerprint, selections);
 	ASSERT_FALSE(first.reused_existing);
-	const auto second = fastlanes::gpu::format::write_sparse_read_recipe(
-	    fls_path, recipe_path, source_fingerprint, selections);
+	const auto second =
+	    fastlanes::gpu::format::write_sparse_read_recipe(fls_path, recipe_path, source_fingerprint, selections);
 	EXPECT_TRUE(second.reused_existing);
 	EXPECT_EQ(second.sidecar_crc64, first.sidecar_crc64);
 	EXPECT_EQ(second.sidecar_bytes, first.sidecar_bytes);
 
 	std::filesystem::remove(recipe_path);
 	std::array<fastlanes::gpu::format::SparseReadRecipeWriteStats, 8> stats {};
-	std::array<std::exception_ptr, 8> failures {};
-	std::array<std::thread, 8> writers;
+	std::array<std::exception_ptr, 8>                                 failures {};
+	std::array<std::thread, 8>                                        writers;
 	for (size_t index = 0U; index < writers.size(); ++index) {
 		writers[index] = std::thread([&, index] {
 			try {
 				stats[index] = fastlanes::gpu::format::write_sparse_read_recipe(
 				    fls_path, recipe_path, source_fingerprint, selections);
-			} catch (...) {
-				failures[index] = std::current_exception();
-			}
+			} catch (...) { failures[index] = std::current_exception(); }
 		});
 	}
 	for (auto& writer : writers) {
@@ -1170,15 +1143,14 @@ TEST(Reader, SparseReadRecipeBuilderIsAtomicAndSingleFlight) {
 	}
 	EXPECT_EQ(created, 1U);
 	for (const auto& entry : std::filesystem::directory_iterator(recipe_path.parent_path())) {
-		EXPECT_EQ(entry.path().filename().string().find("single_flight.sparse_read_recipe.bin.tmp"),
-		          std::string::npos);
+		EXPECT_EQ(entry.path().filename().string().find("single_flight.sparse_read_recipe.bin.tmp"), std::string::npos);
 	}
 }
 
 TEST(Reader, SparseVectorBundlePreservesSegmentsAndCollapsesPhysicalReads) {
-	const ScopedEnvironmentVariable bundle_policy("FLS_GPU_VECTOR_BUNDLE_READ_POLICY", nullptr);
-	const auto fls_path = make_sparse_vector_bundle_fixture();
-	fastlanes::gpu::format::FlsReader exact_reader(fls_path);
+	const ScopedEnvironmentVariable            bundle_policy("FLS_GPU_VECTOR_BUNDLE_READ_POLICY", nullptr);
+	const auto                                 fls_path = make_sparse_vector_bundle_fixture();
+	fastlanes::gpu::format::FlsReader          exact_reader(fls_path);
 	fastlanes::gpu::format::ZeroCopyReadTiming exact_timing {};
 	auto exact = exact_reader.read_rowgroup_zero_copy_selected_vectors(0, {1U, 3U, 6U}, &exact_timing);
 	ASSERT_TRUE(exact_timing.used_sparse_read);
@@ -1205,9 +1177,9 @@ TEST(Reader, SparseVectorBundlePreservesSegmentsAndCollapsesPhysicalReads) {
 		const auto* segments = columns->Get(column_index)->segment_descriptors();
 		ASSERT_NE(segments, nullptr);
 		for (flatbuffers::uoffset_t segment_index = 0; segment_index < segments->size(); ++segment_index) {
-			const auto* descriptor = segments->Get(segment_index);
-			auto bundle_segment = fastlanes::make_segment_view(bundled.backing_span, *descriptor);
-			auto exact_segment  = fastlanes::make_segment_view(exact.backing_span, *descriptor);
+			const auto* descriptor     = segments->Get(segment_index);
+			auto        bundle_segment = fastlanes::make_segment_view(bundled.backing_span, *descriptor);
+			auto        exact_segment  = fastlanes::make_segment_view(exact.backing_span, *descriptor);
 			for (const uint32_t vector : {1U, 3U, 6U}) {
 				bundle_segment.PointTo(vector);
 				exact_segment.PointTo(vector);
@@ -1219,11 +1191,11 @@ TEST(Reader, SparseVectorBundlePreservesSegmentsAndCollapsesPhysicalReads) {
 }
 
 TEST(Reader, CompiledSparseVectorBundlePlansMatchLogicalPackedAndEnvelopeReads) {
-	const auto fls_path = make_sparse_vector_bundle_fixture();
+	const auto fls_path    = make_sparse_vector_bundle_fixture();
 	const auto bundle_path = fastlanes::gpu::format::sparse_vector_bundle_path(fls_path);
 	fastlanes::gpu::format::write_sparse_vector_bundle(fls_path, bundle_path);
 	fastlanes::gpu::format::FlsReader reader(fls_path);
-	const std::vector<uint32_t> selected {1U, 3U, 6U};
+	const std::vector<uint32_t>       selected {1U, 3U, 6U};
 	const auto expect_selected_segments_equal = [&](const fastlanes::gpu::format::ZeroCopyRowgroup& actual,
 	                                                const fastlanes::gpu::format::ZeroCopyRowgroup& expected) {
 		const auto* columns = actual.rowgroup_descriptor->m_column_descriptors();
@@ -1232,9 +1204,9 @@ TEST(Reader, CompiledSparseVectorBundlePlansMatchLogicalPackedAndEnvelopeReads) 
 			const auto* segments = columns->Get(column_index)->segment_descriptors();
 			ASSERT_NE(segments, nullptr);
 			for (flatbuffers::uoffset_t segment_index = 0; segment_index < segments->size(); ++segment_index) {
-				const auto* descriptor = segments->Get(segment_index);
-				auto actual_segment = fastlanes::make_segment_view(actual.backing_span, *descriptor);
-				auto expected_segment = fastlanes::make_segment_view(expected.backing_span, *descriptor);
+				const auto* descriptor       = segments->Get(segment_index);
+				auto        actual_segment   = fastlanes::make_segment_view(actual.backing_span, *descriptor);
+				auto        expected_segment = fastlanes::make_segment_view(expected.backing_span, *descriptor);
 				for (const auto vector : selected) {
 					actual_segment.PointTo(vector);
 					expected_segment.PointTo(vector);
@@ -1246,7 +1218,7 @@ TEST(Reader, CompiledSparseVectorBundlePlansMatchLogicalPackedAndEnvelopeReads) 
 		}
 	};
 
-	const auto logical_plan = reader.compile_sparse_vector_read_plan(0, selected);
+	const auto                                 logical_plan = reader.compile_sparse_vector_read_plan(0, selected);
 	fastlanes::gpu::format::ZeroCopyReadTiming logical_timing {};
 	auto compiled_logical = reader.read_rowgroup_zero_copy_compiled(logical_plan, &logical_timing);
 	EXPECT_GT(logical_timing.selected_storage_bytes, 0U);
@@ -1256,11 +1228,11 @@ TEST(Reader, CompiledSparseVectorBundlePlansMatchLogicalPackedAndEnvelopeReads) 
 
 	const auto packed_plan = reader.compile_sparse_vector_read_plan(0, selected, true);
 	EXPECT_TRUE(packed_plan.uses_packed_device_scatter());
-	auto compiled_packed = reader.read_rowgroup_zero_copy_compiled(packed_plan);
+	auto compiled_packed  = reader.read_rowgroup_zero_copy_compiled(packed_plan);
 	auto reference_packed = reader.read_rowgroup_zero_copy_selected_vectors_packed(0, selected);
 	ASSERT_NE(compiled_packed.packed_device_payload, nullptr);
 	ASSERT_NE(reference_packed.packed_device_payload, nullptr);
-	const auto& compiled_payload = *compiled_packed.packed_device_payload;
+	const auto& compiled_payload  = *compiled_packed.packed_device_payload;
 	const auto& reference_payload = *reference_packed.packed_device_payload;
 	ASSERT_EQ(compiled_payload.ranges.size(), reference_payload.ranges.size());
 	for (size_t range_index = 0; range_index < compiled_payload.ranges.size(); ++range_index) {
@@ -1268,21 +1240,18 @@ TEST(Reader, CompiledSparseVectorBundlePlansMatchLogicalPackedAndEnvelopeReads) 
 		          reference_payload.ranges[range_index].packed_offset);
 		EXPECT_EQ(compiled_payload.ranges[range_index].logical_offset,
 		          reference_payload.ranges[range_index].logical_offset);
-		EXPECT_EQ(compiled_payload.ranges[range_index].size,
-		          reference_payload.ranges[range_index].size);
+		EXPECT_EQ(compiled_payload.ranges[range_index].size, reference_payload.ranges[range_index].size);
 	}
 	ASSERT_EQ(compiled_payload.packed_bytes, reference_payload.packed_bytes);
-	EXPECT_EQ(std::memcmp(compiled_payload.packed_data,
-	                      reference_payload.packed_data,
-	                      compiled_payload.packed_bytes),
+	EXPECT_EQ(std::memcmp(compiled_payload.packed_data, reference_payload.packed_data, compiled_payload.packed_bytes),
 	          0);
 
 	const ScopedEnvironmentVariable envelope_policy("FLS_GPU_VECTOR_BUNDLE_READ_POLICY", "envelope");
-	const auto envelope_plan = reader.compile_sparse_vector_read_plan(0, selected);
+	const auto                      envelope_plan = reader.compile_sparse_vector_read_plan(0, selected);
 	EXPECT_EQ(envelope_plan.backend(), fastlanes::gpu::format::SparseVectorReadPlan::Backend::kBundleEnvelope);
 	EXPECT_EQ(envelope_plan.estimated_pread_count(), 1U);
 	fastlanes::gpu::format::ZeroCopyReadTiming envelope_timing {};
-	auto compiled_envelope = reader.read_rowgroup_zero_copy_compiled(envelope_plan, &envelope_timing);
+	auto compiled_envelope  = reader.read_rowgroup_zero_copy_compiled(envelope_plan, &envelope_timing);
 	auto reference_envelope = reader.read_rowgroup_zero_copy_selected_vectors(0, selected);
 	EXPECT_TRUE(envelope_timing.used_vector_bundle_envelope_read);
 	EXPECT_EQ(envelope_timing.pread_count, 1U);
@@ -1292,12 +1261,12 @@ TEST(Reader, CompiledSparseVectorBundlePlansMatchLogicalPackedAndEnvelopeReads) 
 }
 
 TEST(Reader, StandardColumnReadSkipsOtherColumnsWithoutVectorIndex) {
-	const auto                       fls_path = make_sparse_vector_bundle_fixture();
+	const auto                                 fls_path = make_sparse_vector_bundle_fixture();
 	fastlanes::gpu::format::FlsReader          reader(fls_path, false, false);
-	auto                             full = reader.read_rowgroup_zero_copy(0U);
-	const std::vector<uint8_t>       selected {0U, 3U};
+	auto                                       full = reader.read_rowgroup_zero_copy(0U);
+	const std::vector<uint8_t>                 selected {0U, 3U};
 	fastlanes::gpu::format::ZeroCopyReadTiming timing {};
-	auto                             actual = reader.read_rowgroup_zero_copy_selected_columns(0U, selected, &timing);
+	auto actual = reader.read_rowgroup_zero_copy_selected_columns(0U, selected, &timing);
 	EXPECT_EQ(actual.materialized_column_indices, selected);
 	EXPECT_TRUE(timing.used_column_range_read);
 	EXPECT_TRUE(timing.used_sparse_read);
@@ -1321,17 +1290,16 @@ TEST(Reader, StandardColumnReadSkipsOtherColumnsWithoutVectorIndex) {
 }
 
 TEST(Reader, SparsePlanIntersectsSelectedVectorsAndColumns) {
-	const auto fls_path = make_sparse_vector_bundle_fixture();
+	const auto                        fls_path = make_sparse_vector_bundle_fixture();
 	fastlanes::gpu::format::FlsReader reader(fls_path);
-	const std::vector<uint32_t> selected_vectors {1U, 3U, 6U};
-	const std::vector<uint8_t> selected_columns {0U, 1U};
+	const std::vector<uint32_t>       selected_vectors {1U, 3U, 6U};
+	const std::vector<uint8_t>        selected_columns {0U, 1U};
 
 	const auto all_column_plan = reader.compile_sparse_vector_read_plan(0U, selected_vectors);
 	fastlanes::gpu::format::ZeroCopyReadTiming all_column_timing {};
 	auto all_column = reader.read_rowgroup_zero_copy_compiled(all_column_plan, &all_column_timing);
 
-	const auto intersected_plan =
-	    reader.compile_sparse_vector_read_plan(0U, selected_vectors, selected_columns);
+	const auto intersected_plan = reader.compile_sparse_vector_read_plan(0U, selected_vectors, selected_columns);
 	fastlanes::gpu::format::ZeroCopyReadTiming intersected_timing {};
 	auto intersected = reader.read_rowgroup_zero_copy_compiled(intersected_plan, &intersected_timing);
 	EXPECT_EQ(intersected.materialized_column_indices, selected_columns);
@@ -1348,31 +1316,31 @@ TEST(Reader, SparsePlanIntersectsSelectedVectorsAndColumns) {
 		ASSERT_NE(segments, nullptr);
 		for (flatbuffers::uoffset_t segment_index = 0U; segment_index < segments->size(); ++segment_index) {
 			const auto* descriptor = segments->Get(segment_index);
-			auto actual = fastlanes::make_segment_view(intersected.backing_span, *descriptor);
-			auto expected = fastlanes::make_segment_view(all_column.backing_span, *descriptor);
+			auto        actual     = fastlanes::make_segment_view(intersected.backing_span, *descriptor);
+			auto        expected   = fastlanes::make_segment_view(all_column.backing_span, *descriptor);
 			for (const auto vector : selected_vectors) {
 				actual.PointTo(vector);
 				expected.PointTo(vector);
 				ASSERT_EQ(actual.Size(), expected.Size());
 				EXPECT_EQ(std::memcmp(actual.data, expected.data, actual.Size()), 0)
-				    << "column=" << static_cast<size_t>(column_index)
-				    << " segment=" << segment_index << " vector=" << vector;
+				    << "column=" << static_cast<size_t>(column_index) << " segment=" << segment_index
+				    << " vector=" << vector;
 			}
 		}
 	}
 }
 
 TEST(Reader, SparseVectorBundlePackedDeviceRangesRebuildSelectedSegments) {
-	const auto fls_path = make_sparse_vector_bundle_fixture();
+	const auto fls_path    = make_sparse_vector_bundle_fixture();
 	const auto bundle_path = fastlanes::gpu::format::sparse_vector_bundle_path(fls_path);
 	fastlanes::gpu::format::write_sparse_vector_bundle(fls_path, bundle_path);
-	fastlanes::gpu::format::FlsReader reader(fls_path);
+	fastlanes::gpu::format::FlsReader          reader(fls_path);
 	fastlanes::gpu::format::ZeroCopyReadTiming packed_timing {};
 	auto packed = reader.read_rowgroup_zero_copy_selected_vectors_packed(0, {1U, 3U, 6U}, &packed_timing);
 	auto full   = reader.read_rowgroup_zero_copy(0);
 	ASSERT_TRUE(packed_timing.used_vector_bundle_read);
 	ASSERT_NE(packed.packed_device_payload, nullptr);
-	const auto& payload = *packed.packed_device_payload;
+	const auto&            payload = *packed.packed_device_payload;
 	std::vector<std::byte> rebuilt(payload.logical_bytes, std::byte {0});
 	for (const auto& range : payload.ranges) {
 		ASSERT_LE(range.packed_offset + range.size, payload.packed_bytes);
@@ -1380,15 +1348,15 @@ TEST(Reader, SparseVectorBundlePackedDeviceRangesRebuildSelectedSegments) {
 		std::memcpy(rebuilt.data() + range.logical_offset, payload.packed_data + range.packed_offset, range.size);
 	}
 	const fastlanes::span<std::byte> rebuilt_span {rebuilt.data(), rebuilt.size()};
-	const auto* columns = packed.rowgroup_descriptor->m_column_descriptors();
+	const auto*                      columns = packed.rowgroup_descriptor->m_column_descriptors();
 	ASSERT_NE(columns, nullptr);
 	for (flatbuffers::uoffset_t column_index = 0; column_index < columns->size(); ++column_index) {
 		const auto* segments = columns->Get(column_index)->segment_descriptors();
 		ASSERT_NE(segments, nullptr);
 		for (flatbuffers::uoffset_t segment_index = 0; segment_index < segments->size(); ++segment_index) {
-			const auto* descriptor = segments->Get(segment_index);
-			auto rebuilt_segment = fastlanes::make_segment_view(rebuilt_span, *descriptor);
-			auto full_segment    = fastlanes::make_segment_view(full.backing_span, *descriptor);
+			const auto* descriptor      = segments->Get(segment_index);
+			auto        rebuilt_segment = fastlanes::make_segment_view(rebuilt_span, *descriptor);
+			auto        full_segment    = fastlanes::make_segment_view(full.backing_span, *descriptor);
 			for (const uint32_t vector : {1U, 3U, 6U}) {
 				rebuilt_segment.PointTo(vector);
 				full_segment.PointTo(vector);
@@ -1403,12 +1371,12 @@ TEST(Reader, SparseVectorBundlePackedDeviceRangesDecodeSelectedVectorsOnGpu) {
 	if (!cuda_available_for_reader_tests()) {
 		GTEST_SKIP() << "CUDA device not available.";
 	}
-	const auto fls_path = make_sparse_vector_bundle_fixture();
+	const auto fls_path    = make_sparse_vector_bundle_fixture();
 	const auto bundle_path = fastlanes::gpu::format::sparse_vector_bundle_path(fls_path);
 	fastlanes::gpu::format::write_sparse_vector_bundle(fls_path, bundle_path);
 	fastlanes::gpu::format::FlsReader reader(fls_path);
-	auto zero_copy = reader.read_rowgroup_zero_copy_selected_vectors_packed(0, {1U, 3U, 6U});
-	auto rowgroup  = reader.materialize_zero_copy_rowgroup(std::move(zero_copy));
+	auto zero_copy   = reader.read_rowgroup_zero_copy_selected_vectors_packed(0, {1U, 3U, 6U});
+	auto rowgroup    = reader.materialize_zero_copy_rowgroup(std::move(zero_copy));
 	auto expressions = fastlanes::gpu::expression::assemble(rowgroup);
 
 	fastlanes::gpu::runtime::ExecutionWorkset      workset {};
@@ -1445,10 +1413,10 @@ TEST(Reader, MixedDispatchCoversImplicitFullAndExplicitSelectedExpressions) {
 	if (!cuda_available_for_reader_tests()) {
 		GTEST_SKIP() << "CUDA device not available.";
 	}
-	const auto fls_path = make_sparse_vector_bundle_fixture();
+	const auto                        fls_path = make_sparse_vector_bundle_fixture();
 	fastlanes::gpu::format::FlsReader reader(fls_path);
-	auto rowgroup   = reader.read_rowgroup(0);
-	auto expressions = fastlanes::gpu::expression::assemble(rowgroup);
+	auto                              rowgroup    = reader.read_rowgroup(0);
+	auto                              expressions = fastlanes::gpu::expression::assemble(rowgroup);
 	ASSERT_EQ(expressions.size(), 8U);
 
 	fastlanes::gpu::runtime::ExecutionWorkset      workset {};
@@ -1473,12 +1441,11 @@ TEST(Reader, MixedDispatchCoversImplicitFullAndExplicitSelectedExpressions) {
 	for (size_t column = 0; column < expressions.size(); ++column) {
 		ASSERT_TRUE(result.columns[column].has_value());
 		ASSERT_TRUE(result.columns[expressions.size() + column].has_value());
-		const auto& full = std::get<std::shared_ptr<int8_t[]>>(result.columns[column]->values);
-		const auto& selected =
-		    std::get<std::shared_ptr<int8_t[]>>(result.columns[expressions.size() + column]->values);
+		const auto& full     = std::get<std::shared_ptr<int8_t[]>>(result.columns[column]->values);
+		const auto& selected = std::get<std::shared_ptr<int8_t[]>>(result.columns[expressions.size() + column]->values);
 		for (size_t row = 0; row < rowgroup.n_tuples; ++row) {
-			const auto expected = static_cast<int8_t>(
-			    static_cast<int>((row * 17U + column * 29U + row / 1024U) % 101U) - 50);
+			const auto expected =
+			    static_cast<int8_t>(static_cast<int>((row * 17U + column * 29U + row / 1024U) % 101U) - 50);
 			ASSERT_EQ(full[row], expected) << "full column=" << column << " row=" << row;
 		}
 		for (size_t selected_index = 0; selected_index < selected_vectors.size(); ++selected_index) {
@@ -1488,9 +1455,9 @@ TEST(Reader, MixedDispatchCoversImplicitFullAndExplicitSelectedExpressions) {
 				                          offset;
 				const auto expected = static_cast<int8_t>(
 				    static_cast<int>((source_row * 17U + column * 29U + source_row / 1024U) % 101U) - 50);
-				ASSERT_EQ(selected[selected_index * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + offset], expected)
-				    << "selected column=" << column << " selected_index=" << selected_index
-				    << " offset=" << offset;
+				ASSERT_EQ(selected[selected_index * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + offset],
+				          expected)
+				    << "selected column=" << column << " selected_index=" << selected_index << " offset=" << offset;
 			}
 		}
 	}
@@ -1498,8 +1465,8 @@ TEST(Reader, MixedDispatchCoversImplicitFullAndExplicitSelectedExpressions) {
 }
 
 TEST(Reader, SparseVectorBundleEnvelopeUsesOneReadAndPreservesSegments) {
-	const auto fls_path = make_sparse_vector_bundle_fixture();
-	fastlanes::gpu::format::FlsReader exact_reader(fls_path);
+	const auto                                 fls_path = make_sparse_vector_bundle_fixture();
+	fastlanes::gpu::format::FlsReader          exact_reader(fls_path);
 	fastlanes::gpu::format::ZeroCopyReadTiming exact_timing {};
 	auto exact = exact_reader.read_rowgroup_zero_copy_selected_vectors(0, {1U, 3U, 6U}, &exact_timing);
 	ASSERT_TRUE(exact_timing.used_sparse_read);
@@ -1507,8 +1474,8 @@ TEST(Reader, SparseVectorBundleEnvelopeUsesOneReadAndPreservesSegments) {
 
 	const auto bundle_path = fastlanes::gpu::format::sparse_vector_bundle_path(fls_path);
 	fastlanes::gpu::format::write_sparse_vector_bundle(fls_path, bundle_path);
-	const ScopedEnvironmentVariable bundle_policy("FLS_GPU_VECTOR_BUNDLE_READ_POLICY", "envelope");
-	fastlanes::gpu::format::FlsReader bundled_reader(fls_path);
+	const ScopedEnvironmentVariable            bundle_policy("FLS_GPU_VECTOR_BUNDLE_READ_POLICY", "envelope");
+	fastlanes::gpu::format::FlsReader          bundled_reader(fls_path);
 	fastlanes::gpu::format::ZeroCopyReadTiming bundle_timing {};
 	auto bundled = bundled_reader.read_rowgroup_zero_copy_selected_vectors(0, {1U, 3U, 6U}, &bundle_timing);
 	ASSERT_TRUE(bundle_timing.used_sparse_read);
@@ -1525,9 +1492,9 @@ TEST(Reader, SparseVectorBundleEnvelopeUsesOneReadAndPreservesSegments) {
 		const auto* segments = columns->Get(column_index)->segment_descriptors();
 		ASSERT_NE(segments, nullptr);
 		for (flatbuffers::uoffset_t segment_index = 0; segment_index < segments->size(); ++segment_index) {
-			const auto* descriptor = segments->Get(segment_index);
-			auto bundle_segment = fastlanes::make_segment_view(bundled.backing_span, *descriptor);
-			auto exact_segment  = fastlanes::make_segment_view(exact.backing_span, *descriptor);
+			const auto* descriptor     = segments->Get(segment_index);
+			auto        bundle_segment = fastlanes::make_segment_view(bundled.backing_span, *descriptor);
+			auto        exact_segment  = fastlanes::make_segment_view(exact.backing_span, *descriptor);
 			for (const uint32_t vector : {1U, 3U, 6U}) {
 				bundle_segment.PointTo(vector);
 				exact_segment.PointTo(vector);
@@ -1539,16 +1506,15 @@ TEST(Reader, SparseVectorBundleEnvelopeUsesOneReadAndPreservesSegments) {
 }
 
 TEST(Reader, SparseVectorCapabilityRejectsUnsupportedNestedChildOperator) {
-	flatbuffers::FlatBufferBuilder builder;
+	flatbuffers::FlatBufferBuilder              builder;
 	const std::vector<fastlanes::OperatorToken> child_tokens {fastlanes::OperatorToken::EXP_NULL_I16};
-	const auto child_rpn = fastlanes::CreateRPNDirect(builder, &child_tokens);
-	const auto child = fastlanes::CreateColumnDescriptor(
-	    builder, fastlanes::DataType::INT16, child_rpn);
+	const auto                                  child_rpn = fastlanes::CreateRPNDirect(builder, &child_tokens);
+	const auto child    = fastlanes::CreateColumnDescriptor(builder, fastlanes::DataType::INT16, child_rpn);
 	const auto children = builder.CreateVector(std::vector<flatbuffers::Offset<fastlanes::ColumnDescriptor>> {child});
 	const std::vector<fastlanes::OperatorToken> parent_tokens {fastlanes::OperatorToken::EXP_UNCOMPRESSED_I08};
-	const auto parent_rpn = fastlanes::CreateRPNDirect(builder, &parent_tokens);
-	const auto parent = fastlanes::CreateColumnDescriptor(
-	    builder, fastlanes::DataType::INT8, parent_rpn, 0, 0, children);
+	const auto                                  parent_rpn = fastlanes::CreateRPNDirect(builder, &parent_tokens);
+	const auto                                  parent =
+	    fastlanes::CreateColumnDescriptor(builder, fastlanes::DataType::INT8, parent_rpn, 0, 0, children);
 	builder.Finish(parent);
 
 	const auto* descriptor = flatbuffers::GetRoot<fastlanes::ColumnDescriptor>(builder.GetBufferPointer());
@@ -1621,17 +1587,16 @@ typename fastlanes::gpu::codec::utils::same_width_uint<T>::type to_column_bits(c
 }
 
 template <typename T>
-fastlanes::gpu::codec::host::CROSSRLEColumn<T> make_test_cross_rle_column(const std::vector<T>&        values,
-                                                                const std::vector<uint32_t>& lengths,
-                                                                const size_t                n_values) {
+fastlanes::gpu::codec::host::CROSSRLEColumn<T>
+make_test_cross_rle_column(const std::vector<T>& values, const std::vector<uint32_t>& lengths, const size_t n_values) {
 	using UIntT = typename fastlanes::gpu::codec::utils::same_width_uint<T>::type;
 	if (values.size() != lengths.size()) {
 		throw std::runtime_error("test CROSS_RLE values/lengths mismatch");
 	}
 
-	const size_t n_runs = values.size();
-	auto*        raw_values = n_runs == 0 ? nullptr : new UIntT[n_runs];
-	auto*        raw_lengths = n_runs == 0 ? nullptr : new uint32_t[n_runs];
+	const size_t n_runs        = values.size();
+	auto*        raw_values    = n_runs == 0 ? nullptr : new UIntT[n_runs];
+	auto*        raw_lengths   = n_runs == 0 ? nullptr : new uint32_t[n_runs];
 	auto*        raw_positions = n_runs == 0 ? nullptr : new uint32_t[n_runs];
 
 	uint32_t pos = 0;
@@ -1642,10 +1607,10 @@ fastlanes::gpu::codec::host::CROSSRLEColumn<T> make_test_cross_rle_column(const 
 		pos += lengths[i];
 	}
 
-	const size_t n_vecs = fastlanes::gpu::codec::utils::get_n_vecs_from_size(n_values);
+	const size_t n_vecs  = fastlanes::gpu::codec::utils::get_n_vecs_from_size(n_values);
 	auto*        offsets = new uint32_t[n_vecs + 1];
-	size_t       cur = 0;
-	size_t       run = 0;
+	size_t       cur     = 0;
+	size_t       run     = 0;
 	for (size_t vec = 0; vec < n_vecs; ++vec) {
 		const size_t target_start = vec * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
 		while (run < n_runs && cur + lengths[run] <= target_start) {
@@ -1656,12 +1621,8 @@ fastlanes::gpu::codec::host::CROSSRLEColumn<T> make_test_cross_rle_column(const 
 	}
 	offsets[n_vecs] = static_cast<uint32_t>(n_runs);
 
-	return fastlanes::gpu::codec::host::CROSSRLEColumn<T> {n_values,
-	                                             n_runs,
-	                                             raw_values,
-	                                             raw_lengths,
-	                                             offsets,
-	                                             raw_positions};
+	return fastlanes::gpu::codec::host::CROSSRLEColumn<T> {
+	    n_values, n_runs, raw_values, raw_lengths, offsets, raw_positions};
 }
 
 template <typename T>
@@ -1676,11 +1637,11 @@ void expect_cross_rle_decompresses(const std::vector<T>&        run_values,
 	rowgroup.n_values = expected.size();
 	rowgroup.n_vecs   = fastlanes::gpu::codec::utils::get_n_vecs_from_size(expected.size());
 	rowgroup.n_tuples = expected.size();
-	rowgroup.columns.push_back(fastlanes::gpu::execution::Column {
-	    "value",
-	    std::is_same_v<T, int8_t> ? fastlanes::OperatorToken::EXP_CROSS_RLE_I08
-	                              : fastlanes::OperatorToken::EXP_CROSS_RLE_I16,
-	    make_test_cross_rle_column(run_values, run_lengths, expected.size())});
+	rowgroup.columns.push_back(
+	    fastlanes::gpu::execution::Column {"value",
+	                                       std::is_same_v<T, int8_t> ? fastlanes::OperatorToken::EXP_CROSS_RLE_I08
+	                                                                 : fastlanes::OperatorToken::EXP_CROSS_RLE_I16,
+	                                       make_test_cross_rle_column(run_values, run_lengths, expected.size())});
 
 	auto expressions = fastlanes::gpu::expression::assemble(rowgroup);
 	ASSERT_EQ(expressions.size(), 1U);
@@ -1736,13 +1697,13 @@ std::filesystem::path make_cross_rle_i16_fls_fixture() {
 }
 
 std::filesystem::path make_forced_i16_fls_fixture(const fastlanes::OperatorToken token,
-                                                  const std::string&              label,
-                                                  const std::vector<int16_t>&     values) {
+                                                  const std::string&             label,
+                                                  const std::vector<int16_t>&    values) {
 	const auto root = reader_fixture_root(label);
 	std::filesystem::remove_all(root);
 	std::filesystem::create_directories(root);
 
-	const auto fls_path = root / "data.fls";
+	const auto                                   fls_path = root / "data.fls";
 	const std::array<fastlanes::MemoryColumn, 1> columns {
 	    fastlanes::MemoryColumn {"value", std::span<const int16_t>(values.data(), values.size())}};
 	fastlanes::Connection writer;
@@ -1756,8 +1717,8 @@ std::filesystem::path make_forced_i16_fls_fixture(const fastlanes::OperatorToken
 }
 
 void expect_forced_i16_gpu_roundtrip(const fastlanes::OperatorToken token,
-                                     const std::string&              label,
-                                     const std::vector<int16_t>&     expected) {
+                                     const std::string&             label,
+                                     const std::vector<int16_t>&    expected) {
 	const auto fls_path = make_forced_i16_fls_fixture(token, label, expected);
 
 	const auto  td_handle = fastlanes::gpu::format::detail::load_table_descriptor(fls_path);
@@ -1778,12 +1739,13 @@ void expect_forced_i16_gpu_roundtrip(const fastlanes::OperatorToken token,
 	ASSERT_EQ(col->encoding_rpn()->operator_tokens()->Get(0), token);
 
 	fastlanes::gpu::format::FlsReader reader(fls_path);
-	auto                    rowgroup = reader.read_rowgroup(0);
+	auto                              rowgroup = reader.read_rowgroup(0);
 	ASSERT_EQ(rowgroup.n_tuples, expected.size());
 	ASSERT_EQ(rowgroup.columns.size(), 1U);
 	EXPECT_EQ(rowgroup.columns[0].token, token);
 	if (token == fastlanes::OperatorToken::EXP_CONSTANT_I16) {
-		EXPECT_TRUE((std::holds_alternative<fastlanes::gpu::codec::host::CONSTANTColumn<int16_t>>(rowgroup.columns[0].host)));
+		EXPECT_TRUE(
+		    (std::holds_alternative<fastlanes::gpu::codec::host::CONSTANTColumn<int16_t>>(rowgroup.columns[0].host)));
 	} else {
 		EXPECT_TRUE((std::holds_alternative<fastlanes::gpu::codec::host::BPColumn<int16_t>>(rowgroup.columns[0].host)));
 	}
@@ -1809,10 +1771,10 @@ void expect_forced_i16_gpu_roundtrip(const fastlanes::OperatorToken token,
 }
 
 struct ExternalDictI16Fixture {
-	std::filesystem::path   root;
-	std::filesystem::path   fls_path;
-	std::vector<int16_t>    source;
-	std::vector<int16_t>    mapped;
+	std::filesystem::path    root;
+	std::filesystem::path    fls_path;
+	std::vector<int16_t>     source;
+	std::vector<int16_t>     mapped;
 	fastlanes::OperatorToken expected_ref_token;
 };
 
@@ -1820,13 +1782,13 @@ ExternalDictI16Fixture make_external_dict_i16_fixture(const size_t cardinality, 
 	if (cardinality == 0 || cardinality > 1024) {
 		throw std::invalid_argument("external dictionary fixture cardinality is outside the test range");
 	}
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+	const auto             suffix = std::chrono::steady_clock::now().time_since_epoch().count();
 	ExternalDictI16Fixture fixture;
-	fixture.root = std::filesystem::temp_directory_path() /
-	               ("fls_gpu_external_dict_i16_" + label + "_" + std::to_string(suffix));
+	fixture.root =
+	    std::filesystem::temp_directory_path() / ("fls_gpu_external_dict_i16_" + label + "_" + std::to_string(suffix));
 	fixture.fls_path = fixture.root / "data.fls";
-	fixture.expected_ref_token = cardinality <= 256U ? fastlanes::OperatorToken::EXP_DICT_I16_U08
-	                                                : fastlanes::OperatorToken::EXP_DICT_I16_U16;
+	fixture.expected_ref_token =
+	    cardinality <= 256U ? fastlanes::OperatorToken::EXP_DICT_I16_U08 : fastlanes::OperatorToken::EXP_DICT_I16_U16;
 	std::filesystem::create_directories(fixture.root);
 
 	const size_t n_values = 12U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
@@ -1861,7 +1823,7 @@ void set_external_dict_source(fastlanes::gpu::execution::Column& column, const u
 		    if constexpr (std::is_same_v<PayloadT, fastlanes::gpu::codec::host::DICTREFColumn<int16_t, uint8_t>> ||
 		                  std::is_same_v<PayloadT, fastlanes::gpu::codec::host::DICTREFColumn<int16_t, uint16_t>>) {
 			    payload.index_column_index = source_index;
-			    updated                     = true;
+			    updated                    = true;
 		    }
 	    },
 	    column.host);
@@ -1870,7 +1832,8 @@ void set_external_dict_source(fastlanes::gpu::execution::Column& column, const u
 	}
 }
 
-fastlanes::gpu::execution::Column make_test_alias_column(const size_t n_values, const size_t target, const std::string& name) {
+fastlanes::gpu::execution::Column
+make_test_alias_column(const size_t n_values, const size_t target, const std::string& name) {
 	fastlanes::gpu::execution::Column alias {};
 	alias.name            = name;
 	alias.token           = fastlanes::OperatorToken::EXP_EQUAL;
@@ -1901,7 +1864,7 @@ TEST(ExternalDictionaryI16, Full) {
 		ASSERT_EQ(ref_descriptor->encoding_rpn()->operator_tokens()->Get(0), fixture.expected_ref_token);
 
 		fastlanes::gpu::format::FlsReader reader(fixture.fls_path);
-		auto rowgroup = reader.read_rowgroup_zero_copy_materialized(0);
+		auto                              rowgroup = reader.read_rowgroup_zero_copy_materialized(0);
 		ASSERT_EQ(rowgroup.columns.size(), 2U);
 		ASSERT_TRUE(rowgroup.backing_storage);
 		EXPECT_EQ(rowgroup.columns[1].token, fixture.expected_ref_token);
@@ -1932,8 +1895,10 @@ TEST(ExternalDictionaryI16, Full) {
 			    using ColumnT = std::decay_t<decltype(column)>;
 			    if constexpr (std::is_same_v<ColumnT, fastlanes::gpu::codec::host::DICTFFORColumn<int16_t, uint8_t>> ||
 			                  std::is_same_v<ColumnT, fastlanes::gpu::codec::host::DICTFFORColumn<int16_t, uint16_t>> ||
-			                  std::is_same_v<ColumnT, fastlanes::gpu::codec::host::DICTSLPATCHColumn<int16_t, uint8_t>> ||
-			                  std::is_same_v<ColumnT, fastlanes::gpu::codec::host::DICTSLPATCHColumn<int16_t, uint16_t>>) {
+			                  std::is_same_v<ColumnT,
+			                                 fastlanes::gpu::codec::host::DICTSLPATCHColumn<int16_t, uint8_t>> ||
+			                  std::is_same_v<ColumnT,
+			                                 fastlanes::gpu::codec::host::DICTSLPATCHColumn<int16_t, uint16_t>>) {
 				    EXPECT_EQ(column.keys.get(), borrowed_keys);
 				    EXPECT_FALSE(column.keys.owns());
 			    }
@@ -1958,9 +1923,9 @@ TEST(ExternalDictionaryI16, Full) {
 }
 
 TEST(ExternalDictionaryI16, AliasChain) {
-	auto fixture = make_external_dict_i16_fixture(61U, "alias_chain");
+	auto                              fixture = make_external_dict_i16_fixture(61U, "alias_chain");
 	fastlanes::gpu::format::FlsReader reader(fixture.fls_path);
-	auto rowgroup = reader.read_rowgroup_zero_copy_materialized(0);
+	auto                              rowgroup = reader.read_rowgroup_zero_copy_materialized(0);
 	ASSERT_EQ(rowgroup.columns.size(), 2U);
 	set_external_dict_source(rowgroup.columns[1], 2U);
 	rowgroup.columns.push_back(make_test_alias_column(rowgroup.n_values, 3U, "alias_1"));
@@ -1976,15 +1941,15 @@ TEST(ExternalDictionaryI16, AliasChain) {
 }
 
 TEST(ExternalDictionaryI16, DependencyErrors) {
-	auto fixture = make_external_dict_i16_fixture(300U, "dependency_errors");
+	auto                              fixture = make_external_dict_i16_fixture(300U, "dependency_errors");
 	fastlanes::gpu::format::FlsReader reader(fixture.fls_path);
-	const auto expect_error = [](auto&& action, const std::string& expected_fragment) {
-		try {
-			action();
-			FAIL() << "expected DICTREF resolution to fail";
-		} catch (const std::exception& error) {
-			EXPECT_NE(std::string(error.what()).find(expected_fragment), std::string::npos) << error.what();
-		}
+	const auto                        expect_error = [](auto&& action, const std::string& expected_fragment) {
+        try {
+            action();
+            FAIL() << "expected DICTREF resolution to fail";
+        } catch (const std::exception& error) {
+            EXPECT_NE(std::string(error.what()).find(expected_fragment), std::string::npos) << error.what();
+        }
 	};
 
 	{
@@ -1995,18 +1960,19 @@ TEST(ExternalDictionaryI16, DependencyErrors) {
 		fastlanes::gpu::execution::free_rowgroup(rowgroup);
 	}
 	{
-		auto rowgroup  = reader.read_rowgroup_zero_copy_materialized(0);
-		auto expressions = fastlanes::gpu::expression::assemble(rowgroup);
+		auto rowgroup         = reader.read_rowgroup_zero_copy_materialized(0);
+		auto expressions      = fastlanes::gpu::expression::assemble(rowgroup);
 		expressions[0].column = nullptr;
 		expect_error([&] { fastlanes::gpu::execution::resolve_dict_refs(expressions); }, "source column 0 is missing");
 		fastlanes::gpu::execution::free_rowgroup(rowgroup);
 	}
 	{
-		auto rowgroup = reader.read_rowgroup_zero_copy_materialized(0);
-		rowgroup.columns[0].host = fastlanes::gpu::codec::host::CONSTANTColumn<int16_t> {rowgroup.n_values, 0};
+		auto rowgroup             = reader.read_rowgroup_zero_copy_materialized(0);
+		rowgroup.columns[0].host  = fastlanes::gpu::codec::host::CONSTANTColumn<int16_t> {rowgroup.n_values, 0};
 		rowgroup.columns[0].token = fastlanes::OperatorToken::EXP_CONSTANT_I16;
-		auto expressions = fastlanes::gpu::expression::assemble(rowgroup);
-		expect_error([&] { fastlanes::gpu::execution::resolve_dict_refs(expressions); }, "expects a 16-bit BP/FFOR/SLPATCH");
+		auto expressions          = fastlanes::gpu::expression::assemble(rowgroup);
+		expect_error([&] { fastlanes::gpu::execution::resolve_dict_refs(expressions); },
+		             "expects a 16-bit BP/FFOR/SLPATCH");
 		fastlanes::gpu::execution::free_rowgroup(rowgroup);
 	}
 
@@ -2014,9 +1980,9 @@ TEST(ExternalDictionaryI16, DependencyErrors) {
 }
 
 TEST(ExternalDictionaryI16, CycleDetection) {
-	auto fixture = make_external_dict_i16_fixture(61U, "cycle");
+	auto                              fixture = make_external_dict_i16_fixture(61U, "cycle");
 	fastlanes::gpu::format::FlsReader reader(fixture.fls_path);
-	auto rowgroup = reader.read_rowgroup_zero_copy_materialized(0);
+	auto                              rowgroup = reader.read_rowgroup_zero_copy_materialized(0);
 	set_external_dict_source(rowgroup.columns[1], 2U);
 	rowgroup.columns.push_back(make_test_alias_column(rowgroup.n_values, 1U, "cycle_alias"));
 	auto expressions = fastlanes::gpu::expression::assemble(rowgroup);
@@ -2035,10 +2001,10 @@ TEST(ExternalDictionaryI16, SelectedVectors) {
 	if (!cuda_available_for_reader_tests()) {
 		GTEST_SKIP() << "CUDA device not available.";
 	}
-	auto fixture = make_external_dict_i16_fixture(300U, "selected_vectors");
+	auto                              fixture = make_external_dict_i16_fixture(300U, "selected_vectors");
 	fastlanes::gpu::format::FlsReader reader(fixture.fls_path);
-	auto rowgroup   = reader.read_rowgroup_zero_copy_materialized(0);
-	auto expressions = fastlanes::gpu::expression::assemble(rowgroup);
+	auto                              rowgroup    = reader.read_rowgroup_zero_copy_materialized(0);
+	auto                              expressions = fastlanes::gpu::expression::assemble(rowgroup);
 	ASSERT_TRUE(fastlanes::gpu::execution::has_unresolved_dict_ref(rowgroup.columns[1].host));
 
 	fastlanes::gpu::runtime::ExecutionWorkset      workset {};
@@ -2058,9 +2024,8 @@ TEST(ExternalDictionaryI16, SelectedVectors) {
 	const auto& output = std::get<std::shared_ptr<int16_t[]>>(result.columns[1]->values);
 	for (size_t chunk = 0; chunk < selected_vectors.size(); ++chunk) {
 		for (size_t row = 0; row < 2U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR; ++row) {
-			const size_t source = static_cast<size_t>(selected_vectors[chunk]) *
-			                          fastlanes::gpu::codec::consts::VALUES_PER_VECTOR +
-			                      row;
+			const size_t source =
+			    static_cast<size_t>(selected_vectors[chunk]) * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + row;
 			const size_t destination = chunk * 2U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + row;
 			ASSERT_EQ(output[destination], fixture.mapped[source]) << "chunk=" << chunk << " row=" << row;
 		}
@@ -2085,7 +2050,8 @@ TEST(Reader, CapabilityTableIsUniqueAndCoversNewI16Tokens) {
 	EXPECT_TRUE(fastlanes::gpu::expression::is_supported_token(fastlanes::OperatorToken::EXP_DELTA_I16));
 	EXPECT_FALSE(fastlanes::gpu::expression::is_supported_token(fastlanes::OperatorToken::EXP_NULL_I16));
 	EXPECT_FALSE(fastlanes::gpu::expression::is_sparse_read_supported_token(fastlanes::OperatorToken::EXP_NULL_I16));
-	EXPECT_TRUE(fastlanes::gpu::expression::is_sparse_read_supported_token(fastlanes::OperatorToken::EXP_UNCOMPRESSED_I08));
+	EXPECT_TRUE(
+	    fastlanes::gpu::expression::is_sparse_read_supported_token(fastlanes::OperatorToken::EXP_UNCOMPRESSED_I08));
 	EXPECT_TRUE(fastlanes::gpu::expression::is_supported_token(fastlanes::OperatorToken::EXP_DICT_I16_U08));
 	EXPECT_TRUE(fastlanes::gpu::expression::is_supported_token(fastlanes::OperatorToken::EXP_DICT_I16_U16));
 }
@@ -2095,8 +2061,7 @@ TEST(Reader, ConstantI16GpuRoundtripHandlesLargePartialRowgroup) {
 		GTEST_SKIP() << "CUDA device not available.";
 	}
 	const std::vector<int16_t> expected(65U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + 7U, -12345);
-	expect_forced_i16_gpu_roundtrip(
-	    fastlanes::OperatorToken::EXP_CONSTANT_I16, "constant_i16_large_partial", expected);
+	expect_forced_i16_gpu_roundtrip(fastlanes::OperatorToken::EXP_CONSTANT_I16, "constant_i16_large_partial", expected);
 }
 
 TEST(Reader, UncompressedI16GpuRoundtripHandlesLargePartialRowgroup) {
@@ -2112,13 +2077,12 @@ TEST(Reader, UncompressedI16GpuRoundtripHandlesLargePartialRowgroup) {
 }
 
 template <typename T>
-std::filesystem::path make_forced_fls_fixture(const fastlanes::OperatorToken token,
-	                                                const std::string&              label,
-	                                                const std::vector<T>&           values) {
+std::filesystem::path
+make_forced_fls_fixture(const fastlanes::OperatorToken token, const std::string& label, const std::vector<T>& values) {
 	const auto root = reader_fixture_root(label);
 	std::filesystem::remove_all(root);
 	std::filesystem::create_directories(root);
-	const auto fls_path = root / "data.fls";
+	const auto                                   fls_path = root / "data.fls";
 	const std::array<fastlanes::MemoryColumn, 1> columns {
 	    fastlanes::MemoryColumn {"value", std::span<const T>(values.data(), values.size())}};
 	fastlanes::Connection writer;
@@ -2128,30 +2092,29 @@ std::filesystem::path make_forced_fls_fixture(const fastlanes::OperatorToken tok
 }
 
 TEST(ExternalDictionaryI16, RawIndexPayloadsAndOwnedKeys) {
-	const auto run_case = [&]<typename SourceT, typename IndexT>(
-	                          const fastlanes::OperatorToken source_token,
-	                          const fastlanes::OperatorToken resolved_token,
-	                          const std::string&              label,
-	                          const size_t                    key_count,
-	                          const std::vector<SourceT>&     indexes) {
-		const auto fls_path = make_forced_fls_fixture(source_token, label, indexes);
+	const auto run_case = [&]<typename SourceT, typename IndexT>(const fastlanes::OperatorToken source_token,
+	                                                             const fastlanes::OperatorToken resolved_token,
+	                                                             const std::string&             label,
+	                                                             const size_t                   key_count,
+	                                                             const std::vector<SourceT>&    indexes) {
+		const auto                        fls_path = make_forced_fls_fixture(source_token, label, indexes);
 		fastlanes::gpu::format::FlsReader reader(fls_path);
-		auto rowgroup = reader.read_rowgroup_zero_copy_materialized(0);
+		auto                              rowgroup = reader.read_rowgroup_zero_copy_materialized(0);
 		ASSERT_EQ(rowgroup.columns.size(), 1U);
 
-		auto* keys = new uint16_t[key_count];
+		auto*                keys = new uint16_t[key_count];
 		std::vector<int16_t> expected_keys(key_count);
 		for (size_t index = 0; index < key_count; ++index) {
 			expected_keys[index] = static_cast<int16_t>(-15000 + static_cast<int>(index) * 41);
 			keys[index]          = to_column_bits(expected_keys[index]);
 		}
-		const auto* original_keys = keys;
+		const auto*                       original_keys = keys;
 		fastlanes::gpu::execution::Column target {};
 		target.name  = "external";
 		target.token = std::is_same_v<IndexT, uint8_t> ? fastlanes::OperatorToken::EXP_DICT_I16_U08
-		                                              : fastlanes::OperatorToken::EXP_DICT_I16_U16;
-		target.host = fastlanes::gpu::codec::host::DICTREFColumn<int16_t, IndexT> {
-		    rowgroup.n_values, 0U, keys, key_count};
+		                                               : fastlanes::OperatorToken::EXP_DICT_I16_U16;
+		target.host =
+		    fastlanes::gpu::codec::host::DICTREFColumn<int16_t, IndexT> {rowgroup.n_values, 0U, keys, key_count};
 		rowgroup.columns.push_back(std::move(target));
 
 		auto expressions = fastlanes::gpu::expression::assemble(rowgroup);
@@ -2161,7 +2124,8 @@ TEST(ExternalDictionaryI16, RawIndexPayloadsAndOwnedKeys) {
 		    [&](const auto& column) {
 			    using ColumnT = std::decay_t<decltype(column)>;
 			    if constexpr (std::is_same_v<ColumnT, fastlanes::gpu::codec::host::DICTFFORColumn<int16_t, IndexT>> ||
-			                  std::is_same_v<ColumnT, fastlanes::gpu::codec::host::DICTSLPATCHColumn<int16_t, IndexT>>) {
+			                  std::is_same_v<ColumnT,
+			                                 fastlanes::gpu::codec::host::DICTSLPATCHColumn<int16_t, IndexT>>) {
 				    EXPECT_EQ(column.keys.get(), original_keys);
 				    EXPECT_TRUE(column.keys.owns());
 			    }
@@ -2185,39 +2149,39 @@ TEST(ExternalDictionaryI16, RawIndexPayloadsAndOwnedKeys) {
 		fastlanes::gpu::execution::free_rowgroup(rowgroup);
 	};
 
-	const size_t n_values = 4U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
-	std::vector<int8_t> bp_i8(n_values);
+	const size_t         n_values = 4U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
+	std::vector<int8_t>  bp_i8(n_values);
 	std::vector<int16_t> ffor_i16(n_values);
 	std::vector<int16_t> slpatch_i16(n_values);
 	for (size_t row = 0; row < n_values; ++row) {
-		bp_i8[row]      = static_cast<int8_t>(row % 61U);
-		ffor_i16[row]   = static_cast<int16_t>(row % 300U);
+		bp_i8[row]       = static_cast<int8_t>(row % 61U);
+		ffor_i16[row]    = static_cast<int16_t>(row % 300U);
 		slpatch_i16[row] = static_cast<int16_t>((row % 257U == 0U) ? 299U : (row % 7U));
 	}
 	run_case.template operator()<int8_t, uint8_t>(fastlanes::OperatorToken::EXP_UNCOMPRESSED_I08,
-	                                               fastlanes::OperatorToken::EXP_DICT_I16_FFOR_U08,
-	                                               "external_raw_bp_i8",
-	                                               61U,
-	                                               bp_i8);
+	                                              fastlanes::OperatorToken::EXP_DICT_I16_FFOR_U08,
+	                                              "external_raw_bp_i8",
+	                                              61U,
+	                                              bp_i8);
 	run_case.template operator()<int16_t, uint16_t>(fastlanes::OperatorToken::EXP_FFOR_I16,
-	                                                 fastlanes::OperatorToken::EXP_DICT_I16_FFOR_U16,
-	                                                 "external_raw_ffor_i16",
-	                                                 300U,
-	                                                 ffor_i16);
+	                                                fastlanes::OperatorToken::EXP_DICT_I16_FFOR_U16,
+	                                                "external_raw_ffor_i16",
+	                                                300U,
+	                                                ffor_i16);
 	run_case.template operator()<int16_t, uint16_t>(fastlanes::OperatorToken::EXP_FFOR_SLPATCH_I16,
-	                                                 fastlanes::OperatorToken::EXP_DICT_I16_FFOR_SLPATCH_U16,
-	                                                 "external_raw_slpatch_i16",
-	                                                 300U,
-	                                                 slpatch_i16);
+	                                                fastlanes::OperatorToken::EXP_DICT_I16_FFOR_SLPATCH_U16,
+	                                                "external_raw_slpatch_i16",
+	                                                300U,
+	                                                slpatch_i16);
 }
 
 template <typename T>
 void expect_forced_delta_cpu_gpu_roundtrip(const fastlanes::OperatorToken token,
-	                                       const std::string&              label,
-	                                       const std::vector<T>&           expected) {
-	const auto fls_path = make_forced_fls_fixture<T>(token, label, expected);
-	const auto handle   = fastlanes::gpu::format::detail::load_table_descriptor(fls_path);
-	const auto* table   = handle.Get();
+                                           const std::string&             label,
+                                           const std::vector<T>&          expected) {
+	const auto  fls_path = make_forced_fls_fixture<T>(token, label, expected);
+	const auto  handle   = fastlanes::gpu::format::detail::load_table_descriptor(fls_path);
+	const auto* table    = handle.Get();
 	ASSERT_NE(table, nullptr);
 	ASSERT_NE(table->m_rowgroup_descriptors(), nullptr);
 	ASSERT_EQ(table->m_rowgroup_descriptors()->size(), 1U);
@@ -2232,10 +2196,10 @@ void expect_forced_delta_cpu_gpu_roundtrip(const fastlanes::OperatorToken token,
 
 	// FastLanes CPU is the format oracle; compare it bit-for-bit before
 	// checking every GPU launch configuration.
-	auto connection = fastlanes::connect();
-	auto table_reader = connection->read_fls(fls_path);
-	auto rowgroup_reader = table_reader->get_rowgroup_reader(0);
-	auto cpu_rowgroup = rowgroup_reader->materialize();
+	auto        connection      = fastlanes::connect();
+	auto        table_reader    = connection->read_fls(fls_path);
+	auto        rowgroup_reader = table_reader->get_rowgroup_reader(0);
+	auto        cpu_rowgroup    = rowgroup_reader->materialize();
 	const auto* cpu_column = std::get_if<fastlanes::up<fastlanes::TypedCol<T>>>(&cpu_rowgroup->internal_rowgroup[0]);
 	ASSERT_NE(cpu_column, nullptr);
 	ASSERT_NE(cpu_column->get(), nullptr);
@@ -2244,7 +2208,7 @@ void expect_forced_delta_cpu_gpu_roundtrip(const fastlanes::OperatorToken token,
 	}
 
 	fastlanes::gpu::format::FlsReader reader(fls_path);
-	auto                    rowgroup = reader.read_rowgroup(0);
+	auto                              rowgroup = reader.read_rowgroup(0);
 	ASSERT_EQ(rowgroup.n_tuples, expected.size());
 	ASSERT_EQ(rowgroup.columns.size(), 1U);
 	EXPECT_TRUE((std::holds_alternative<fastlanes::gpu::codec::host::DELTAColumn<T>>(rowgroup.columns[0].host)));
@@ -2257,22 +2221,23 @@ void expect_forced_delta_cpu_gpu_roundtrip(const fastlanes::OperatorToken token,
 		standalone_config.unpack_n_vectors = 4;
 		standalone_config.write_out        = true;
 		standalone_config.delta_decoder    = decoder;
-		const auto standalone = fastlanes::gpu::execution::decompress(expressions[0], standalone_config);
-		const auto& standalone_output = std::get<std::shared_ptr<T[]>>(standalone);
+		const auto  standalone             = fastlanes::gpu::execution::decompress(expressions[0], standalone_config);
+		const auto& standalone_output      = std::get<std::shared_ptr<T[]>>(standalone);
 		for (size_t row = 0; row < expected.size(); ++row) {
 			ASSERT_EQ(standalone_output[row], expected[row]) << "standalone GPU row=" << row;
 		}
-		const auto standalone_hot = fastlanes::gpu::execution::decompress(expressions[0], standalone_config);
+		const auto  standalone_hot        = fastlanes::gpu::execution::decompress(expressions[0], standalone_config);
 		const auto& standalone_hot_output = std::get<std::shared_ptr<T[]>>(standalone_hot);
 		for (size_t row = 0; row < expected.size(); ++row) {
 			ASSERT_EQ(standalone_hot_output[row], expected[row]) << "hot standalone GPU row=" << row;
 		}
 
 		for (const unsigned unpack_n_vectors : {1U, 2U, 4U}) {
-			for (const auto strategy :
-			     {fastlanes::gpu::execution::LaunchStrategy::MixedDispatch, fastlanes::gpu::execution::LaunchStrategy::TypedBatches}) {
-				SCOPED_TRACE(std::string("unpack=") + std::to_string(unpack_n_vectors) +
-				             (strategy == fastlanes::gpu::execution::LaunchStrategy::MixedDispatch ? " mixed" : " typed"));
+			for (const auto strategy : {fastlanes::gpu::execution::LaunchStrategy::MixedDispatch,
+			                            fastlanes::gpu::execution::LaunchStrategy::TypedBatches}) {
+				SCOPED_TRACE(
+				    std::string("unpack=") + std::to_string(unpack_n_vectors) +
+				    (strategy == fastlanes::gpu::execution::LaunchStrategy::MixedDispatch ? " mixed" : " typed"));
 				fastlanes::gpu::execution::ExecutionConfig config {};
 				config.unpack_n_vectors = unpack_n_vectors;
 				config.launch_strategy  = strategy;
@@ -2289,9 +2254,9 @@ void expect_forced_delta_cpu_gpu_roundtrip(const fastlanes::OperatorToken token,
 			}
 		}
 
-		fastlanes::gpu::runtime::ExecutionWorkset selected_workset {};
+		fastlanes::gpu::runtime::ExecutionWorkset      selected_workset {};
 		fastlanes::gpu::runtime::ExecutionWorksetGuard selected_guard(selected_workset);
-		fastlanes::gpu::execution::ExecutionConfig selected_config {};
+		fastlanes::gpu::execution::ExecutionConfig     selected_config {};
 		selected_config.unpack_n_vectors = 4;
 		selected_config.launch_strategy  = fastlanes::gpu::execution::LaunchStrategy::MixedDispatch;
 		selected_config.delta_decoder    = decoder;
@@ -2309,7 +2274,8 @@ void expect_forced_delta_cpu_gpu_roundtrip(const fastlanes::OperatorToken token,
 		for (size_t chunk = 0; chunk < selected_vectors.size(); ++chunk) {
 			for (size_t row = 0; row < 4U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR; ++row) {
 				const size_t expected_row =
-				    static_cast<size_t>(selected_vectors[chunk]) * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + row;
+				    static_cast<size_t>(selected_vectors[chunk]) * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR +
+				    row;
 				const size_t output_row = chunk * 4U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + row;
 				ASSERT_EQ(selected_output[output_row], expected[expected_row])
 				    << "selected chunk=" << chunk << " row=" << row;
@@ -2323,10 +2289,11 @@ TEST(Reader, CompactAllVectorsMatchesOriginalRowgroupOnGpu) {
 		GTEST_SKIP() << "CUDA device not available.";
 	}
 	const char* path_env = std::getenv("FLS_GPU_COMPACT_TEST_FILE");
-	const auto fls_path = path_env ? std::filesystem::path(path_env) : make_sparse_vector_bundle_fixture();
+	const auto  fls_path = path_env ? std::filesystem::path(path_env) : make_sparse_vector_bundle_fixture();
 	ASSERT_TRUE(std::filesystem::exists(fls_path));
 	if (path_env == nullptr) {
-		fastlanes::gpu::format::write_sparse_vector_bundle(fls_path, fastlanes::gpu::format::sparse_vector_bundle_path(fls_path));
+		fastlanes::gpu::format::write_sparse_vector_bundle(fls_path,
+		                                                   fastlanes::gpu::format::sparse_vector_bundle_path(fls_path));
 	}
 	size_t rowgroup_index = 0U;
 	if (const char* rowgroup_env = std::getenv("FLS_GPU_COMPACT_TEST_ROWGROUP");
@@ -2335,22 +2302,22 @@ TEST(Reader, CompactAllVectorsMatchesOriginalRowgroupOnGpu) {
 	}
 	fastlanes::gpu::format::FlsReader reader(fls_path);
 	ASSERT_LT(rowgroup_index, reader.rowgroup_count());
-	auto original = reader.read_rowgroup_zero_copy_materialized(rowgroup_index);
-	const size_t original_n_values = original.n_values;
-	auto original_expressions = fastlanes::gpu::expression::assemble(original);
+	auto                                       original = reader.read_rowgroup_zero_copy_materialized(rowgroup_index);
+	const size_t                               original_n_values    = original.n_values;
+	auto                                       original_expressions = fastlanes::gpu::expression::assemble(original);
 	fastlanes::gpu::execution::ExecutionConfig config {};
 	config.unpack_n_vectors = 1U;
 	config.write_out        = true;
-	const auto expected = fastlanes::gpu::execution::decompress_rowgroup(original_expressions, config);
+	const auto expected     = fastlanes::gpu::execution::decompress_rowgroup(original_expressions, config);
 
-	auto compact = reader.read_rowgroup_zero_copy_materialized(rowgroup_index);
+	auto compact  = reader.read_rowgroup_zero_copy_materialized(rowgroup_index);
 	auto resolved = fastlanes::gpu::expression::assemble(compact);
 	fastlanes::gpu::execution::resolve_dict_refs(resolved);
 	std::vector<uint32_t> vectors(compact.n_vecs);
 	std::iota(vectors.begin(), vectors.end(), uint32_t {0});
 	fastlanes::gpu::runtime::compact_selected_vectors(compact, vectors);
-	auto compact_expressions = fastlanes::gpu::expression::assemble(compact);
-	const auto actual = fastlanes::gpu::execution::decompress_rowgroup(compact_expressions, config);
+	auto       compact_expressions = fastlanes::gpu::expression::assemble(compact);
+	const auto actual              = fastlanes::gpu::execution::decompress_rowgroup(compact_expressions, config);
 
 	ASSERT_EQ(actual.columns.size(), expected.columns.size());
 	for (size_t column = 0; column < expected.columns.size(); ++column) {
@@ -2358,7 +2325,7 @@ TEST(Reader, CompactAllVectorsMatchesOriginalRowgroupOnGpu) {
 		ASSERT_TRUE(actual.columns[column].has_value()) << "column=" << column;
 		std::visit(
 		    [&](const auto& expected_ptr) {
-			    using PtrT = std::decay_t<decltype(expected_ptr)>;
+			    using PtrT             = std::decay_t<decltype(expected_ptr)>;
 			    const auto& actual_ptr = std::get<PtrT>(actual.columns[column]->values);
 			    for (size_t row = 0; row < original_n_values; ++row) {
 				    ASSERT_EQ(actual_ptr[row], expected_ptr[row]) << "column=" << column << " row=" << row;
@@ -2368,20 +2335,21 @@ TEST(Reader, CompactAllVectorsMatchesOriginalRowgroupOnGpu) {
 	}
 
 	for (uint32_t source_vector = 0; source_vector < original.n_vecs; ++source_vector) {
-		auto single = reader.read_rowgroup_zero_copy_materialized(rowgroup_index);
+		auto single          = reader.read_rowgroup_zero_copy_materialized(rowgroup_index);
 		auto single_resolved = fastlanes::gpu::expression::assemble(single);
 		fastlanes::gpu::execution::resolve_dict_refs(single_resolved);
 		fastlanes::gpu::runtime::compact_selected_vectors(single, std::vector<uint32_t> {source_vector});
-		auto single_expressions = fastlanes::gpu::expression::assemble(single);
-		const auto single_actual = fastlanes::gpu::execution::decompress_rowgroup(single_expressions, config);
-		const size_t source_begin = static_cast<size_t>(source_vector) * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
-		const size_t compare_count = std::min<size_t>(fastlanes::gpu::codec::consts::VALUES_PER_VECTOR,
-		                                              original_n_values - source_begin);
+		auto         single_expressions = fastlanes::gpu::expression::assemble(single);
+		const auto   single_actual      = fastlanes::gpu::execution::decompress_rowgroup(single_expressions, config);
+		const size_t source_begin =
+		    static_cast<size_t>(source_vector) * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
+		const size_t compare_count =
+		    std::min<size_t>(fastlanes::gpu::codec::consts::VALUES_PER_VECTOR, original_n_values - source_begin);
 		for (size_t column = 0; column < expected.columns.size(); ++column) {
 			ASSERT_TRUE(single_actual.columns[column].has_value()) << "column=" << column;
 			std::visit(
 			    [&](const auto& expected_ptr) {
-				    using PtrT = std::decay_t<decltype(expected_ptr)>;
+				    using PtrT             = std::decay_t<decltype(expected_ptr)>;
 				    const auto& actual_ptr = std::get<PtrT>(single_actual.columns[column]->values);
 				    for (size_t row = 0; row < compare_count; ++row) {
 					    ASSERT_EQ(actual_ptr[row], expected_ptr[source_begin + row])
@@ -2397,7 +2365,7 @@ TEST(Reader, CompactAllVectorsMatchesOriginalRowgroupOnGpu) {
 		if (const char* vectors_env = std::getenv("FLS_GPU_COMPACT_TEST_VECTORS");
 		    vectors_env != nullptr && *vectors_env != '\0') {
 			std::istringstream input(vectors_env);
-			std::string token;
+			std::string        token;
 			while (std::getline(input, token, ',')) {
 				sparse_vectors.push_back(static_cast<uint32_t>(std::stoul(token)));
 			}
@@ -2409,29 +2377,30 @@ TEST(Reader, CompactAllVectorsMatchesOriginalRowgroupOnGpu) {
 			}
 		}
 		const ScopedEnvironmentVariable mirror("FLS_GPU_VECTOR_BUNDLE_DEVICE_SCATTER_CPU_MIRROR", "1");
-		const ScopedEnvironmentVariable mirror_limit(
-		    "FLS_GPU_VECTOR_BUNDLE_DEVICE_SCATTER_CPU_MIRROR_MAX_BYTES", "1536");
-		auto sparse = reader.materialize_zero_copy_rowgroup(
-		    reader.read_rowgroup_zero_copy_selected_vectors_packed(rowgroup_index, sparse_vectors));
+		const ScopedEnvironmentVariable mirror_limit("FLS_GPU_VECTOR_BUNDLE_DEVICE_SCATTER_CPU_MIRROR_MAX_BYTES",
+		                                             "1536");
+		auto                            sparse = reader.materialize_zero_copy_rowgroup(
+            reader.read_rowgroup_zero_copy_selected_vectors_packed(rowgroup_index, sparse_vectors));
 		auto sparse_resolved = fastlanes::gpu::expression::assemble(sparse);
 		fastlanes::gpu::execution::resolve_dict_refs(sparse_resolved);
 		fastlanes::gpu::runtime::compact_selected_vectors(sparse, sparse_vectors);
-		auto sparse_expressions = fastlanes::gpu::expression::assemble(sparse);
-		const auto sparse_actual = fastlanes::gpu::execution::decompress_rowgroup(sparse_expressions, config);
+		auto       sparse_expressions = fastlanes::gpu::expression::assemble(sparse);
+		const auto sparse_actual      = fastlanes::gpu::execution::decompress_rowgroup(sparse_expressions, config);
 		for (size_t column = 0; column < expected.columns.size(); ++column) {
 			ASSERT_TRUE(sparse_actual.columns[column].has_value()) << "column=" << column;
 			std::visit(
 			    [&](const auto& expected_ptr) {
-				    using PtrT = std::decay_t<decltype(expected_ptr)>;
+				    using PtrT             = std::decay_t<decltype(expected_ptr)>;
 				    const auto& actual_ptr = std::get<PtrT>(sparse_actual.columns[column]->values);
 				    for (size_t selected_index = 0; selected_index < sparse_vectors.size(); ++selected_index) {
 					    const size_t source_begin = static_cast<size_t>(sparse_vectors[selected_index]) *
 					                                fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
-					    const size_t compare_count = std::min<size_t>(
-					        fastlanes::gpu::codec::consts::VALUES_PER_VECTOR, original_n_values - source_begin);
+					    const size_t compare_count = std::min<size_t>(fastlanes::gpu::codec::consts::VALUES_PER_VECTOR,
+					                                                  original_n_values - source_begin);
 					    for (size_t row = 0; row < compare_count; ++row) {
-						    ASSERT_EQ(actual_ptr[selected_index * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + row],
-						              expected_ptr[source_begin + row])
+						    ASSERT_EQ(
+						        actual_ptr[selected_index * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + row],
+						        expected_ptr[source_begin + row])
 						        << "source_vector=" << sparse_vectors[selected_index] << " column=" << column
 						        << " row=" << row;
 					    }
@@ -2447,13 +2416,12 @@ TEST(Reader, DeltaI08CpuGpuRoundtripHandlesLargePartialRowgroup) {
 		GTEST_SKIP() << "CUDA device not available.";
 	}
 	std::vector<int8_t> expected(65U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + 7U);
-	int8_t             value = -101;
+	int8_t              value = -101;
 	for (size_t row = 0; row < expected.size(); ++row) {
 		value         = static_cast<int8_t>(value + static_cast<int8_t>((row % 9U) - 4));
 		expected[row] = value;
 	}
-	expect_forced_delta_cpu_gpu_roundtrip(
-	    fastlanes::OperatorToken::EXP_DELTA_I08, "delta_i08_large_partial", expected);
+	expect_forced_delta_cpu_gpu_roundtrip(fastlanes::OperatorToken::EXP_DELTA_I08, "delta_i08_large_partial", expected);
 }
 
 TEST(Reader, DeltaI16CpuGpuRoundtripHandlesLargePartialRowgroup) {
@@ -2466,16 +2434,15 @@ TEST(Reader, DeltaI16CpuGpuRoundtripHandlesLargePartialRowgroup) {
 		value         = static_cast<int16_t>(value + static_cast<int16_t>((row % 31U) - 15));
 		expected[row] = value;
 	}
-	expect_forced_delta_cpu_gpu_roundtrip(
-	    fastlanes::OperatorToken::EXP_DELTA_I16, "delta_i16_large_partial", expected);
+	expect_forced_delta_cpu_gpu_roundtrip(fastlanes::OperatorToken::EXP_DELTA_I16, "delta_i16_large_partial", expected);
 }
 
 TEST(DeltaDecode, SelectedVectors) {
 	if (!cuda_available_for_reader_tests()) {
 		GTEST_SKIP() << "CUDA device not available.";
 	}
-	constexpr size_t vector_count = 10U;
-	const size_t     n_values     = vector_count * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
+	constexpr size_t    vector_count = 10U;
+	const size_t        n_values     = vector_count * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
 	std::vector<int8_t> expected(n_values);
 	uint8_t             bits = 241U;
 	for (size_t row = 0; row < n_values; ++row) {
@@ -2483,11 +2450,11 @@ TEST(DeltaDecode, SelectedVectors) {
 		std::memcpy(&expected[row], &bits, sizeof(bits));
 	}
 
-	const auto fls_path = make_forced_fls_fixture(
-	    fastlanes::OperatorToken::EXP_DELTA_I08, "delta_decode_selected_vectors", expected);
+	const auto fls_path =
+	    make_forced_fls_fixture(fastlanes::OperatorToken::EXP_DELTA_I08, "delta_decode_selected_vectors", expected);
 	fastlanes::gpu::format::FlsReader reader(fls_path);
-	auto                    rowgroup   = reader.read_rowgroup(0);
-	auto                    expressions = fastlanes::gpu::expression::assemble(rowgroup);
+	auto                              rowgroup    = reader.read_rowgroup(0);
+	auto                              expressions = fastlanes::gpu::expression::assemble(rowgroup);
 
 	fastlanes::gpu::runtime::ExecutionWorkset      workset {};
 	fastlanes::gpu::runtime::ExecutionWorksetGuard guard(workset);
@@ -2505,9 +2472,8 @@ TEST(DeltaDecode, SelectedVectors) {
 	const auto& output = std::get<std::shared_ptr<int8_t[]>>(result.columns[0]->values);
 	for (size_t chunk = 0; chunk < selected_vectors.size(); ++chunk) {
 		for (size_t row = 0; row < 2U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR; ++row) {
-			const size_t source = static_cast<size_t>(selected_vectors[chunk]) *
-			                          fastlanes::gpu::codec::consts::VALUES_PER_VECTOR +
-			                      row;
+			const size_t source =
+			    static_cast<size_t>(selected_vectors[chunk]) * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + row;
 			const size_t destination = chunk * 2U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR + row;
 			ASSERT_EQ(output[destination], expected[source]) << "chunk=" << chunk << " row=" << row;
 		}
@@ -2518,20 +2484,20 @@ TEST(DeltaDecode, VectorTail) {
 	if (!cuda_available_for_reader_tests()) {
 		GTEST_SKIP() << "CUDA device not available.";
 	}
-	constexpr size_t vector_count = 7U;
-	const size_t     n_values     = vector_count * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
+	constexpr size_t     vector_count = 7U;
+	const size_t         n_values     = vector_count * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
 	std::vector<int16_t> expected(n_values);
-	uint16_t              bits = 65500U;
+	uint16_t             bits = 65500U;
 	for (size_t row = 0; row < n_values; ++row) {
 		bits = static_cast<uint16_t>(bits + static_cast<uint16_t>((row * 29U + 7U) & 0x1FFU));
 		std::memcpy(&expected[row], &bits, sizeof(bits));
 	}
 
-	const auto fls_path = make_forced_fls_fixture(
-	    fastlanes::OperatorToken::EXP_DELTA_I16, "delta_decode_vector_tail", expected);
+	const auto fls_path =
+	    make_forced_fls_fixture(fastlanes::OperatorToken::EXP_DELTA_I16, "delta_decode_vector_tail", expected);
 	fastlanes::gpu::format::FlsReader reader(fls_path);
-	auto                    rowgroup   = reader.read_rowgroup(0);
-	auto                    expressions = fastlanes::gpu::expression::assemble(rowgroup);
+	auto                              rowgroup    = reader.read_rowgroup(0);
+	auto                              expressions = fastlanes::gpu::expression::assemble(rowgroup);
 	ASSERT_EQ(rowgroup.n_vecs, vector_count);
 	fastlanes::gpu::execution::ExecutionConfig config {};
 	config.unpack_n_vectors = 4;
@@ -2550,7 +2516,7 @@ TEST(Reader, DeltaI08I16ShareOneMixedWorksetAndPreserveColumnOrder) {
 	if (!cuda_available_for_reader_tests()) {
 		GTEST_SKIP() << "CUDA device not available.";
 	}
-	const size_t n_values = 8U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
+	const size_t         n_values = 8U * fastlanes::gpu::codec::consts::VALUES_PER_VECTOR;
 	std::vector<int8_t>  expected_i8(n_values);
 	std::vector<int16_t> expected_i16(n_values);
 	for (size_t row = 0; row < n_values; ++row) {
@@ -2561,7 +2527,7 @@ TEST(Reader, DeltaI08I16ShareOneMixedWorksetAndPreserveColumnOrder) {
 	const auto root = reader_fixture_root("delta_i08_i16_mixed");
 	std::filesystem::remove_all(root);
 	std::filesystem::create_directories(root);
-	const auto fls_path = root / "data.fls";
+	const auto                                   fls_path = root / "data.fls";
 	const std::array<fastlanes::MemoryColumn, 2> columns {
 	    fastlanes::MemoryColumn {"i8", std::span<const int8_t>(expected_i8)},
 	    fastlanes::MemoryColumn {"i16", std::span<const int16_t>(expected_i16)}};
@@ -2570,16 +2536,16 @@ TEST(Reader, DeltaI08I16ShareOneMixedWorksetAndPreserveColumnOrder) {
 	writer.set_n_vectors_per_rowgroup(12).read_memory(columns).to_fls(fls_path);
 
 	fastlanes::gpu::format::FlsReader reader(fls_path);
-	auto                    rowgroup = reader.read_rowgroup(0);
-	auto                    expressions = fastlanes::gpu::expression::assemble(rowgroup);
+	auto                              rowgroup    = reader.read_rowgroup(0);
+	auto                              expressions = fastlanes::gpu::expression::assemble(rowgroup);
 	ASSERT_EQ(expressions.size(), 2U);
 
 	for (const auto decoder :
 	     {fastlanes::gpu::execution::DeltaDecoder::Stateful, fastlanes::gpu::execution::DeltaDecoder::Register}) {
 		SCOPED_TRACE(decoder == fastlanes::gpu::execution::DeltaDecoder::Register ? "register" : "stateful");
-		fastlanes::gpu::runtime::ExecutionWorkset workset {};
+		fastlanes::gpu::runtime::ExecutionWorkset      workset {};
 		fastlanes::gpu::runtime::ExecutionWorksetGuard guard(workset);
-		fastlanes::gpu::execution::ExecutionConfig config {};
+		fastlanes::gpu::execution::ExecutionConfig     config {};
 		config.unpack_n_vectors = 4;
 		config.launch_strategy  = fastlanes::gpu::execution::LaunchStrategy::MixedDispatch;
 		config.delta_decoder    = decoder;
@@ -2618,7 +2584,7 @@ TEST(Reader, DeltaI08I16ShareOneMixedWorksetAndPreserveColumnOrder) {
 
 TEST(Materialize, KickPinnedD2HPreservesZeroLengthEntries) {
 	fastlanes::gpu::runtime::ExecutionWorkset workset {};
-	auto&                           batch = workset.buffers.host_batches.get<int8_t>();
+	auto&                                     batch = workset.buffers.host_batches.get<int8_t>();
 	batch.device_exprs.emplace_back();
 	batch.device_exprs.back().plan     = fastlanes::gpu::execution::PlanKind::UNCOMPRESSED;
 	batch.device_exprs.back().n_values = 0;
@@ -2658,7 +2624,7 @@ TEST(Materialize, KickPinnedD2HPreservesZeroLengthEntries) {
 
 TEST(Materialize, KickPinnedD2HCanDeferWorksetStateClear) {
 	fastlanes::gpu::runtime::ExecutionWorkset workset {};
-	auto&                           batch = workset.buffers.host_batches.get<int8_t>();
+	auto&                                     batch = workset.buffers.host_batches.get<int8_t>();
 	batch.device_exprs.emplace_back();
 	batch.device_exprs.back().plan     = fastlanes::gpu::execution::PlanKind::UNCOMPRESSED;
 	batch.device_exprs.back().n_values = 0;
@@ -2696,10 +2662,11 @@ TEST(Reader, CrossRleI16TokenMaterializesAsI16Column) {
 	ASSERT_EQ(col_desc->encoding_rpn()->operator_tokens()->Get(0), fastlanes::OperatorToken::EXP_CROSS_RLE_I16);
 
 	fastlanes::gpu::format::FlsReader rdr(fls_path);
-	auto                    rowgroup = rdr.read_rowgroup(0);
+	auto                              rowgroup = rdr.read_rowgroup(0);
 	ASSERT_EQ(rowgroup.columns.size(), 1U);
 	EXPECT_EQ(rowgroup.columns[0].token, fastlanes::OperatorToken::EXP_CROSS_RLE_I16);
-	EXPECT_TRUE((std::holds_alternative<fastlanes::gpu::codec::host::CROSSRLEColumn<int16_t>>(rowgroup.columns[0].host)));
+	EXPECT_TRUE(
+	    (std::holds_alternative<fastlanes::gpu::codec::host::CROSSRLEColumn<int16_t>>(rowgroup.columns[0].host)));
 	EXPECT_TRUE(fastlanes::gpu::expression::is_supported_token(fastlanes::OperatorToken::EXP_CROSS_RLE_I16));
 	EXPECT_NO_THROW({
 		auto expressions = fastlanes::gpu::expression::assemble(rowgroup);
@@ -2772,11 +2739,11 @@ bool rowgroup_supported(const fastlanes::RowgroupDescriptor*                rg,
 }
 
 void compare_rowgroup_outputs(const fastlanes::gpu::format::Rowgroup&                    rowgroup,
-                              const fastlanes::Rowgroup&                       expected_rowgroup,
-                              const fastlanes::RowgroupDescriptor*             rg,
+                              const fastlanes::Rowgroup&                                 expected_rowgroup,
+                              const fastlanes::RowgroupDescriptor*                       rg,
                               const std::vector<fastlanes::gpu::expression::Expression>& expressions,
-                              bool                                             verbose,
-                              size_t*                                          compared_columns_out,
+                              bool                                                       verbose,
+                              size_t*                                                    compared_columns_out,
                               const fastlanes::gpu::execution::RowgroupData*             precomputed = nullptr) {
 	ASSERT_NE(rg, nullptr);
 	ASSERT_NE(rg->m_column_descriptors(), nullptr);
@@ -2975,7 +2942,9 @@ TEST(Reader, UnsupportedTokenContractIsDeterministic) {
 		EXPECT_NE(message.find("EXP_ALP_DBL"), std::string::npos);
 		EXPECT_NE(message.find("rowgroup=2"), std::string::npos);
 		EXPECT_NE(message.find("column=3"), std::string::npos);
-	} catch (const std::exception& e) { FAIL() << "Expected fastlanes::gpu::UnsupportedFormatError, got: " << e.what(); }
+	} catch (const std::exception& e) {
+		FAIL() << "Expected fastlanes::gpu::UnsupportedFormatError, got: " << e.what();
+	}
 }
 
 TEST(Reader, UnsupportedTokensSurfaceStructuredError) {
@@ -3044,8 +3013,8 @@ TEST(Reader, ParseFlsRowgroup0) {
 	}
 
 	fastlanes::gpu::format::FlsReader rdr(fls_path);
-	auto                    rowgroup    = rdr.read_rowgroup(0);
-	auto                    expressions = fastlanes::gpu::expression::assemble(rowgroup);
+	auto                              rowgroup    = rdr.read_rowgroup(0);
+	auto                              expressions = fastlanes::gpu::expression::assemble(rowgroup);
 
 	size_t compared_columns = 0;
 	compare_rowgroup_outputs(rowgroup, *expected_rowgroup, rg, expressions, verbose, &compared_columns);
@@ -3065,7 +3034,7 @@ TEST(Reader, DecompressTable) {
 	}
 
 	fastlanes::gpu::format::FlsReader rdr(fls_path);
-	const size_t            expected_rowgroups = rdr.rowgroup_count();
+	const size_t                      expected_rowgroups = rdr.rowgroup_count();
 	ASSERT_GT(expected_rowgroups, 0U);
 
 	const auto supported = supported_tokens();
@@ -3115,8 +3084,9 @@ TEST(Reader, DecompressTable) {
 	bool compared_any = false;
 	for (const auto scope : {fastlanes::gpu::execution::TableDecompressionScope::PerRowgroup,
 	                         fastlanes::gpu::execution::TableDecompressionScope::WholeTable}) {
-		SCOPED_TRACE(scope == fastlanes::gpu::execution::TableDecompressionScope::PerRowgroup ? "PerRowgroup" : "WholeTable");
-		size_t                                    total_compared = 0;
+		SCOPED_TRACE(scope == fastlanes::gpu::execution::TableDecompressionScope::PerRowgroup ? "PerRowgroup"
+		                                                                                      : "WholeTable");
+		size_t                                              total_compared = 0;
 		fastlanes::gpu::execution::TableDecompressionConfig cfg {};
 		cfg.scope = scope;
 
@@ -3124,7 +3094,7 @@ TEST(Reader, DecompressTable) {
 		    fls_path,
 		    cfg,
 		    should_decompress,
-		    [&](size_t                                           rg_idx,
+		    [&](size_t                                                     rg_idx,
 		        fastlanes::gpu::format::Rowgroup&                          rowgroup,
 		        const std::vector<fastlanes::gpu::expression::Expression>& expressions,
 		        const fastlanes::gpu::execution::RowgroupData&             result) {
@@ -3196,30 +3166,32 @@ TEST(Reader, DecompressTableCallbackThrowLeavesPipelineReusable) {
 	cfg.streaming_target_work_items = 1;
 
 	size_t throwing_callbacks = 0;
-	EXPECT_THROW(fastlanes::gpu::execution::decompress_table(fls_path,
-	                                               cfg,
-	                                               should_decompress,
-	                                               [&](size_t,
-	                                                   fastlanes::gpu::format::Rowgroup&,
-	                                                   const std::vector<fastlanes::gpu::expression::Expression>&,
-	                                                   const fastlanes::gpu::execution::RowgroupData&) {
-		                                               ++throwing_callbacks;
-		                                               throw std::runtime_error("intentional callback failure");
-	                                               }),
-	             std::runtime_error);
+	EXPECT_THROW(
+	    fastlanes::gpu::execution::decompress_table(fls_path,
+	                                                cfg,
+	                                                should_decompress,
+	                                                [&](size_t,
+	                                                    fastlanes::gpu::format::Rowgroup&,
+	                                                    const std::vector<fastlanes::gpu::expression::Expression>&,
+	                                                    const fastlanes::gpu::execution::RowgroupData&) {
+		                                                ++throwing_callbacks;
+		                                                throw std::runtime_error("intentional callback failure");
+	                                                }),
+	    std::runtime_error);
 	EXPECT_GT(throwing_callbacks, 0U);
 
 	size_t     retry_callbacks = 0;
-	const auto retry_result    = fastlanes::gpu::execution::decompress_table(fls_path,
-                                                                cfg,
-                                                                should_decompress,
-                                                                [&](size_t,
-                                                                    fastlanes::gpu::format::Rowgroup&,
-                                                                    const std::vector<fastlanes::gpu::expression::Expression>&,
-                                                                    const fastlanes::gpu::execution::RowgroupData& result) {
-                                                                    ++retry_callbacks;
-                                                                    EXPECT_FALSE(result.columns.empty());
-                                                                });
+	const auto retry_result =
+	    fastlanes::gpu::execution::decompress_table(fls_path,
+	                                                cfg,
+	                                                should_decompress,
+	                                                [&](size_t,
+	                                                    fastlanes::gpu::format::Rowgroup&,
+	                                                    const std::vector<fastlanes::gpu::expression::Expression>&,
+	                                                    const fastlanes::gpu::execution::RowgroupData& result) {
+		                                                ++retry_callbacks;
+		                                                EXPECT_FALSE(result.columns.empty());
+	                                                });
 	EXPECT_GT(retry_callbacks, 0U);
 	EXPECT_GT(retry_result.total_columns, 0U);
 }
@@ -3262,7 +3234,8 @@ TEST(Reader, PublicNoWriteDecompressReturnsMetadata) {
 	fastlanes::gpu::DecompressOptions options {};
 	options.write_output = false;
 
-	for (const auto scope : {fastlanes::gpu::TableDecompressionScope::PerRowgroup, fastlanes::gpu::TableDecompressionScope::WholeTable}) {
+	for (const auto scope :
+	     {fastlanes::gpu::TableDecompressionScope::PerRowgroup, fastlanes::gpu::TableDecompressionScope::WholeTable}) {
 		SCOPED_TRACE(scope == fastlanes::gpu::TableDecompressionScope::PerRowgroup ? "PerRowgroup" : "WholeTable");
 		options.scope = scope;
 
@@ -3403,7 +3376,7 @@ TEST(Reader, PublicWriteOutputUsesLogicalTupleCountForPartialRowgroups) {
 
 TEST(Reader, RejectsInvalidFileHeaderBeforeLoadingDescriptors) {
 	for (const auto offset : {0, 8}) {
-		const auto path = make_partial_rowgroup_fls_fixture();
+		const auto   path = make_partial_rowgroup_fls_fixture();
 		std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
 		file.seekg(offset);
 		const auto byte = file.get();
@@ -3423,10 +3396,10 @@ TEST(Reader, RowgroupPrefetchQueueHonorsExplicitSchedule) {
 	ASSERT_EQ(reader->rowgroup_count(), 2U);
 
 	fastlanes::gpu::runtime::RowgroupPrefetchQueue queue(reader,
-	                                           std::vector<size_t> {1U},
-	                                           /*depth=*/2,
-	                                           /*num_workers=*/1);
-	auto                                 result = queue.pop();
+	                                                     std::vector<size_t> {1U},
+	                                                     /*depth=*/2,
+	                                                     /*num_workers=*/1);
+	auto                                           result = queue.pop();
 	EXPECT_EQ(result.rowgroup_index, 1U);
 	EXPECT_EQ(result.rowgroup.n_tuples, 6U);
 	fastlanes::gpu::execution::free_rowgroup(result.rowgroup);
@@ -3456,7 +3429,7 @@ TEST(Reader, WholeTablePrefetchBuildsPredicateScheduleBeforeRead) {
         fls_path,
         request,
         [](const size_t rowgroup_index) { return rowgroup_index == 1U; },
-        [&](const size_t                                  rowgroup_index,
+        [&](const size_t rowgroup_index,
             fastlanes::gpu::format::Rowgroup&,
             const std::vector<fastlanes::gpu::expression::Expression>&,
             const fastlanes::gpu::execution::RowgroupData*) { callbacks.push_back(rowgroup_index); },
@@ -3480,8 +3453,8 @@ TEST(Reader, MultiVectorUnpackHandlesPartialTailRowgroup) {
 	fastlanes::gpu::format::FlsReader rdr(fls_path);
 	ASSERT_EQ(rdr.rowgroup_count(), 2U);
 
-	const auto td_handle = fastlanes::gpu::format::detail::load_table_descriptor(fls_path);
-	const auto* td       = td_handle.Get();
+	const auto  td_handle = fastlanes::gpu::format::detail::load_table_descriptor(fls_path);
+	const auto* td        = td_handle.Get();
 	ASSERT_NE(td, nullptr);
 	const auto* rowgroups = td->m_rowgroup_descriptors();
 	ASSERT_NE(rowgroups, nullptr);
@@ -3497,9 +3470,10 @@ TEST(Reader, MultiVectorUnpackHandlesPartialTailRowgroup) {
 	cfg_u1.write_out        = true;
 	const auto result_u1    = fastlanes::gpu::execution::decompress_rowgroup(expressions, cfg_u1);
 
-	for (const auto strategy :
-	     {fastlanes::gpu::execution::LaunchStrategy::MixedDispatch, fastlanes::gpu::execution::LaunchStrategy::TypedBatches}) {
-		SCOPED_TRACE(strategy == fastlanes::gpu::execution::LaunchStrategy::MixedDispatch ? "mixed_u4_tail" : "typed_u4_tail");
+	for (const auto strategy : {fastlanes::gpu::execution::LaunchStrategy::MixedDispatch,
+	                            fastlanes::gpu::execution::LaunchStrategy::TypedBatches}) {
+		SCOPED_TRACE(strategy == fastlanes::gpu::execution::LaunchStrategy::MixedDispatch ? "mixed_u4_tail"
+		                                                                                  : "typed_u4_tail");
 
 		fastlanes::gpu::execution::ExecutionConfig cfg_u4 {};
 		cfg_u4.unpack_n_vectors = 4;
@@ -3520,7 +3494,6 @@ TEST(Reader, MultiVectorUnpackHandlesPartialTailRowgroup) {
 			EXPECT_EQ(ptr_u1[row], ptr_u4[row]) << "row=" << row;
 		}
 	}
-
 }
 
 TEST(Reader, MultiVectorUnpackMatchesSingleVector) {
@@ -3530,21 +3503,23 @@ TEST(Reader, MultiVectorUnpackMatchesSingleVector) {
 	}
 
 	fastlanes::gpu::format::FlsReader rdr(fls_path);
-	const size_t            n_rowgroups = rdr.rowgroup_count();
+	const size_t                      n_rowgroups = rdr.rowgroup_count();
 	ASSERT_GT(n_rowgroups, 0U);
 
-	const auto supported = supported_tokens();
-	const auto td_handle = fastlanes::gpu::format::detail::load_table_descriptor(fls_path);
-	const auto* td       = td_handle.Get();
+	const auto  supported = supported_tokens();
+	const auto  td_handle = fastlanes::gpu::format::detail::load_table_descriptor(fls_path);
+	const auto* td        = td_handle.Get();
 	ASSERT_NE(td, nullptr);
 
 	size_t compared_total = 0;
 
 	for (size_t rg_idx = 0; rg_idx < n_rowgroups; ++rg_idx) {
 		const auto* rg_desc = td->m_rowgroup_descriptors()->Get(static_cast<uint32_t>(rg_idx));
-		if (!rg_desc) continue;
+		if (!rg_desc)
+			continue;
 		std::vector<fastlanes::OperatorToken> unsup;
-		if (!rowgroup_supported(rg_desc, supported, unsup)) continue;
+		if (!rowgroup_supported(rg_desc, supported, unsup))
+			continue;
 
 		auto rowgroup    = rdr.read_rowgroup(static_cast<uint32_t>(rg_idx));
 		auto expressions = fastlanes::gpu::expression::assemble(rowgroup);
@@ -3554,9 +3529,10 @@ TEST(Reader, MultiVectorUnpackMatchesSingleVector) {
 		cfg_u1.write_out        = true;
 		const auto result_u1    = fastlanes::gpu::execution::decompress_rowgroup(expressions, cfg_u1);
 
-		for (const auto strategy :
-		     {fastlanes::gpu::execution::LaunchStrategy::MixedDispatch, fastlanes::gpu::execution::LaunchStrategy::TypedBatches}) {
-			SCOPED_TRACE(strategy == fastlanes::gpu::execution::LaunchStrategy::MixedDispatch ? "mixed_u4" : "typed_u4");
+		for (const auto strategy : {fastlanes::gpu::execution::LaunchStrategy::MixedDispatch,
+		                            fastlanes::gpu::execution::LaunchStrategy::TypedBatches}) {
+			SCOPED_TRACE(strategy == fastlanes::gpu::execution::LaunchStrategy::MixedDispatch ? "mixed_u4"
+			                                                                                  : "typed_u4");
 
 			fastlanes::gpu::execution::ExecutionConfig cfg_u4 {};
 			cfg_u4.unpack_n_vectors = 4;
@@ -3566,7 +3542,8 @@ TEST(Reader, MultiVectorUnpackMatchesSingleVector) {
 
 			ASSERT_EQ(result_u1.columns.size(), result_u4.columns.size());
 			for (size_t col = 0; col < result_u1.columns.size(); ++col) {
-				if (!result_u1.columns[col].has_value()) continue;
+				if (!result_u1.columns[col].has_value())
+					continue;
 				ASSERT_TRUE(result_u4.columns[col].has_value())
 				    << "rg=" << rg_idx << " col=" << col << " missing in unpack=4";
 

@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/workset/upload.cu
+// gpu/src/engine/workset/upload.cu
 // ────────────────────────────────────────────────────────
 #include "cuda/cuda_macros.cuh"
 #include "engine/workset/append.cuh"
@@ -57,9 +57,9 @@ fastlanes::gpu::memory::ArenaCapacityMetrics ensure_workset_output_arena(Executi
 	const size_t alloc_bytes = round_up_capacity_bytes(required_bytes);
 	workset.outputs.arena.emplace(alloc_bytes, ensure_workset_h2d_stream(workset));
 	workset.outputs.capacity_bytes = alloc_bytes;
-	metrics.capacity_bytes = alloc_bytes;
-	metrics.growth_count   = 1U;
-	metrics.growth_bytes   = alloc_bytes - std::min(alloc_bytes, metrics.capacity_before_bytes);
+	metrics.capacity_bytes         = alloc_bytes;
+	metrics.growth_count           = 1U;
+	metrics.growth_bytes           = alloc_bytes - std::min(alloc_bytes, metrics.capacity_before_bytes);
 	return metrics;
 }
 
@@ -110,16 +110,18 @@ void build_mixed_slots(ExecutionWorkset& workset, const ExecutionConfig& cfg) {
 	const uint32_t decode_vector_width = std::max(1U, cfg.unpack_n_vectors);
 
 	const auto append_to_slots = [](std::vector<fastlanes::gpu::execution::MixedWorkSlot>& slots,
-	                                fastlanes::gpu::execution::WorkItemAny&               pending_half,
-	                                bool&                                       has_pending_half,
-	                                const fastlanes::gpu::execution::WorkItemAny&         work,
-	                                const uint32_t                              semantic_lanes) {
+	                                fastlanes::gpu::execution::WorkItemAny&                pending_half,
+	                                bool&                                                  has_pending_half,
+	                                const fastlanes::gpu::execution::WorkItemAny&          work,
+	                                const uint32_t                                         semantic_lanes) {
 		if (semantic_lanes == fastlanes::gpu::execution::lane_count_for_type(fastlanes::gpu::execution::TypeTag::I8)) {
 			if (has_pending_half) {
-				slots.push_back(fastlanes::gpu::execution::MixedWorkSlot {pending_half, fastlanes::gpu::execution::invalid_work_item()});
+				slots.push_back(fastlanes::gpu::execution::MixedWorkSlot {
+				    pending_half, fastlanes::gpu::execution::invalid_work_item()});
 				has_pending_half = false;
 			}
-			slots.push_back(fastlanes::gpu::execution::MixedWorkSlot {work, fastlanes::gpu::execution::invalid_work_item()});
+			slots.push_back(
+			    fastlanes::gpu::execution::MixedWorkSlot {work, fastlanes::gpu::execution::invalid_work_item()});
 			return;
 		}
 		if (has_pending_half) {
@@ -132,9 +134,9 @@ void build_mixed_slots(ExecutionWorkset& workset, const ExecutionConfig& cfg) {
 	};
 
 	fastlanes::gpu::execution::WorkItemAny pending_half {};
-	bool                         has_pending_half = false;
+	bool                                   has_pending_half = false;
 	fastlanes::gpu::execution::WorkItemAny pending_scalar_tail_half {};
-	bool                         has_pending_scalar_tail_half = false;
+	bool                                   has_pending_scalar_tail_half = false;
 
 	fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
 		using T              = typename decltype(tag)::type;
@@ -168,9 +170,9 @@ void build_mixed_slots(ExecutionWorkset& workset, const ExecutionConfig& cfg) {
 				if (has_explicit_items[expr_idx]) {
 					continue;
 				}
-				const auto& expr           = batch.device_exprs[expr_idx];
-				const auto  semantic_lanes = fastlanes::gpu::execution::semantic_lane_count(type, expr.plan);
-				const auto  n_vecs         = fastlanes::gpu::codec::utils::get_n_vecs_from_size(expr.n_values);
+				const auto&    expr           = batch.device_exprs[expr_idx];
+				const auto     semantic_lanes = fastlanes::gpu::execution::semantic_lane_count(type, expr.plan);
+				const auto     n_vecs         = fastlanes::gpu::codec::utils::get_n_vecs_from_size(expr.n_values);
 				const uint32_t full_n_vecs =
 				    decode_vector_width <= 1U
 				        ? static_cast<uint32_t>(n_vecs)
@@ -193,9 +195,9 @@ void build_mixed_slots(ExecutionWorkset& workset, const ExecutionConfig& cfg) {
 			return;
 		}
 		for (uint32_t expr_idx = 0; expr_idx < batch.device_exprs.size(); ++expr_idx) {
-			const auto& expr           = batch.device_exprs[expr_idx];
-			const auto  semantic_lanes = fastlanes::gpu::execution::semantic_lane_count(type, expr.plan);
-			const auto  n_vecs         = fastlanes::gpu::codec::utils::get_n_vecs_from_size(expr.n_values);
+			const auto&    expr           = batch.device_exprs[expr_idx];
+			const auto     semantic_lanes = fastlanes::gpu::execution::semantic_lane_count(type, expr.plan);
+			const auto     n_vecs         = fastlanes::gpu::codec::utils::get_n_vecs_from_size(expr.n_values);
 			const uint32_t full_n_vecs =
 			    decode_vector_width <= 1U ? static_cast<uint32_t>(n_vecs)
 			                              : static_cast<uint32_t>((n_vecs / decode_vector_width) * decode_vector_width);
@@ -221,8 +223,8 @@ void build_mixed_slots(ExecutionWorkset& workset, const ExecutionConfig& cfg) {
 		    fastlanes::gpu::execution::MixedWorkSlot {pending_half, fastlanes::gpu::execution::invalid_work_item()});
 	}
 	if (has_pending_scalar_tail_half) {
-		workset.slots.scalar_tail_mixed.push_back(
-		    fastlanes::gpu::execution::MixedWorkSlot {pending_scalar_tail_half, fastlanes::gpu::execution::invalid_work_item()});
+		workset.slots.scalar_tail_mixed.push_back(fastlanes::gpu::execution::MixedWorkSlot {
+		    pending_scalar_tail_half, fastlanes::gpu::execution::invalid_work_item()});
 	}
 }
 
@@ -233,7 +235,7 @@ void clear_mixed_slots(WorksetSlots& slots) {
 	slots.scalar_tail_mixed.clear();
 	slots.owned.reset();
 	slots.owned_scalar_tail.reset();
-	slots.d = nullptr;
+	slots.d             = nullptr;
 	slots.d_scalar_tail = nullptr;
 }
 
@@ -250,11 +252,11 @@ UploadBreakdown upload_workset(ExecutionWorkset& workset, const ExecutionConfig&
 	workset.slots.owned_scalar_tail.reset();
 	workset.slots.d             = nullptr;
 	workset.slots.d_scalar_tail = nullptr;
-	const bool mixed_dispatch = cfg.launch_strategy == fastlanes::gpu::execution::LaunchStrategy::MixedDispatch;
+	const bool mixed_dispatch   = cfg.launch_strategy == fastlanes::gpu::execution::LaunchStrategy::MixedDispatch;
 	if (!mixed_dispatch) {
 		clear_mixed_slots(workset.slots);
 	}
-	workset.buffers.payload_arena_bytes = 0;
+	workset.buffers.payload_arena_bytes     = 0;
 	workset.buffers.d_device_scatter_copies = nullptr;
 
 	fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
@@ -263,16 +265,16 @@ UploadBreakdown upload_workset(ExecutionWorkset& workset, const ExecutionConfig&
 		dev_batch.owned_exprs.reset();
 		dev_batch.owned_items.reset();
 		dev_batch.owned_scalar_tail_items.reset();
-		dev_batch.d_exprs = nullptr;
-		dev_batch.d_items = nullptr;
+		dev_batch.d_exprs             = nullptr;
+		dev_batch.d_items             = nullptr;
 		dev_batch.d_scalar_tail_items = nullptr;
-		dev_batch.n_items = 0;
+		dev_batch.n_items             = 0;
 		dev_batch.n_scalar_tail_items = 0;
 	});
 	const auto t0a          = clock::now();
 	breakdown.prep_reset_ms = ms(t0, t0a);
 
-	breakdown.output_arena = ensure_workset_output_arena(workset);
+	breakdown.output_arena         = ensure_workset_output_arena(workset);
 	const auto t0b                 = clock::now();
 	breakdown.prep_output_arena_ms = ms(t0a, t0b);
 	fastlanes::gpu::execution::for_each_type(fastlanes::gpu::execution::SupportedTypes {}, [&](auto tag) {
@@ -303,9 +305,9 @@ UploadBreakdown upload_workset(ExecutionWorkset& workset, const ExecutionConfig&
 				arena.resolve_to(reinterpret_cast<void**>(&dev_batch.d_exprs), expr_idx);
 			}
 			if (!mixed_dispatch && !host_batch.work_items.empty()) {
-				const auto item_idx = arena.template add<fastlanes::gpu::execution::WorkItemAny>(host_batch.work_items.size(),
-				                                                                       host_batch.work_items.data());
-				dev_batch.n_items   = host_batch.work_items.size();
+				const auto item_idx = arena.template add<fastlanes::gpu::execution::WorkItemAny>(
+				    host_batch.work_items.size(), host_batch.work_items.data());
+				dev_batch.n_items = host_batch.work_items.size();
 				arena.resolve_to(reinterpret_cast<void**>(&dev_batch.d_items), item_idx);
 			}
 			if (!mixed_dispatch && !host_batch.scalar_tail_work_items.empty()) {
@@ -317,8 +319,8 @@ UploadBreakdown upload_workset(ExecutionWorkset& workset, const ExecutionConfig&
 		});
 		if (!workset.slots.mixed.empty()) {
 			auto&      arena    = *workset.buffers.chunk_arena;
-			const auto slot_idx = arena.template add<fastlanes::gpu::execution::MixedWorkSlot>(workset.slots.mixed.size(),
-			                                                                         workset.slots.mixed.data());
+			const auto slot_idx = arena.template add<fastlanes::gpu::execution::MixedWorkSlot>(
+			    workset.slots.mixed.size(), workset.slots.mixed.data());
 			arena.resolve_to(reinterpret_cast<void**>(&workset.slots.d), slot_idx);
 		}
 		if (!workset.slots.scalar_tail_mixed.empty()) {
@@ -328,15 +330,15 @@ UploadBreakdown upload_workset(ExecutionWorkset& workset, const ExecutionConfig&
 			arena.resolve_to(reinterpret_cast<void**>(&workset.slots.d_scalar_tail), slot_idx);
 		}
 		if (!workset.buffers.device_scatter_copies.empty()) {
-			auto& arena = *workset.buffers.chunk_arena;
+			auto&      arena       = *workset.buffers.chunk_arena;
 			const auto scatter_idx = arena.template add<DeviceScatterCopy>(
 			    workset.buffers.device_scatter_copies.size(), workset.buffers.device_scatter_copies.data());
 			arena.resolve_to(reinterpret_cast<void**>(&workset.buffers.d_device_scatter_copies), scatter_idx);
 		}
 		const auto t2             = clock::now();
 		breakdown.arena_pack_ms   = ms(t1, t2);
-		breakdown.arena = workset.buffers.chunk_arena->upload(/*resolve_before_pack=*/true,
-		                                                       /*backing_regions_coalesced=*/true);
+		breakdown.arena           = workset.buffers.chunk_arena->upload(/*resolve_before_pack=*/true,
+                                                              /*backing_regions_coalesced=*/true);
 		const auto t3             = clock::now();
 		breakdown.arena_upload_ms = ms(t2, t3);
 		if (!workset.buffers.device_scatter_copies.empty()) {
@@ -344,9 +346,11 @@ UploadBreakdown upload_workset(ExecutionWorkset& workset, const ExecutionConfig&
 				throw std::runtime_error("packed rowgroup device scatter count exceeds CUDA grid range");
 			}
 			constexpr unsigned kScatterThreads = 128U;
-			scatter_packed_rowgroup_ranges_kernel<<<
-			    static_cast<unsigned>(workset.buffers.device_scatter_copies.size()), kScatterThreads, 0, h2d_stream>>>(
-			    workset.buffers.d_device_scatter_copies, workset.buffers.device_scatter_copies.size());
+			scatter_packed_rowgroup_ranges_kernel<<<static_cast<unsigned>(workset.buffers.device_scatter_copies.size()),
+			                                        kScatterThreads,
+			                                        0,
+			                                        h2d_stream>>>(workset.buffers.d_device_scatter_copies,
+			                                                      workset.buffers.device_scatter_copies.size());
 			CUDA_SAFE_CALL(cudaGetLastError());
 		}
 	}

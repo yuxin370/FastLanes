@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/table/pipeline_state.cu
+// gpu/src/engine/table/pipeline_state.cu
 // ────────────────────────────────────────────────────────
 #include "engine/materialization/metadata.cuh"
 #include "engine/materialization/pinned_d2h.cuh"
@@ -161,9 +161,8 @@ bool use_whole_table_pipeline(const TableExecutionRequest& request) {
 	return !request.rowgroup.has_value() && request.config.scope == TableDecompressionScope::WholeTable;
 }
 
-size_t choose_prefetch_workers(const size_t requested,
-                               const size_t rowgroup_count,
-                               const size_t max_rowgroups_per_chunk) {
+size_t
+choose_prefetch_workers(const size_t requested, const size_t rowgroup_count, const size_t max_rowgroups_per_chunk) {
 	if (requested != 0) {
 		return std::max<size_t>(1, requested);
 	}
@@ -180,10 +179,10 @@ size_t choose_prefetch_workers(const size_t requested,
 }
 
 size_t choose_compute_inflight_chunks(const TableDecompressionConfig& config, const size_t max_rowgroups_per_chunk) {
-	constexpr size_t kMaxComputeInflightChunks = 8;
+	constexpr size_t kMaxComputeInflightChunks    = 8;
 	constexpr size_t kMaxRg1ComputeInflightChunks = 16;
 	const size_t     max_compute_inflight_chunks =
-	    max_rowgroups_per_chunk <= 1 ? kMaxRg1ComputeInflightChunks : kMaxComputeInflightChunks;
+        max_rowgroups_per_chunk <= 1 ? kMaxRg1ComputeInflightChunks : kMaxComputeInflightChunks;
 	if (config.compute_inflight_chunks != 0) {
 		return std::min(config.compute_inflight_chunks, max_compute_inflight_chunks);
 	}
@@ -306,17 +305,17 @@ size_t choose_direct_pinned_prewarm_slots(const size_t pooled_slots,
 	return live_slots;
 }
 
-RowgroupReadResult read_rowgroup(fastlanes::gpu::format::FlsReader&                         rdr,
+RowgroupReadResult read_rowgroup(fastlanes::gpu::format::FlsReader&               rdr,
                                  const size_t                                     rowgroup_index,
                                  const std::shared_ptr<PinnedRowgroupBufferPool>& pinned_pool) {
-	RowgroupReadResult                    result {};
-	const auto                            read_start = std::chrono::steady_clock::now();
-	fastlanes::gpu::format::ZeroCopyRowgroup        zero_copy {};
-	fastlanes::gpu::format::ZeroCopyReadTiming      io_timing {};
-	std::chrono::steady_clock::time_point file_read_start {};
-	const size_t                          storage_bytes = rdr.rowgroup_storage_bytes(rowgroup_index);
-	result.rowgroup_index                               = rowgroup_index;
-	result.full_storage_bytes                           = storage_bytes;
+	RowgroupReadResult                         result {};
+	const auto                                 read_start = std::chrono::steady_clock::now();
+	fastlanes::gpu::format::ZeroCopyRowgroup   zero_copy {};
+	fastlanes::gpu::format::ZeroCopyReadTiming io_timing {};
+	std::chrono::steady_clock::time_point      file_read_start {};
+	const size_t                               storage_bytes = rdr.rowgroup_storage_bytes(rowgroup_index);
+	result.rowgroup_index                                    = rowgroup_index;
+	result.full_storage_bytes                                = storage_bytes;
 	if (pinned_pool && storage_bytes != 0U) {
 		const auto acquire_start = std::chrono::steady_clock::now();
 		auto       lease         = pinned_pool->acquire(storage_bytes);
@@ -339,20 +338,20 @@ RowgroupReadResult read_rowgroup(fastlanes::gpu::format::FlsReader&             
 	result.rowgroup            = rdr.materialize_zero_copy_rowgroup(std::move(zero_copy));
 	const auto build_end       = std::chrono::steady_clock::now();
 	result.timing.file_read_ms = std::chrono::duration<double, std::milli>(file_read_end - file_read_start).count();
-	result.timing.rowgroup_build_ms       = std::chrono::duration<double, std::milli>(build_end - build_start).count();
-	result.timing.pread_ms                = io_timing.pread_ms;
-	result.storage_bytes                  = io_timing.storage_bytes;
-	result.full_storage_bytes             = io_timing.full_storage_bytes;
-	result.pread_count                    = io_timing.pread_count;
-	result.sparse_read_supported          = io_timing.sparse_read_supported;
-	result.used_sparse_read               = io_timing.used_sparse_read;
-	result.used_pinned_backing             = io_timing.used_pinned_backing;
-	result.used_vector_bundle_read        = io_timing.used_vector_bundle_read;
+	result.timing.rowgroup_build_ms = std::chrono::duration<double, std::milli>(build_end - build_start).count();
+	result.timing.pread_ms          = io_timing.pread_ms;
+	result.storage_bytes            = io_timing.storage_bytes;
+	result.full_storage_bytes       = io_timing.full_storage_bytes;
+	result.pread_count              = io_timing.pread_count;
+	result.sparse_read_supported    = io_timing.sparse_read_supported;
+	result.used_sparse_read         = io_timing.used_sparse_read;
+	result.used_pinned_backing      = io_timing.used_pinned_backing;
+	result.used_vector_bundle_read  = io_timing.used_vector_bundle_read;
 	result.used_vector_bundle_envelope_read = io_timing.used_vector_bundle_envelope_read;
-	result.sparse_fallback_reason         = io_timing.sparse_fallback_reason;
-	result.timing.zero_copy_view_setup_ms = io_timing.zero_copy_view_setup_ms;
-	result.timing.timeline.pread_start    = io_timing.pread_start;
-	result.timing.timeline.pread_end      = io_timing.pread_end;
+	result.sparse_fallback_reason           = io_timing.sparse_fallback_reason;
+	result.timing.zero_copy_view_setup_ms   = io_timing.zero_copy_view_setup_ms;
+	result.timing.timeline.pread_start      = io_timing.pread_start;
+	result.timing.timeline.pread_end        = io_timing.pread_end;
 	result.timing.timeline.read_submit =
 	    (io_timing.pread_start == std::chrono::steady_clock::time_point {}) ? file_read_start : io_timing.pread_start;
 	result.timing.read_ms                  = std::chrono::duration<double, std::milli>(build_end - read_start).count();

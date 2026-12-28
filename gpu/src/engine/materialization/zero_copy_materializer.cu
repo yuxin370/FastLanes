@@ -1,14 +1,14 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/materialization/zero_copy_materializer.cu
+// gpu/src/engine/materialization/zero_copy_materializer.cu
 // ────────────────────────────────────────────────────────
-#include "format/compression_column_builder.cuh"
 #include "core/expression.cuh"
 #include "engine/materialization/zero_copy_materializer.cuh"
 #include "fls/expression/rpn.hpp"
-#include <flatbuffers/base.h>
+#include "format/compression_column_builder.cuh"
 #include <cstring>
+#include <flatbuffers/base.h>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -81,10 +81,9 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 				throw_unsupported_zero_copy_token(
 				    zcol.token, zero_copy.rowgroup_index, zcol.column_index, zero_copy_column_name(zcol));
 			}
-			const bool references_external_column =
-			    zcol.token == fastlanes::OperatorToken::EXP_DICT_I08_U08 ||
-			    zcol.token == fastlanes::OperatorToken::EXP_DICT_I16_U08 ||
-			    zcol.token == fastlanes::OperatorToken::EXP_DICT_I16_U16;
+			const bool references_external_column = zcol.token == fastlanes::OperatorToken::EXP_DICT_I08_U08 ||
+			                                        zcol.token == fastlanes::OperatorToken::EXP_DICT_I16_U08 ||
+			                                        zcol.token == fastlanes::OperatorToken::EXP_DICT_I16_U16;
 			if (references_external_column) {
 				if (zero_copy_operand_count(zcol) < 1U) {
 					throw std::runtime_error("zero-copy external column reference is missing its source operand");
@@ -121,8 +120,8 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 				if (bin == nullptr || zero_copy_maximum_size(zcol) != sizeof(int8_t)) {
 					throw std::runtime_error("EXP_CONSTANT_I08: invalid constant size");
 				}
-				const auto value             = *reinterpret_cast<const int8_t*>(bin);
-				result.host                  = fastlanes::gpu::codec::host::CONSTANTColumn<int8_t> {zero_copy.n_values, value};
+				const auto value = *reinterpret_cast<const int8_t*>(bin);
+				result.host      = fastlanes::gpu::codec::host::CONSTANTColumn<int8_t> {zero_copy.n_values, value};
 				result.host_owned_by_backing = false;
 				break;
 			}
@@ -140,7 +139,7 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 				}
 				int16_t value {};
 				std::memcpy(&value, bin, sizeof(value));
-				result.host                  = fastlanes::gpu::codec::host::CONSTANTColumn<int16_t> {zero_copy.n_values, value};
+				result.host = fastlanes::gpu::codec::host::CONSTANTColumn<int16_t> {zero_copy.n_values, value};
 				result.host_owned_by_backing = false;
 				break;
 			}
@@ -217,7 +216,7 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 					throw std::runtime_error("EXP_DELTA_I08: missing operand tokens");
 				}
 				const size_t base_idx = zero_copy_operand_count(zcol) - 1;
-				const auto seg_rsum =
+				const auto   seg_rsum =
 				    zero_copy_segment(zcol, static_cast<uint32_t>(zero_copy_operand(zcol, base_idx - 3)));
 				const auto seg_bitpacked =
 				    zero_copy_segment(zcol, static_cast<uint32_t>(zero_copy_operand(zcol, base_idx - 2)));
@@ -235,7 +234,7 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 					throw std::runtime_error("EXP_DELTA_I16: missing operand tokens");
 				}
 				const size_t base_idx = zero_copy_operand_count(zcol) - 1;
-				const auto seg_rsum =
+				const auto   seg_rsum =
 				    zero_copy_segment(zcol, static_cast<uint32_t>(zero_copy_operand(zcol, base_idx - 3)));
 				const auto seg_bitpacked =
 				    zero_copy_segment(zcol, static_cast<uint32_t>(zero_copy_operand(zcol, base_idx - 2)));
@@ -330,7 +329,7 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 				const size_t key_count   = seg_keys.data_span.size() / sizeof(KeyT);
 				auto*        keys        = segment_ptr_or_copy<KeyT>(seg_keys, *storage);
 				result.host              = fastlanes::gpu::codec::host::DICTSLPATCHColumn<int8_t, uint8_t> {
-                    std::move(index_slpatch), fastlanes::gpu::codec::host::borrow_array(keys), key_count};
+				                 std::move(index_slpatch), fastlanes::gpu::codec::host::borrow_array(keys), key_count};
 				result.host_owned_by_backing = true;
 				break;
 			}
@@ -391,7 +390,7 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 				}
 				const auto index_col_idx = static_cast<uint32_t>(zero_copy_operand(zcol, 0));
 				const auto seg_keys      = zero_copy_segment(
-				    zcol, static_cast<uint32_t>(zero_copy_operand(zcol, zero_copy_operand_count(zcol) - 1)));
+                    zcol, static_cast<uint32_t>(zero_copy_operand(zcol, zero_copy_operand_count(zcol) - 1)));
 				result.host =
 				    make_dict_ref_zero_copy<int16_t, uint8_t>(seg_keys, index_col_idx, zero_copy.n_values, *storage);
 				result.host_owned_by_backing = true;
@@ -403,7 +402,7 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 				}
 				const auto index_col_idx = static_cast<uint32_t>(zero_copy_operand(zcol, 0));
 				const auto seg_keys      = zero_copy_segment(
-				    zcol, static_cast<uint32_t>(zero_copy_operand(zcol, zero_copy_operand_count(zcol) - 1)));
+                    zcol, static_cast<uint32_t>(zero_copy_operand(zcol, zero_copy_operand_count(zcol) - 1)));
 				result.host =
 				    make_dict_ref_zero_copy<int16_t, uint16_t>(seg_keys, index_col_idx, zero_copy.n_values, *storage);
 				result.host_owned_by_backing = true;
@@ -433,7 +432,7 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 				const size_t key_count   = seg_keys.data_span.size() / sizeof(KeyT);
 				auto*        keys        = segment_ptr_or_copy<KeyT>(seg_keys, *storage);
 				result.host              = fastlanes::gpu::codec::host::DICTSLPATCHColumn<int16_t, uint16_t> {
-                    std::move(index_slpatch), fastlanes::gpu::codec::host::borrow_array(keys), key_count};
+				                 std::move(index_slpatch), fastlanes::gpu::codec::host::borrow_array(keys), key_count};
 				result.host_owned_by_backing = true;
 				break;
 			}
@@ -461,7 +460,7 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 				const size_t key_count   = seg_keys.data_span.size() / sizeof(KeyT);
 				auto*        keys        = segment_ptr_or_copy<KeyT>(seg_keys, *storage);
 				result.host              = fastlanes::gpu::codec::host::DICTSLPATCHColumn<int16_t, uint8_t> {
-                    std::move(index_slpatch), fastlanes::gpu::codec::host::borrow_array(keys), key_count};
+				                 std::move(index_slpatch), fastlanes::gpu::codec::host::borrow_array(keys), key_count};
 				result.host_owned_by_backing = true;
 				break;
 			}
@@ -558,16 +557,16 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 				const auto seg_bw        = zero_copy_segment(zcol, static_cast<uint32_t>(zero_copy_operand(zcol, 6)));
 				const auto seg_base      = zero_copy_segment(zcol, static_cast<uint32_t>(zero_copy_operand(zcol, 7)));
 				result.host              = make_rle_slpatch_zero_copy<int8_t, uint16_t>(seg_vals,
-                                                                          seg_rsum,
-                                                                          seg_exc,
-                                                                          seg_pos,
-                                                                          seg_cnt,
-                                                                          seg_bitpacked,
-                                                                          seg_bw,
-                                                                          seg_base,
-                                                                          zero_copy.n_values,
-                                                                          zero_copy.n_vecs,
-                                                                          *storage);
+                                                                           seg_rsum,
+                                                                           seg_exc,
+                                                                           seg_pos,
+                                                                           seg_cnt,
+                                                                           seg_bitpacked,
+                                                                           seg_bw,
+                                                                           seg_base,
+                                                                           zero_copy.n_values,
+                                                                           zero_copy.n_vecs,
+                                                                           *storage);
 				result.host_owned_by_backing = true;
 				break;
 			}
@@ -584,16 +583,16 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 				const auto seg_bw        = zero_copy_segment(zcol, static_cast<uint32_t>(zero_copy_operand(zcol, 6)));
 				const auto seg_base      = zero_copy_segment(zcol, static_cast<uint32_t>(zero_copy_operand(zcol, 7)));
 				result.host              = make_rle_slpatch_zero_copy<int16_t, uint16_t>(seg_vals,
-                                                                           seg_rsum,
-                                                                           seg_exc,
-                                                                           seg_pos,
-                                                                           seg_cnt,
-                                                                           seg_bitpacked,
-                                                                           seg_bw,
-                                                                           seg_base,
-                                                                           zero_copy.n_values,
-                                                                           zero_copy.n_vecs,
-                                                                           *storage);
+                                                                            seg_rsum,
+                                                                            seg_exc,
+                                                                            seg_pos,
+                                                                            seg_cnt,
+                                                                            seg_bitpacked,
+                                                                            seg_bw,
+                                                                            seg_base,
+                                                                            zero_copy.n_values,
+                                                                            zero_copy.n_vecs,
+                                                                            *storage);
 				result.host_owned_by_backing = true;
 				break;
 			}
@@ -638,9 +637,9 @@ Rowgroup materialize_zero_copy_rowgroup(ZeroCopyRowgroup zero_copy) {
 			(void)build_column(build_column, i);
 		}
 	}
-	out.backing_storage = std::move(storage);
+	out.backing_storage                = std::move(storage);
 	out.backing_storage_capacity_bytes = zero_copy.backing_capacity_bytes;
-	out.packed_device_payload = std::move(zero_copy.packed_device_payload);
+	out.packed_device_payload          = std::move(zero_copy.packed_device_payload);
 	if (out.packed_device_payload) {
 		out.backing_storage_capacity_bytes += out.packed_device_payload->packed_capacity_bytes;
 	}

@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/device_ops/decompressors.cuh
+// gpu/src/codecs/device_ops/decompressors.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_DECOMPRESSION_PRIMITIVES_DECOMPRESSORS_CUH
 #define FLS_GPU_DECOMPRESSION_PRIMITIVES_DECOMPRESSORS_CUH

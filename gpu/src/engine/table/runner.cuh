@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/table/runner.cuh
+// gpu/src/engine/table/runner.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_RUNTIME_TABLE_RUNNER_CUH
 #define ENGINE_RUNTIME_TABLE_RUNNER_CUH
@@ -122,7 +122,7 @@ inline void consume_completed_chunk(TableChunkState&             chunk,
 		}
 	}
 
-	const auto release_start = std::chrono::steady_clock::now();
+	const auto release_start           = std::chrono::steady_clock::now();
 	double     timing_event_destroy_ms = 0.0;
 	runtime::release_workset(chunk.workset, preserve_resources, run_was_active, &timing_event_destroy_ms);
 	const auto release_end = std::chrono::steady_clock::now();
@@ -181,7 +181,7 @@ inline void run_chunk_sync(TableChunkState&             chunk,
 		materialize_table_workset(chunk.workset, chunk.rowgroups, chunk.expr_locations, request.config.execution);
 	}
 
-	const auto release_start = std::chrono::steady_clock::now();
+	const auto release_start           = std::chrono::steady_clock::now();
 	double     timing_event_destroy_ms = 0.0;
 	runtime::release_workset(chunk.workset, false, run_was_active, &timing_event_destroy_ms);
 	const auto release_end = std::chrono::steady_clock::now();

@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/codecs/encodings/base.cuh
+// gpu/include/fls/gpu/codecs/encodings/base.cuh
 // ────────────────────────────────────────────────────────
 #ifndef FLS_GPU_COMPRESSION_COLUMNS_BASE_CUH
 #define FLS_GPU_COMPRESSION_COLUMNS_BASE_CUH
@@ -42,7 +42,8 @@ template <typename T>
 class HostArray {
 public:
 	HostArray() = default;
-	HostArray(std::nullptr_t) noexcept {}
+	HostArray(std::nullptr_t) noexcept {
+	}
 	HostArray(T* ptr) noexcept
 	    : ptr_(ptr)
 	    , owns_(ptr != nullptr) {
@@ -66,8 +67,8 @@ public:
 	HostArray& operator=(HostArray&& other) noexcept {
 		if (this != &other) {
 			reset();
-			ptr_        = std::exchange(other.ptr_, nullptr);
-			owns_       = std::exchange(other.owns_, false);
+			ptr_  = std::exchange(other.ptr_, nullptr);
+			owns_ = std::exchange(other.owns_, false);
 		}
 		return *this;
 	}

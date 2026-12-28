@@ -1,3 +1,8 @@
+// ────────────────────────────────────────────────────────
+// |                      FastLanes                       |
+// ────────────────────────────────────────────────────────
+// src/include/fls/reader/range_reader.hpp
+// ────────────────────────────────────────────────────────
 #ifndef FLS_READER_RANGE_READER_HPP
 #define FLS_READER_RANGE_READER_HPP
 

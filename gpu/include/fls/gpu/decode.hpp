@@ -1,3 +1,8 @@
+// ────────────────────────────────────────────────────────
+// |                      FastLanes                       |
+// ────────────────────────────────────────────────────────
+// gpu/include/fls/gpu/decode.hpp
+// ────────────────────────────────────────────────────────
 #pragma once
 
 #include "fls/gpu/cuda/memory/cuda_raii.cuh"
@@ -26,7 +31,7 @@ struct RowgroupRequest {
 	size_t                     output_base = 0;
 	// Empty selects all columns. Output indices retain the original physical
 	// column numbers. An alias uses the output of its source column.
-	std::span<const uint8_t>     columns {};
+	std::span<const uint8_t> columns {};
 	// Null selects the whole rowgroup. A non-null list must contain at least
 	// one start index, each covering unpack_n_vectors complete vectors.
 	const std::vector<uint32_t>* vectors = nullptr;

@@ -10,13 +10,13 @@
 #include "fls/std/filesystem.hpp"
 #include "fls/std/string.hpp"
 #include <algorithm>
+#include <cerrno>
+#include <cstdio>
 #include <limits>
 #include <mutex>
 #include <span>
-#include <utility>
-#include <cerrno>
-#include <cstdio>
 #include <system_error>
+#include <utility>
 #if defined(__linux__)
 #include <climits>
 #include <exception>
@@ -448,7 +448,7 @@ void File::open_output(const char* mode) {
 	const std::wstring wide_mode(mode, mode + std::strlen(mode));
 	m_output = _wfopen(m_path.c_str(), wide_mode.c_str());
 #else
-	m_output = std::fopen(m_path.c_str(), mode);
+	m_output            = std::fopen(m_path.c_str(), mode);
 #endif
 	if (!m_output) {
 		const int error = errno;

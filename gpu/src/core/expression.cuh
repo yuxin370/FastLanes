@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/expression.cuh
+// gpu/src/core/expression.cuh
 // ────────────────────────────────────────────────────────
 #ifndef ENGINE_EXPRESSION_CUH
 #define ENGINE_EXPRESSION_CUH

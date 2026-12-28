@@ -1,7 +1,7 @@
 // ────────────────────────────────────────────────────────
 // |                      FastLanes                       |
 // ────────────────────────────────────────────────────────
-// gpu/engine/table/table.cu
+// gpu/src/engine/table/table.cu
 // ────────────────────────────────────────────────────────
 #include "engine/pipeline/pipeline.cuh"
 #include "engine/table/table.cuh"
@@ -47,10 +47,10 @@ TableData decompress_table(const std::filesystem::path&    fls_path,
 	    fls_path,
 	    request,
 	    should_decompress,
-	    [&](const size_t                                     rowgroup_index,
-	        Rowgroup&                                        rowgroup,
+	    [&](const size_t                                               rowgroup_index,
+	        Rowgroup&                                                  rowgroup,
 	        const std::vector<fastlanes::gpu::expression::Expression>& expressions,
-	        const RowgroupData*                              materialized) {
+	        const RowgroupData*                                        materialized) {
 		    if (materialized == nullptr) {
 			    throw std::runtime_error("table pipeline did not materialize rowgroup output");
 		    }
