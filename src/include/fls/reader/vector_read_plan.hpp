@@ -3,9 +3,9 @@
 
 #include "fls/api/api.hpp"
 #include "fls/reader/encoded_rowgroup.hpp"
+#include "fls/std/vector.hpp"
 #include <cstddef>
 #include <cstdint>
-#include <vector>
 
 namespace fastlanes {
 
@@ -40,42 +40,42 @@ struct VectorReadPlanOptions {
 
 class VectorReadPlan {
 public:
-	[[nodiscard]] const std::vector<VectorReadRange>& ranges() const noexcept {
-		return ranges_;
+	[[nodiscard]] const vector<VectorReadRange>& ranges() const noexcept {
+		return m_ranges;
 	}
-	[[nodiscard]] const std::vector<uint32_t>& rowgroups() const noexcept {
-		return rowgroups_;
+	[[nodiscard]] const vector<uint32_t>& rowgroups() const noexcept {
+		return m_rowgroups;
 	}
-	[[nodiscard]] const std::vector<uint8_t>& requested_columns() const noexcept {
-		return requested_columns_;
+	[[nodiscard]] const vector<uint8_t>& requested_columns() const noexcept {
+		return m_requested_columns;
 	}
 	[[nodiscard]] const VectorReadPlanStats& stats() const noexcept {
-		return stats_;
+		return m_stats;
 	}
 
 private:
 	friend FLS_API VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&,
-	                                                      const std::vector<uint32_t>&,
-	                                                      const std::vector<uint8_t>&,
-	                                                      const VectorReadPlanOptions&,
-	                                                      std::vector<uint64_t>*);
-	std::vector<VectorReadRange> ranges_;
-	std::vector<uint32_t>        rowgroups_;
-	std::vector<uint8_t>         requested_columns_;
-	VectorReadPlanStats          stats_;
+	                                                       const vector<uint32_t>&,
+	                                                       const vector<uint8_t>&,
+	                                                       const VectorReadPlanOptions&,
+	                                                       vector<uint64_t>*);
+	vector<VectorReadRange>       m_ranges;
+	vector<uint32_t>              m_rowgroups;
+	vector<uint8_t>               m_requested_columns;
+	VectorReadPlanStats           m_stats;
 };
 
 FLS_API VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&   descriptor,
-                                               const std::vector<uint32_t>& selected_rowgroups,
-                                               const std::vector<uint8_t>&  selected_columns,
-                                               const VectorReadPlanOptions& options = {});
+                                                const vector<uint32_t>&      selected_rowgroups,
+                                                const vector<uint8_t>&       selected_columns,
+                                                const VectorReadPlanOptions& options = {});
 
 // Optional logical sizes before coalescing, in the order of plan.rowgroups().
 FLS_API VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&   descriptor,
-                                               const std::vector<uint32_t>& selected_rowgroups,
-                                               const std::vector<uint8_t>&  selected_columns,
-                                               const VectorReadPlanOptions& options,
-                                               std::vector<uint64_t>*       logical_bytes_by_rowgroup);
+                                                const vector<uint32_t>&      selected_rowgroups,
+                                                const vector<uint8_t>&       selected_columns,
+                                                const VectorReadPlanOptions& options,
+                                                vector<uint64_t>*            logical_bytes_by_rowgroup);
 
 } // namespace fastlanes
 

@@ -1,23 +1,24 @@
-#pragma once
+#ifndef FLS_READER_ENCODED_ROWGROUP_HPP
+#define FLS_READER_ENCODED_ROWGROUP_HPP
 
+#include "fls/common/alias.hpp"
 #include "fls/footer/rowgroup_descriptor_generated.h"
+#include "fls/std/vector.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <memory>
 #include <stdexcept>
-#include <vector>
 
 namespace fastlanes {
 
 inline constexpr size_t kBatchRowgroupAlignment = 256U;
 inline size_t           align_batch_offset(const size_t offset) {
-    constexpr size_t alignment = kBatchRowgroupAlignment;
-    static_assert(alignment != 0U && (alignment & (alignment - 1U)) == 0U);
-    if (offset > std::numeric_limits<size_t>::max() - (alignment - 1U)) {
-        throw std::overflow_error("batch backing alignment overflow");
+	          constexpr size_t alignment = kBatchRowgroupAlignment;
+	          static_assert(alignment != 0U && (alignment & (alignment - 1U)) == 0U);
+	          if (offset > std::numeric_limits<size_t>::max() - (alignment - 1U)) {
+		          throw std::overflow_error("batch backing alignment overflow");
     }
-    return (offset + alignment - 1U) & ~(alignment - 1U);
+	          return (offset + alignment - 1U) & ~(alignment - 1U);
 }
 
 struct EncodedPayloadRange {
@@ -50,10 +51,10 @@ struct EncodedColumn {
 };
 
 struct EncodedRowgroup {
-	EncodedPayloadRange         payload;
-	std::vector<EncodedColumn>  columns;
-	std::vector<EncodedSegment> segments;
-	std::vector<uint8_t>        maximum_bytes;
+	EncodedPayloadRange    payload;
+	vector<EncodedColumn>  columns;
+	vector<EncodedSegment> segments;
+	vector<uint8_t>        maximum_bytes;
 };
 
 // One independently addressable vector per rowgroup. A source is immutable
@@ -62,17 +63,19 @@ struct EncodedRowgroup {
 // separately so that none depends on the lifetime of the file reader.
 class EncodedVectorSource {
 public:
-	virtual ~EncodedVectorSource()                                                             = default;
-	virtual size_t                          rowgroup_count() const noexcept                    = 0;
-	virtual size_t                          column_count() const noexcept                      = 0;
-	virtual size_t                          descriptor_bytes() const noexcept                  = 0;
-	virtual void                            release_resident_pages() const noexcept            = 0;
-	virtual EncodedPayloadRange             payload(size_t index) const                        = 0;
-	virtual std::vector<EncodedColumnRange> column_ranges(size_t index) const                  = 0;
-	virtual bool                            supports_direct_rowgroup_geometry() const noexcept = 0;
-	virtual EncodedRowgroup                 decode_direct_rowgroup(size_t index) const         = 0;
+	virtual ~EncodedVectorSource()                                                        = default;
+	virtual size_t                     rowgroup_count() const noexcept                    = 0;
+	virtual size_t                     column_count() const noexcept                      = 0;
+	virtual size_t                     descriptor_bytes() const noexcept                  = 0;
+	virtual void                       release_resident_pages() const noexcept            = 0;
+	virtual EncodedPayloadRange        payload(size_t index) const                        = 0;
+	virtual vector<EncodedColumnRange> column_ranges(size_t index) const                  = 0;
+	virtual bool                       supports_direct_rowgroup_geometry() const noexcept = 0;
+	virtual EncodedRowgroup            decode_direct_rowgroup(size_t index) const         = 0;
 	// First-rowgroup schema planning and sources without direct geometry.
-	virtual std::unique_ptr<fastlanes::RowgroupDescriptorT> unpack_rowgroup(size_t index) const = 0;
+	virtual up<RowgroupDescriptorT> unpack_rowgroup(size_t index) const = 0;
 };
 
 } // namespace fastlanes
+
+#endif // FLS_READER_ENCODED_ROWGROUP_HPP
