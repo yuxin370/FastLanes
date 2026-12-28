@@ -795,24 +795,6 @@ bool IsDictionaryChoosingRequired(const ColumnDescriptorT& column_descriptor) {
 	return false;
 }
 
-bool is_constant_encoding(OperatorToken token) {
-	using enum OperatorToken;
-	switch (token) {
-	case EXP_CONSTANT_FLT:
-	case EXP_CONSTANT_DBL:
-	case EXP_CONSTANT_I64:
-	case EXP_CONSTANT_I32:
-	case EXP_CONSTANT_I16:
-	case EXP_CONSTANT_I08:
-	case EXP_CONSTANT_U08:
-	case EXP_CONSTANT_BOOL:
-	case EXP_CONSTANT_STR:
-		return true;
-	default:
-		return false;
-	}
-}
-
 [[noreturn]] void reject_encoding(const Connection& fls, const ColumnDescriptorT& column) {
 	string message =
 	    "No eligible encoding for column '" + column.name + "' (" + EnumNameDataType(column.data_type) + ") from";
@@ -1482,8 +1464,8 @@ void select_float_encoding(const TypedCol<T>& col, ColumnDescriptorT& descriptor
 	    std::is_same_v<T, float> ? OperatorToken::EXP_UNCOMPRESSED_FLT : OperatorToken::EXP_UNCOMPRESSED_DBL;
 	constexpr auto constant =
 	    std::is_same_v<T, float> ? OperatorToken::EXP_CONSTANT_FLT : OperatorToken::EXP_CONSTANT_DBL;
-	if (!col.m_stats.requires_bitwise_encoding && !fls.is_forced_schema() && !fls.is_forced_schema_pool()) {
-		return;
+	if (!col.m_stats.requires_bitwise_encoding) {
+		return; // Ordinary finite values use the same statistics as other columns.
 	}
 
 	const auto& data = col.data;
@@ -1494,9 +1476,6 @@ void select_float_encoding(const TypedCol<T>& col, ColumnDescriptorT& descriptor
 		std::memcpy(descriptor.max->binary_data.data(), data.data(), sizeof(T));
 		descriptor.encoding_rpn->operator_tokens.push_back(constant);
 		return;
-	}
-	if (!col.m_stats.requires_bitwise_encoding) {
-		return; // Try ordinary candidates, excluding the unverified constant.
 	}
 
 	// ALP and GALP store the original bits of special values in their exception stream.
@@ -1517,8 +1496,6 @@ void rowgroup_check(const rowgroup_pt& rowgroup, RowgroupDescriptorT& footer, co
 	if (forced && fls.get_forced_schema().size() != column_descriptors.size()) {
 		throw std::invalid_argument("Forced schema requires one token per column");
 	}
-	const auto& candidates     = fls.get_forced_schema_pool();
-	const bool  pool_constants = pool && std::any_of(candidates.begin(), candidates.end(), is_constant_encoding);
 	if (!forced && !pool) {
 		init(column_descriptors);
 		gather_statistics(rowgroup, column_descriptors);
@@ -1547,20 +1524,20 @@ void rowgroup_check(const rowgroup_pt& rowgroup, RowgroupDescriptorT& footer, co
 			select_float_encoding(*std::get<up<flt_col_t>>(rowgroup[i]), descriptor, fls);
 		} else if (descriptor.data_type == DataType::DOUBLE) {
 			select_float_encoding(*std::get<up<dbl_col_t>>(rowgroup[i]), descriptor, fls);
-		} else if (forced ? is_constant_encoding(fls.get_forced_schema()[i]) : pool_constants) {
-			constant_visit(rowgroup[i], descriptor);
-			auto& tokens = descriptor.encoding_rpn->operator_tokens;
-			if (!tokens.empty() && encoding_allowed(fls, i, tokens.front())) {
-				visit(gather_statistics_visitor {descriptor}, rowgroup[i]);
-				continue;
-			}
-			tokens.clear();
 		}
 		if (IsDetermined(descriptor)) {
 			continue;
 		}
-		if (!forced && !pool) {
-			constant_visit(rowgroup[i], descriptor);
+		// Special floats are already resolved above. The normal constant
+		// visitor knows the column's physical type and whether it has one value.
+		constant_visit(rowgroup[i], descriptor);
+		if ((forced || pool) && IsDetermined(descriptor)) {
+			auto& tokens = descriptor.encoding_rpn->operator_tokens;
+			if (encoding_allowed(fls, i, tokens.front())) {
+				visit(gather_statistics_visitor {descriptor}, rowgroup[i]);
+			} else {
+				tokens.clear();
+			}
 		}
 	}
 	if (!forced && !pool) {
