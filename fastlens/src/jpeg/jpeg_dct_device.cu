@@ -1688,9 +1688,10 @@ void parallel_for_jpeg_dct_items(const size_t count, const size_t requested_work
 		}
 		return;
 	}
-	std::atomic<size_t>              next {0U};
-	std::vector<std::thread>         workers;
+	std::atomic<size_t>             next {0U};
 	std::vector<std::exception_ptr> errors(worker_count);
+	// Join on partial launch failure before the captured state is destroyed.
+	std::vector<std::jthread> workers;
 	workers.reserve(worker_count);
 	for (size_t worker = 0U; worker < worker_count; ++worker) {
 		workers.emplace_back([&, worker]() {
@@ -5835,35 +5836,21 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 			execution_stats.compact_batch_read_worker_count =
 			    std::max(execution_stats.compact_batch_read_worker_count,
 			             std::min(read_worker_count, compact_read_workers * compact_view_workers));
-		if (compact_read_workers <= 1U) {
-			for (size_t reader_group_index = 0U; reader_group_index < reader_groups.size(); ++reader_group_index) {
-				read_group(reader_group_index);
-			}
-		} else {
-			std::atomic<size_t>      next_reader_group {0U};
-			std::vector<std::thread> workers;
-			workers.reserve(compact_read_workers);
-			for (size_t worker_index = 0U; worker_index < compact_read_workers; ++worker_index) {
-				workers.emplace_back([&]() {
-					while (true) {
-						const size_t reader_group_index = next_reader_group.fetch_add(1U, std::memory_order_relaxed);
-						if (reader_group_index >= reader_groups.size()) {
-							return;
-						}
-						try {
-							read_group(reader_group_index);
-						} catch (...) { read_errors[reader_group_index] = std::current_exception(); }
-					}
-				});
-			}
-			for (auto& worker : workers) {
-				worker.join();
-			}
-			for (const auto& error : read_errors) {
-				if (error) {
-					std::rethrow_exception(error);
+			if (compact_read_workers <= 1U) {
+				for (size_t index = 0U; index < reader_groups.size(); ++index) {
+					read_group(index);
 				}
-			}
+			} else {
+				parallel_for_jpeg_dct_items(reader_groups.size(), compact_read_workers, [&](const size_t index) {
+					try {
+						read_group(index);
+					} catch (...) { read_errors[index] = std::current_exception(); }
+				});
+				for (const auto& error : read_errors) {
+					if (error) {
+						std::rethrow_exception(error);
+					}
+				}
 			}
 			size_t batch_arena_capacity = 0U;
 			for (const auto& arena : arena_stats) {
@@ -5978,29 +5965,13 @@ void execute_unified_image_major_plan(const std::vector<JpegDctDeviceShardPlan>&
 
 		std::vector<DecodedRowgroupReadResult> read_results(misses.size());
 		std::vector<std::exception_ptr>         read_errors(misses.size());
-		std::atomic<size_t>                     next_read {0U};
-		std::vector<std::thread>                workers;
-		workers.reserve(read_worker_count);
 		const auto parallel_read_start = Clock::now();
-		for (size_t worker_index = 0U; worker_index < read_worker_count; ++worker_index) {
-			workers.emplace_back([&]() {
-				while (true) {
-					const size_t miss_index = next_read.fetch_add(1U, std::memory_order_relaxed);
-					if (miss_index >= misses.size()) {
-						return;
-					}
-					try {
-						read_results[miss_index] = take_staged_or_read_decoded_rowgroup(*readers[miss_index],
-						    *misses[miss_index].rowgroup,
-						                                                                selected_coefficients,
-						    batch_unpack_n_vectors);
-					} catch (...) { read_errors[miss_index] = std::current_exception(); }
-				}
-			});
-		}
-		for (auto& worker : workers) {
-			worker.join();
-		}
+		parallel_for_jpeg_dct_items(misses.size(), read_worker_count, [&](const size_t miss_index) {
+			try {
+				read_results[miss_index] = take_staged_or_read_decoded_rowgroup(
+				    *readers[miss_index], *misses[miss_index].rowgroup, selected_coefficients, batch_unpack_n_vectors);
+			} catch (...) { read_errors[miss_index] = std::current_exception(); }
+		});
 		const auto parallel_read_end = Clock::now();
 		execution_stats.sync_rowgroup_read_ms += elapsed_ms(parallel_read_start, parallel_read_end);
 		for (const auto& error : read_errors) {
