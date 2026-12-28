@@ -42,6 +42,10 @@ public:
 	uint64_t magic_bytes;
 	uint64_t version;
 	Setting  settings;
+
+private:
+	friend class Connection;
+	static void Append(const Connection& connection, File& file);
 };
 
 static_assert(sizeof(FileHeader) == 24);

@@ -140,7 +140,6 @@ public:
 
 private:
 	Connection& replace_table(up<Table> table);
-	void write_footer(const path& dir_path) const;
 
 private:
 	enum class Preparation { Unprepared, Ready, Cast };

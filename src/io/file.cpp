@@ -14,12 +14,11 @@
 #include <mutex>
 #include <span>
 #include <utility>
-#if !defined(_WIN32)
 #include <cerrno>
-#endif
+#include <cstdio>
+#include <system_error>
 #if defined(__linux__)
 #include <climits>
-#include <cstdio>
 #include <exception>
 #include <linux/io_uring.h>
 #include <sys/mman.h>
@@ -28,8 +27,8 @@
 #endif
 #include <cstddef>
 #include <cstdint> // for int64_t
-#if !defined(_WIN32)
 #include <cstring>
+#if !defined(_WIN32)
 #include <fcntl.h>
 #endif
 #include <filesystem>
@@ -439,28 +438,35 @@ File::File(const path& path) // NOLINT
 
 File::~File() {
 	close_read_handle();
+	if (m_output) {
+		std::fclose(m_output);
+	}
+}
+
+void File::open_output(const char* mode) {
+#if defined(_WIN32)
+	const std::wstring wide_mode(mode, mode + std::strlen(mode));
+	m_output = _wfopen(m_path.c_str(), wide_mode.c_str());
+#else
+	m_output = std::fopen(m_path.c_str(), mode);
+#endif
+	if (!m_output) {
+		const int error = errno;
+		throw std::system_error(error, std::generic_category(), m_path.string());
+	}
 }
 
 void File::CloseOutput() {
-	if (m_of_stream) {
-		auto stream = std::move(m_of_stream);
-		stream->close();
-		if (!*stream) {
-			throw std::runtime_error("close failed: " + m_path.string());
-		}
+	if (m_output && std::fclose(std::exchange(m_output, nullptr)) != 0) {
+		throw std::runtime_error("close failed: " + m_path.string());
 	}
 }
 
 void File::Write(const Buf& buf) {
-	if (m_of_stream == nullptr) {
-		m_of_stream = make_unique<std::ofstream>(FileSystem::open_w(m_path));
+	if (!m_output) {
+		open_output("w");
 	}
-	//
-	m_of_stream->write(reinterpret_cast<char*>(buf.data()), static_cast<int64_t>(buf.Size()));
-	if (!*m_of_stream) {
-		throw std::runtime_error("write failed: " + m_path.string());
-	}
-	close_read_handle();
+	Append(buf);
 }
 
 void File::Read(Buf& buf) {
@@ -646,26 +652,16 @@ n_t File::Size() const {
 }
 
 void File::Append(const Buf& buf) {
-	close_read_handle();
-	if (m_of_stream == nullptr) {
-		// Open file in append mode
-		m_of_stream = std::make_unique<std::ofstream>(m_path, std::ios::binary | std::ios::app);
-	}
-	m_of_stream->write(reinterpret_cast<char*>(buf.data()), static_cast<int64_t>(buf.Size()));
-	if (!*m_of_stream) {
-		throw std::runtime_error("append failed: " + m_path.string());
-	}
+	Append(reinterpret_cast<const char*>(buf.data()), buf.Size());
 }
 
 void File::Append(const char* pointer, n_t size) {
 	close_read_handle();
-	if (m_of_stream == nullptr) {
-		// Open file in append mode
-		m_of_stream = std::make_unique<std::ofstream>(m_path, std::ios::binary | std::ios::app);
+	if (!m_output) {
+		open_output("ab");
 	}
-	m_of_stream->write(pointer, static_cast<int64_t>(size));
-	if (!*m_of_stream) {
-		throw std::runtime_error("append failed: " + m_path.string());
+	if (size && (std::fwrite(pointer, 1, size, m_output) != size || std::ferror(m_output))) {
+		throw std::runtime_error("write failed: " + m_path.string());
 	}
 }
 

@@ -17,8 +17,12 @@ namespace fastlanes {
 
 void FileFooter::Write(const Connection& connection, const path& file_path, const FileFooter& file_footer) {
 	File file(file_path);
-	file.Append(reinterpret_cast<const char*>(&file_footer), sizeof(file_footer));
+	file_footer.Append(file);
 	file.CloseOutput();
+}
+
+void FileFooter::Append(File& file) const {
+	file.Append(reinterpret_cast<const char*>(this), sizeof(*this));
 }
 
 Status FileFooter::Load(FileFooter& file_footer, const path& file_path) {

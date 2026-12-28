@@ -248,6 +248,12 @@ TEST(ParallelEncoder, FailedWriteRemovesOnlyNewOutputsAndAllowsRetry) {
 	EXPECT_FALSE(std::filesystem::exists(json));
 	EXPECT_EQ(read_bytes(descriptor), (std::vector<uint8_t> {'k', 'e', 'e', 'p'}));
 	std::filesystem::remove(descriptor);
+	std::ofstream(json) << "keep";
+	EXPECT_THROW(writer.to_fls(output, 2), std::runtime_error);
+	EXPECT_FALSE(std::filesystem::exists(output));
+	EXPECT_FALSE(std::filesystem::exists(descriptor));
+	EXPECT_EQ(read_bytes(json), (std::vector<uint8_t> {'k', 'e', 'e', 'p'}));
+	std::filesystem::remove(json);
 	writer.to_fls(output, 2);
 	const auto bytes = read_bytes(output);
 	EXPECT_THROW(writer.to_fls(output, 2), std::runtime_error);

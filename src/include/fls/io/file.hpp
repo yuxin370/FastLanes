@@ -10,6 +10,7 @@
 #include "fls/common/common.hpp"
 #include "fls/std/filesystem.hpp"
 #include "fls/std/string.hpp"
+#include <cstdio>
 #include <mutex>
 #include <span>
 
@@ -76,6 +77,9 @@ public:
 	static void append(const path& file_path, const string& dump);
 
 private:
+	friend class Connection;
+	friend class FlatBuffers;
+	void open_output(const char* mode);
 #if !defined(_WIN32)
 	void open_read_handle();
 #endif
@@ -83,7 +87,7 @@ private:
 
 private:
 	path              m_path;
-	up<std::ofstream> m_of_stream;
+	std::FILE*        m_output = nullptr;
 	std::mutex        m_read_mutex;
 #if defined(__linux__)
 	struct IoUringState;
