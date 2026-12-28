@@ -1730,6 +1730,19 @@ void write_recipe_file_atomic(const std::filesystem::path& path, const std::vect
 #endif
 }
 
+// Metadata-only rowgroups occupy no backing and do not introduce padding.
+size_t reserve_batch_payload(size_t& cursor, uint32_t bytes) {
+	if (bytes == 0U) {
+		return 0U;
+	}
+	const auto offset = align_batch_offset(cursor);
+	if (bytes > std::numeric_limits<size_t>::max() - offset) {
+		throw std::overflow_error("Encoded vector source batch backing size overflow");
+	}
+	cursor = offset + bytes;
+	return offset;
+}
+
 } // namespace
 
 size_t FlsReader::batch_backing_bytes(const std::vector<size_t>& rowgroup_indices) const {
@@ -1737,16 +1750,12 @@ size_t FlsReader::batch_backing_bytes(const std::vector<size_t>& rowgroup_indice
 		throw std::invalid_argument("batch backing sizing requires Encoded vector source");
 	}
 	size_t cursor = 0U;
-	for (const size_t rowgroup_index : rowgroup_indices) {
-		const auto record = m_vector_source->payload(rowgroup_index);
-		if (record.payload_size == 0U) {
-			continue;
+	const auto count = m_vector_source->rowgroup_count();
+	for (const auto index : rowgroup_indices) {
+		if (index >= count) {
+			throw std::out_of_range("Encoded vector source rowgroup index out of range");
 		}
-		cursor = align_batch_offset(cursor);
-		if (record.payload_size > std::numeric_limits<size_t>::max() - cursor) {
-			throw std::overflow_error("Encoded vector source batch backing size overflow");
-		}
-		cursor += record.payload_size;
+		reserve_batch_payload(cursor, m_vector_source->payload(index).payload_size);
 	}
 	return cursor;
 }
@@ -3242,6 +3251,45 @@ void FlsReader::read_rowgroup_bytes_selected_vectors_into(const size_t          
 	}
 }
 
+namespace {
+
+void read_selected_range(File& file, std::byte* backing, const VectorReadRange& range, ZeroCopyReadTiming* timing) {
+	using Clock = std::chrono::steady_clock;
+	const auto start = timing ? Clock::now() : Clock::time_point {};
+	file.ReadRangeUnchecked(backing + range.backing_offset, range.file_offset, range.size);
+	if (!timing) {
+		return;
+	}
+	const auto end = Clock::now();
+	timing->storage_bytes += range.size;
+	++timing->pread_count;
+	++timing->coalesced_read_run_count;
+	timing->pread_ms += std::chrono::duration<double, std::milli>(end - start).count();
+	if (timing->pread_start == Clock::time_point {} || start < timing->pread_start) {
+		timing->pread_start = start;
+	}
+	timing->pread_end = std::max(timing->pread_end, end);
+}
+
+void record_selected_columns(ZeroCopyReadTiming& timing, const VectorReadPlanStats& stats,
+                             size_t logical_bytes, size_t full_bytes, size_t read_bytes) {
+	timing.logical_storage_bytes  = logical_bytes;
+	timing.selected_storage_bytes = logical_bytes;
+	timing.full_storage_bytes     = full_bytes;
+	timing.selected_column_count  = static_cast<size_t>(stats.selected_column_count);
+	timing.full_column_count      = static_cast<size_t>(stats.full_column_count);
+	timing.sparse_read_supported  = true;
+	timing.used_sparse_read       = read_bytes < full_bytes;
+	timing.used_column_range_read = true;
+	if (full_bytes == 0U) {
+		timing.sparse_fallback_reason = "metadata-only-rowgroup-zero-io";
+	} else if (!timing.used_sparse_read) {
+		timing.sparse_fallback_reason = "selected-columns-cover-full-rowgroup";
+	}
+}
+
+} // namespace
+
 void FlsReader::read_rowgroup_bytes_selected_columns_into(const size_t                rowgroup_idx,
                                                           const std::vector<uint8_t>& selected_columns,
                                                           std::byte* const            backing_data,
@@ -3356,40 +3404,15 @@ void FlsReader::read_rowgroup_bytes_selected_columns_into(const size_t          
 		std::memset(backing_data, 0, record.payload_size);
 	}
 	for (const auto& range : plan.ranges()) {
-		const auto pread_start = std::chrono::steady_clock::now();
-		m_file->ReadRangeUnchecked(backing_data + range.backing_offset, range.file_offset, range.size);
-		const auto pread_end = std::chrono::steady_clock::now();
-		if (timing != nullptr) {
-			timing->storage_bytes += range.size;
-			++timing->pread_count;
-			timing->pread_ms += std::chrono::duration<double, std::milli>(pread_end - pread_start).count();
-			if (timing->pread_start == std::chrono::steady_clock::time_point {} ||
-			    pread_start < timing->pread_start) {
-				timing->pread_start = pread_start;
-			}
-			if (pread_end > timing->pread_end) {
-				timing->pread_end = pread_end;
-			}
-		}
+		read_selected_range(*m_file, backing_data, range, timing);
 	}
 	if (timing != nullptr) {
 		const auto& stats = plan.stats();
-		timing->logical_storage_bytes    = static_cast<size_t>(stats.logical_bytes);
-		timing->selected_storage_bytes   = timing->logical_storage_bytes;
-		timing->full_storage_bytes       = static_cast<size_t>(stats.full_rowgroup_bytes);
+		record_selected_columns(*timing, stats, static_cast<size_t>(stats.logical_bytes), record.payload_size,
+		                        static_cast<size_t>(stats.read_bytes));
+		timing->coalesced_read_run_count = static_cast<size_t>(stats.coalesced_run_count);
 		timing->physical_page_bytes      = static_cast<size_t>(stats.physical_page_bytes);
 		timing->full_physical_page_bytes = static_cast<size_t>(stats.full_physical_page_bytes);
-		timing->coalesced_read_run_count = static_cast<size_t>(stats.coalesced_run_count);
-		timing->selected_column_count    = static_cast<size_t>(stats.selected_column_count);
-		timing->full_column_count        = static_cast<size_t>(stats.full_column_count);
-		timing->sparse_read_supported    = true;
-		timing->used_sparse_read         = stats.read_bytes < stats.full_rowgroup_bytes;
-		timing->used_column_range_read   = true;
-		if (record.payload_size == 0U) {
-			timing->sparse_fallback_reason = "metadata-only-rowgroup-zero-io";
-		} else if (!timing->used_sparse_read) {
-			timing->sparse_fallback_reason = "selected-columns-cover-full-rowgroup";
-		}
 	}
 }
 
@@ -3692,6 +3715,65 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_selected_columns(
 	                                                    timing);
 }
 
+namespace {
+
+// Entries stay in caller order even when the I/O is sorted by file offset.
+struct BatchLayout {
+	struct Entry {
+		size_t rowgroup_index;
+		EncodedPayloadRange record;
+		size_t backing_offset;
+	};
+	std::vector<Entry> entries;
+	std::vector<size_t> output_index_by_rowgroup;
+	size_t required_capacity = 0;
+};
+
+BatchLayout layout_batch(const EncodedVectorSource& source, const std::vector<size_t>& rowgroups,
+                         const std::shared_ptr<void>& owner, std::byte* data, size_t capacity) {
+	BatchLayout batch;
+	batch.entries.reserve(rowgroups.size());
+	batch.output_index_by_rowgroup.assign(source.rowgroup_count(), std::numeric_limits<size_t>::max());
+	for (const auto index : rowgroups) {
+		auto& output_index = batch.output_index_by_rowgroup.at(index);
+		if (output_index != std::numeric_limits<size_t>::max()) {
+			throw std::invalid_argument("Encoded vector source batch contains a duplicate rowgroup");
+		}
+		output_index = batch.entries.size();
+		const auto record = source.payload(index);
+		const auto offset = reserve_batch_payload(batch.required_capacity, record.payload_size);
+		batch.entries.push_back({index, record, offset});
+	}
+	if ((batch.required_capacity && (!owner || !data)) || capacity < batch.required_capacity) {
+		throw std::invalid_argument("Encoded vector source external backing is null or too small");
+	}
+	return batch;
+}
+
+std::vector<ZeroCopyRowgroup> make_batch_views(FlsReader& reader, const BatchLayout& batch,
+                                              const std::shared_ptr<void>& owner, std::byte* data, bool pinned,
+                                              std::vector<ZeroCopyReadTiming>* timings, size_t workers,
+                                              const std::vector<uint8_t>& selected_columns = {}) {
+	std::vector<ZeroCopyRowgroup> rowgroups(batch.entries.size());
+	parallel_for_views(batch.entries.size(), workers, [&](const size_t i) {
+		const auto& entry = batch.entries[i];
+		auto* const timing = timings ? &timings->at(i) : nullptr;
+		auto* const bytes = entry.record.payload_size ? data + entry.backing_offset : nullptr;
+		auto& group = rowgroups[i];
+		group = reader.make_zero_copy_rowgroup_from_backing(entry.rowgroup_index, owner, bytes,
+		                                                  entry.record.payload_size, pinned, timing);
+		if (pinned && batch.required_capacity) {
+			group.transfer_backing_span = fastlanes::span<std::byte> {data, batch.required_capacity};
+		}
+		if (!selected_columns.empty()) {
+			group.materialized_column_indices = selected_columns;
+		}
+	});
+	return rowgroups;
+}
+
+} // namespace
+
 std::vector<ZeroCopyRowgroup>
 FlsReader::read_vector_rowgroups_zero_copy_scatter(const std::vector<size_t>&             rowgroup_indices,
 	                                                std::vector<ZeroCopyReadTiming>* const timings,
@@ -3730,54 +3812,27 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_vector_rowgroups_zero_copy_scatter
 		return {};
 	}
 
-	struct ReadEntry {
-		 size_t                          output_index   = 0U;
-		 size_t                          rowgroup_index = 0U;
-		 EncodedPayloadRange         record {};
-		 size_t                          backing_offset = 0U;
-	};
-	std::vector<ReadEntry> entries;
-	entries.reserve(rowgroup_indices.size());
-	std::vector<size_t> output_index_by_rowgroup(m_vector_source->rowgroup_count(),
-	                                             std::numeric_limits<size_t>::max());
+	const auto batch = layout_batch(*m_vector_source, rowgroup_indices, backing_owner, backing_data, backing_capacity);
+	const auto& entries = batch.entries;
+	const auto file_size = m_file->Size();
 	std::vector<size_t> read_order;
-	read_order.reserve(rowgroup_indices.size());
-	size_t backing_cursor = 0U;
-	for (size_t output_index = 0U; output_index < rowgroup_indices.size(); ++output_index) {
-		const size_t rowgroup_index = rowgroup_indices[output_index];
-		const auto   record         = m_vector_source->payload(rowgroup_index);
-		if (output_index_by_rowgroup[rowgroup_index] != std::numeric_limits<size_t>::max()) {
-			throw std::invalid_argument("Encoded vector source scatter read contains a duplicate rowgroup");
-		}
-		output_index_by_rowgroup[rowgroup_index] = output_index;
-		if (record.payload_size > std::numeric_limits<uint64_t>::max() - record.payload_offset ||
-		    record.payload_offset + record.payload_size > m_file->Size()) {
+	read_order.reserve(entries.size());
+	for (size_t i = 0; i < entries.size(); ++i) {
+		const auto& record = entries[i].record;
+		if (record.payload_offset > file_size || record.payload_size > file_size - record.payload_offset) {
 			throw std::runtime_error("Encoded vector source rowgroup payload exceeds the shard bounds");
 		}
-		const size_t backing_offset = record.payload_size == 0U ? 0U : align_batch_offset(backing_cursor);
-		if (record.payload_size > std::numeric_limits<size_t>::max() - backing_offset) {
-			throw std::overflow_error("Encoded vector source scatter backing size overflow");
-		}
 		if (record.payload_size != 0U) {
-			backing_cursor = backing_offset + record.payload_size;
-		}
-		entries.push_back({output_index, rowgroup_index, record, backing_offset});
-		if (record.payload_size != 0U) {
-			read_order.push_back(output_index);
+			read_order.push_back(i);
 		}
 		if (timings != nullptr) {
-			auto& timing                      = timings->at(output_index);
-			timing.storage_bytes              = record.payload_size;
-			timing.logical_storage_bytes      = record.payload_size;
-			timing.full_storage_bytes         = record.payload_size;
+			auto& timing = timings->at(i);
+			timing.storage_bytes = record.payload_size;
+			timing.logical_storage_bytes = record.payload_size;
+			timing.full_storage_bytes = record.payload_size;
 			timing.selected_column_count = m_vector_source->column_count();
-			timing.full_column_count     = m_vector_source->column_count();
+			timing.full_column_count = timing.selected_column_count;
 		}
-	}
-	const size_t required_capacity = backing_cursor;
-	if ((required_capacity != 0U && (backing_owner == nullptr || backing_data == nullptr)) ||
-	    backing_capacity < required_capacity) {
-		throw std::invalid_argument("Encoded vector source scatter external backing is null or too small");
 	}
 	std::sort(read_order.begin(), read_order.end(), [&](const size_t left, const size_t right) {
 		return entries[left].record.payload_offset < entries[right].record.payload_offset;
@@ -3797,11 +3852,8 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_vector_rowgroups_zero_copy_scatter
 		uint64_t expected_offset = first_entry.record.payload_offset + first_entry.record.payload_size;
 		while (run_end < read_order.size() &&
 		       entries[read_order[run_end]].record.payload_offset == expected_offset) {
-			const auto& entry = entries[read_order[run_end]];
-			if (entry.record.payload_size > std::numeric_limits<uint64_t>::max() - expected_offset) {
-				throw std::overflow_error("Encoded vector source scatter run exceeds uint64 range");
-			}
-			expected_offset += entry.record.payload_size;
+			// Each payload end was already checked against the file size.
+			expected_offset += entries[read_order[run_end]].record.payload_size;
 			++run_end;
 		}
 		runs.push_back(ScatterRun {run_begin, run_end, first_entry.record.payload_offset});
@@ -3812,13 +3864,10 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_vector_rowgroups_zero_copy_scatter
 	// below write disjoint backing spans and can therefore run independently.
 	constexpr uint64_t page_size        = 4096U;
 	uint64_t           covered_page_end = 0U;
-	for (const auto& run : runs) {
-		for (size_t read_position = run.begin; read_position < run.end; ++read_position) {
-			const auto& entry = entries[read_order[read_position]];
-			if (timings == nullptr) {
-				continue;
-			}
-			auto&          timing = timings->at(entry.output_index);
+	if (timings) {
+		for (const auto index : read_order) {
+			const auto& entry = entries[index];
+			auto& timing = timings->at(index);
 			const uint64_t first_page = entry.record.payload_offset / page_size;
 			const uint64_t last_page_exclusive =
 			    (entry.record.payload_offset + entry.record.payload_size - 1U) / page_size + 1U;
@@ -3834,19 +3883,18 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_vector_rowgroups_zero_copy_scatter
 
 	parallel_for_views(runs.size(), view_workers, [&](const size_t run_index) {
 		const auto& run         = runs[run_index];
-		const auto& first_entry = entries[read_order[run.begin]];
 		std::vector<fastlanes::FileScatterReadTarget> targets;
 		targets.reserve(run.end - run.begin);
 		for (size_t read_position = run.begin; read_position < run.end; ++read_position) {
 			auto& entry = entries[read_order[read_position]];
 			targets.push_back({backing_data + entry.backing_offset, entry.record.payload_size});
 		}
-		const auto pread_start = std::chrono::steady_clock::now();
+		using Clock = std::chrono::steady_clock;
+		const auto pread_start = timings ? Clock::now() : Clock::time_point {};
 		const auto pread_count = m_file->ReadScatterUnchecked(targets, run.file_offset);
-		const auto pread_end   = std::chrono::steady_clock::now();
-
 		if (timings != nullptr) {
-			auto& run_timing       = timings->at(first_entry.output_index);
+			const auto pread_end = Clock::now();
+			auto& run_timing = timings->at(read_order[run.begin]);
 			run_timing.pread_count = pread_count;
 #if !defined(_WIN32)
 			run_timing.preadv_count = pread_count;
@@ -3858,25 +3906,7 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_vector_rowgroups_zero_copy_scatter
 		}
 	});
 
-	std::vector<ZeroCopyRowgroup> rowgroups(rowgroup_indices.size());
-	parallel_for_views(entries.size(), view_workers, [&](const size_t entry_index) {
-		auto&       entry  = entries[entry_index];
-		auto* const timing = timings == nullptr ? nullptr : &timings->at(entry.output_index);
-		auto* const rowgroup_backing =
-		    entry.record.payload_size == 0U ? nullptr : backing_data + entry.backing_offset;
-		rowgroups[entry.output_index] =
-		    make_zero_copy_rowgroup_from_backing(entry.rowgroup_index,
-		                                         backing_owner,
-		                                         rowgroup_backing,
-		                                         entry.record.payload_size,
-		                                         backing_is_pinned,
-		                                         timing);
-		if (backing_is_pinned && required_capacity != 0U) {
-			rowgroups[entry.output_index].transfer_backing_span =
-			    fastlanes::span<std::byte> {backing_data, required_capacity};
-		}
-	});
-	return rowgroups;
+	return make_batch_views(*this, batch, backing_owner, backing_data, backing_is_pinned, timings, view_workers);
 }
 
 std::vector<ZeroCopyRowgroup>
@@ -3923,81 +3953,25 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_vector_rowgroups_zero_copy_selecte
 		return {};
 	}
 
-	struct ReadEntry {
-		size_t                          rowgroup_index = 0U;
-		EncodedPayloadRange         record {};
-		size_t                          backing_offset = 0U;
-	};
-	std::vector<ReadEntry> entries;
-	entries.reserve(rowgroup_indices.size());
-	std::vector<size_t>   output_index_by_rowgroup(m_vector_source->rowgroup_count(),
-                                                 std::numeric_limits<size_t>::max());
 	std::vector<uint32_t> plan_rowgroups;
 	plan_rowgroups.reserve(rowgroup_indices.size());
-	size_t backing_cursor = 0U;
-	for (size_t output_index = 0U; output_index < rowgroup_indices.size(); ++output_index) {
-		const size_t rowgroup_index = rowgroup_indices[output_index];
-		if (rowgroup_index > std::numeric_limits<uint32_t>::max()) {
+	for (const auto index : rowgroup_indices) {
+		if (index > std::numeric_limits<uint32_t>::max()) {
 			throw std::out_of_range("Encoded vector source batched rowgroup exceeds uint32 range");
 		}
-		const auto record = m_vector_source->payload(rowgroup_index);
-		if (output_index_by_rowgroup[rowgroup_index] != std::numeric_limits<size_t>::max()) {
-			throw std::invalid_argument("Encoded vector source selected-column batch contains a duplicate rowgroup");
-		}
-		output_index_by_rowgroup[rowgroup_index] = output_index;
-		plan_rowgroups.push_back(static_cast<uint32_t>(rowgroup_index));
-		const size_t backing_offset = record.payload_size == 0U ? 0U : align_batch_offset(backing_cursor);
-		if (record.payload_size > std::numeric_limits<size_t>::max() - backing_offset) {
-			throw std::overflow_error("Encoded vector source selected-column backing size overflow");
-		}
-		if (record.payload_size != 0U) {
-			backing_cursor = backing_offset + record.payload_size;
-		}
-		entries.push_back({rowgroup_index, record, backing_offset});
+		plan_rowgroups.push_back(static_cast<uint32_t>(index));
 	}
-	const size_t required_capacity = backing_cursor;
-	if ((required_capacity != 0U && (backing_owner == nullptr || backing_data == nullptr)) ||
-	    backing_capacity < required_capacity) {
-		throw std::invalid_argument("Encoded vector source selected-column external backing is null or too small");
-	}
-	if (required_capacity != 0U) {
-		std::memset(backing_data, 0, required_capacity);
-	}
-
+	const auto batch = layout_batch(*m_vector_source, rowgroup_indices, backing_owner, backing_data, backing_capacity);
 	std::vector<uint64_t> logical_bytes;
-	const auto            plan = compile_vector_read_plan(
-        *m_vector_source, plan_rowgroups, selected_columns, {}, timings ? &logical_bytes : nullptr);
+	const auto plan = compile_vector_read_plan(*m_vector_source, plan_rowgroups, selected_columns, {},
+	                                          timings ? &logical_bytes : nullptr);
+	if (batch.required_capacity) {
+		std::memset(backing_data, 0, batch.required_capacity);
+	}
 	for (const auto& range : plan.ranges()) {
-		if (range.rowgroup_index >= output_index_by_rowgroup.size()) {
-			throw std::runtime_error("Encoded vector source selected-column plan references an unknown rowgroup");
-		}
-		const size_t output_index = output_index_by_rowgroup[range.rowgroup_index];
-		if (output_index == std::numeric_limits<size_t>::max()) {
-			throw std::runtime_error("Encoded vector source selected-column plan references an unrequested rowgroup");
-		}
-		auto& entry = entries[output_index];
-		if (range.backing_offset > entry.record.payload_size ||
-		    range.size > entry.record.payload_size - range.backing_offset) {
-			throw std::runtime_error("Encoded vector source selected-column range exceeds its rowgroup backing");
-		}
-		const auto pread_start = std::chrono::steady_clock::now();
-			m_file->ReadRangeUnchecked(backing_data + entry.backing_offset + range.backing_offset,
-		                           range.file_offset,
-		                           range.size);
-		const auto pread_end = std::chrono::steady_clock::now();
-		if (timings != nullptr) {
-			auto& timing = timings->at(output_index);
-			timing.storage_bytes += range.size;
-			++timing.pread_count;
-			++timing.coalesced_read_run_count;
-			timing.pread_ms += std::chrono::duration<double, std::milli>(pread_end - pread_start).count();
-			if (timing.pread_start == std::chrono::steady_clock::time_point {} || pread_start < timing.pread_start) {
-				timing.pread_start = pread_start;
-			}
-			if (pread_end > timing.pread_end) {
-				timing.pread_end = pread_end;
-			}
-		}
+		const auto i = batch.output_index_by_rowgroup.at(range.rowgroup_index);
+		const auto& entry = batch.entries.at(i);
+		read_selected_range(*m_file, backing_data + entry.backing_offset, range, timings ? &timings->at(i) : nullptr);
 	}
 	if (timings != nullptr) {
 		const auto& stats = plan.stats();
@@ -4011,44 +3985,13 @@ std::vector<ZeroCopyRowgroup> FlsReader::read_vector_rowgroups_zero_copy_selecte
 		aggregate_timing.physical_page_bytes      = static_cast<size_t>(stats.physical_page_bytes);
 		aggregate_timing.full_physical_page_bytes = static_cast<size_t>(stats.full_physical_page_bytes);
 		for (size_t i = 0U; i < plan.rowgroups().size(); ++i) {
-			const auto output_index       = output_index_by_rowgroup[plan.rowgroups()[i]];
-			auto&      timing             = timings->at(output_index);
-			timing.logical_storage_bytes  = static_cast<size_t>(logical_bytes[i]);
-			timing.selected_storage_bytes = timing.logical_storage_bytes;
-			timing.full_storage_bytes     = entries[output_index].record.payload_size;
-			timing.selected_column_count  = static_cast<size_t>(stats.selected_column_count);
-			timing.full_column_count      = static_cast<size_t>(stats.full_column_count);
-			timing.sparse_read_supported  = true;
-			timing.used_sparse_read       = timing.storage_bytes < timing.full_storage_bytes;
-			timing.used_column_range_read = true;
-			if (entries[output_index].record.payload_size == 0U) {
-				timing.sparse_fallback_reason = "metadata-only-rowgroup-zero-io";
-			} else if (!timing.used_sparse_read) {
-				timing.sparse_fallback_reason = "selected-columns-cover-full-rowgroup";
-			}
+			const auto output = batch.output_index_by_rowgroup[plan.rowgroups()[i]];
+			record_selected_columns(timings->at(output), stats, static_cast<size_t>(logical_bytes[i]),
+			                        batch.entries.at(output).record.payload_size, timings->at(output).storage_bytes);
 		}
 	}
-
-	std::vector<ZeroCopyRowgroup> rowgroups(rowgroup_indices.size());
-	parallel_for_views(entries.size(), view_workers, [&](const size_t output_index) {
-		auto&       entry  = entries[output_index];
-		auto* const timing = timings == nullptr ? nullptr : &timings->at(output_index);
-		auto* const rowgroup_backing =
-		    entry.record.payload_size == 0U ? nullptr : backing_data + entry.backing_offset;
-		rowgroups[output_index] =
-		    make_zero_copy_rowgroup_from_backing(entry.rowgroup_index,
-		                                         backing_owner,
-		                                         rowgroup_backing,
-		                                         entry.record.payload_size,
-		                                         backing_is_pinned,
-		                                         timing);
-		if (backing_is_pinned && required_capacity != 0U) {
-			rowgroups[output_index].transfer_backing_span =
-			    fastlanes::span<std::byte> {backing_data, required_capacity};
-		}
-		rowgroups[output_index].materialized_column_indices = selected_columns;
-	});
-	return rowgroups;
+	return make_batch_views(*this, batch, backing_owner, backing_data, backing_is_pinned, timings, view_workers,
+	                        selected_columns);
 }
 
 ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_selected_vectors_packed(
