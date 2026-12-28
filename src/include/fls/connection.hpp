@@ -97,6 +97,8 @@ public:
 	 *
 	 */
 	Connection& reset();
+	/// CPU rowgroup projection is not implemented. Select columns before read_memory().
+	Connection& project(const vector<idx_t>& idxs);
 	///!
 	[[nodiscard]] bool is_forced_schema_pool() const;
 	///!

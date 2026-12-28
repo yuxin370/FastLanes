@@ -41,6 +41,8 @@ public:
 
 public:
 	//
+	[[nodiscard]] up<Table> Project(const vector<idx_t>& idxs);
+	//
 	[[nodiscard]] Rowgroup& GetRowgroup(n_t idx);
 	//
 	TableComparisonResult operator==(const Table& other_table) const;

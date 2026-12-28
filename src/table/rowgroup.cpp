@@ -128,6 +128,14 @@ Rowgroup::Rowgroup(const RowgroupDescriptorT& footer, const Connection& connecti
 
 Rowgroup::~Rowgroup() = default;
 
+up<Rowgroup> Rowgroup::Project(const vector<idx_t>&, const Connection&) {
+	throw std::runtime_error("CPU rowgroup projection is not implemented");
+}
+
+up<Rowgroup> Rowgroup::Project(const vector<string>&, const Connection&) {
+	throw std::runtime_error("CPU rowgroup projection is not implemented");
+}
+
 /*--------------------------------------------------------------------------------------------------------------------*\
  * GetStatistics
 \*--------------------------------------------------------------------------------------------------------------------*/

@@ -266,6 +266,18 @@ TEST(MemoryTable, InputViewsAreReadOnlyAndReloadReplacesThePlan) {
 	}
 }
 
+TEST(MemoryTable, UnsupportedProjectionLeavesPreparedInputUnchanged) {
+	const std::array<double, 2>                  values {1.5, 2.5};
+	const std::array<fastlanes::MemoryColumn, 1> columns {{{"d", std::span(values)}}};
+	fastlanes::Connection                        writer, reader;
+	writer.read_memory(columns).inline_footer().spell();
+	EXPECT_THROW(writer.project({0}), std::runtime_error);
+	const auto path = float_path();
+	writer.to_fls(path);
+	EXPECT_TRUE((writer.get_table() == *reader.read_fls(path)->materialize()).is_equal);
+	std::filesystem::remove(path);
+}
+
 TEST(MemoryTable, MixedPoolFiltersEachNonconstantColumnRegardlessOfOrder) {
 	using Token = fastlanes::OperatorToken;
 	const std::array<double, 2>                  values {1.5, 2.5};

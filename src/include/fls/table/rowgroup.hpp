@@ -248,6 +248,10 @@ public:
 	///
 	[[nodiscard]] RowgroupDescriptor& GetRowgroupDescriptor();
 	///
+	[[nodiscard]] up<Rowgroup> Project(const vector<idx_t>& idxs, const Connection& connection);
+	///
+	[[nodiscard]] up<Rowgroup> Project(const vector<string>& idxs, const Connection& connection);
+	///
 	void GetStatistics();
 	///
 	void Finalize();

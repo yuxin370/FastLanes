@@ -199,6 +199,13 @@ Connection& Connection::reset() {
 	return replace_table(nullptr);
 }
 
+Connection& Connection::project(const vector<idx_t>& idxs) {
+	if (m_table == nullptr) {
+		throw std::runtime_error("Data is not loaded.");
+	}
+	return replace_table(m_table->Project(idxs));
+}
+
 bool Connection::is_forced_schema_pool() const {
 	return m_config->is_forced_schema_pool;
 }
