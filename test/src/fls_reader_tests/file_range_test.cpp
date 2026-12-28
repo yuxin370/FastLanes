@@ -211,6 +211,8 @@ TEST(ReadSourceTest, RangeReaderTracksFileChangesAndNonemptyReads) {
 	std::ofstream(name, std::ios::binary) << "ab";
 	RangeReader              reader(name);
 	std::array<std::byte, 2> bytes {};
+	EXPECT_THROW(reader.Read(0, 2, bytes.data(), 1), std::invalid_argument);
+	EXPECT_THROW(reader.Read(0, 1, nullptr, 1), std::invalid_argument);
 	reader.Read(2, 0, bytes.data(), bytes.size());
 	EXPECT_EQ(reader.stats().pread_count, 0U);
 	EXPECT_THROW(reader.Read(3, 0, bytes.data(), bytes.size()), std::out_of_range);

@@ -645,9 +645,6 @@ n_t File::ReadScatterUnchecked(const std::span<const FileScatterReadTarget> targ
 }
 
 n_t File::Size() const {
-	if (!exists(m_path)) {
-		throw std::runtime_error("File does not exist");
-	}
 	return static_cast<n_t>(fs::file_size(m_path));
 }
 

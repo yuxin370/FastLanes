@@ -1,11 +1,11 @@
 #ifndef FLS_READER_RANGE_READER_HPP
 #define FLS_READER_RANGE_READER_HPP
 
+#include "fls/common/alias.hpp"
 #include "fls/io/file.hpp"
+#include "fls/std/filesystem.hpp"
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <memory>
 
 namespace fastlanes {
 
@@ -14,17 +14,18 @@ struct RangeReaderStats {
 	uint64_t pread_count = 0U; // Successful nonempty range reads.
 };
 
+// Copies share the file handle but keep independent request counters.
 class FLS_API RangeReader {
 public:
-	explicit RangeReader(const std::filesystem::path& path);
+	explicit RangeReader(const path& file_path);
 	void Read(uint64_t file_offset, size_t size, std::byte* destination, size_t destination_capacity);
 	[[nodiscard]] const RangeReaderStats& stats() const noexcept {
-		return stats_;
+		return m_stats;
 	}
 
 private:
-	std::shared_ptr<fastlanes::File> file_;
-	RangeReaderStats                 stats_;
+	sp<File>         m_file;
+	RangeReaderStats m_stats;
 };
 
 } // namespace fastlanes

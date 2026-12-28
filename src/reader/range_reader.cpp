@@ -1,11 +1,12 @@
 #include "fls/reader/range_reader.hpp"
 #include <limits>
+#include <memory>
 #include <stdexcept>
 
 namespace fastlanes {
 
-RangeReader::RangeReader(const std::filesystem::path& path)
-    : file_(std::make_shared<fastlanes::File>(path)) {
+RangeReader::RangeReader(const path& file_path)
+    : m_file(std::make_shared<File>(file_path)) {
 }
 
 void RangeReader::Read(const uint64_t   file_offset,
@@ -15,19 +16,19 @@ void RangeReader::Read(const uint64_t   file_offset,
 	if (destination == nullptr || size > destination_capacity) {
 		throw std::invalid_argument("FastLanes range reader destination is null or too small");
 	}
-	const auto file_size = file_->Size();
+	const auto file_size = m_file->Size();
 	if (file_offset > file_size || size > file_size - file_offset) {
 		throw std::out_of_range("FastLanes range reader request exceeds file bounds");
 	}
 	if (size == 0) {
 		return;
 	}
-	if (size > std::numeric_limits<uint64_t>::max() - stats_.bytes_read) {
+	if (size > std::numeric_limits<uint64_t>::max() - m_stats.bytes_read) {
 		throw std::overflow_error("FastLanes range reader byte counter overflow");
 	}
-	file_->ReadRangeUnchecked(destination, file_offset, size);
-	stats_.bytes_read += size;
-	++stats_.pread_count;
+	m_file->ReadRangeUnchecked(destination, file_offset, size);
+	m_stats.bytes_read += size;
+	++m_stats.pread_count;
 }
 
 } // namespace fastlanes
