@@ -68,6 +68,27 @@ TEST(Buffer, BorrowedStorageRemainsBorrowedAcrossMoves) {
 	EXPECT_THROW(borrowed.Resize(16), std::runtime_error);
 }
 
+TEST(Buffer, RewindChecksOwnedCapacityBeforeLeavingBorrowedStorage) {
+	Buf owner(8);
+	Buf view(2);
+	view.Append("xy", 2);
+	const auto* owned = view.data();
+	owner.Append("abcd", 4);
+	view.Swap(owner);
+
+	EXPECT_THROW(view.Rewind(3), std::length_error);
+	EXPECT_EQ(view.data(), owner.data());
+	EXPECT_EQ(view.Size(), 4U);
+	EXPECT_EQ(view.Capacity(), 8U);
+
+	view.Rewind(2);
+	EXPECT_EQ(view.data(), owned);
+	EXPECT_EQ(view.Size(), 2U);
+	EXPECT_EQ(view.Capacity(), 2U);
+	EXPECT_THROW(view.Rewind(3), std::length_error);
+	EXPECT_EQ(view.Size(), 2U);
+}
+
 TEST(Buffer, GrowthPreservesRawWritesAndChecksBounds) {
 	Buf                          buf(4);
 	const std::array<uint8_t, 4> input {1, 2, 3, 4};
