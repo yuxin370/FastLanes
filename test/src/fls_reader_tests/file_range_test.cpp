@@ -54,12 +54,15 @@ TEST(ReadSourceTest, ColumnPlanCountsLogicalBytesAndDistinctPagesBeforeAndAfterC
 			constexpr EncodedPayloadRange groups[] {{9216, 1536, 1024}, {0, 0, 1024}, {0, 9216, 1024}};
 			return groups[index];
 		}
+		std::vector<EncodedColumnRange> first_ranges {{0, 512}, {512, 512}, {1024, 512}, {}};
 		std::vector<EncodedColumnRange> column_ranges(size_t index) const override {
+			if (index == 0) {
+				return first_ranges;
+			}
 			if (index == 1) {
 				return std::vector<EncodedColumnRange>(4);
 			}
-			return {
-			    {0, 512}, {512, 512}, index == 0 ? EncodedColumnRange {1024, 512} : EncodedColumnRange {8192, 256}, {}};
+			return {{0, 512}, {512, 512}, {8192, 256}, {}};
 		}
 		std::unique_ptr<RowgroupDescriptorT> unpack_rowgroup(size_t) const override {
 			auto group = std::make_unique<RowgroupDescriptorT>();
@@ -86,6 +89,12 @@ TEST(ReadSourceTest, ColumnPlanCountsLogicalBytesAndDistinctPagesBeforeAndAfterC
 		ASSERT_EQ(plan.ranges().size(), coalesce ? 3U : 4U);
 		EXPECT_EQ(plan.ranges().front().size, coalesce ? 1536U : 512U);
 	}
+
+	// Column 3 aliases column 0. Its physical range must exist and fit the payload.
+	source.first_ranges[0] = {1535, 2};
+	EXPECT_THROW(compile_vector_read_plan(source, {0}, {3}), std::runtime_error);
+	source.first_ranges.clear();
+	EXPECT_THROW(compile_vector_read_plan(source, {0}, {3}), std::out_of_range);
 }
 
 TEST(ReadSourceTest, VerifiesDescriptorsBeyondTheDefaultTableBudget) {

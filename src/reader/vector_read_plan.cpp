@@ -186,9 +186,14 @@ VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&   descriptor,
 			if (physical_columns[column] == 0U) {
 				continue;
 			}
-			const auto range = column_ranges[column];
+			const auto range = column_ranges.at(column);
 			if (range.size == 0U) {
 				continue;
+			}
+			// Offsets come from the external source. Validate before merging
+			// ranges or using them as offsets into a rowgroup backing.
+			if (range.offset > record.payload_size || range.size > record.payload_size - range.offset) {
+				throw std::runtime_error("Selected column range exceeds its rowgroup payload");
 			}
 			plan.stats_.logical_bytes = checked_add(plan.stats_.logical_bytes, range.size, "logical byte count");
 			rowgroup_ranges.push_back({record.payload_offset + range.offset, range.size, rowgroup_index, range.offset});
