@@ -53,71 +53,49 @@ struct OperatorCapability {
 	bool sparse_read_supported = gpu_supported;
 };
 
-inline constexpr std::array<OperatorCapability, 29> kOperatorCapabilities {{
-    {fastlanes::OperatorToken::EXP_UNCOMPRESSED_I08, true, true, true, execution::TypeTag::I8, true,
-     execution::PlanKind::UNCOMPRESSED},
-    {fastlanes::OperatorToken::EXP_UNCOMPRESSED_I16, true, true, true, execution::TypeTag::I16, true,
-     execution::PlanKind::UNCOMPRESSED},
-    {fastlanes::OperatorToken::EXP_CONSTANT_I08, true, true, true, execution::TypeTag::I8, true,
-     execution::PlanKind::CONSTANT},
-    {fastlanes::OperatorToken::EXP_CONSTANT_I16, true, true, true, execution::TypeTag::I16, true,
-     execution::PlanKind::CONSTANT},
-    {fastlanes::OperatorToken::EXP_FFOR_I08, true, true, true, execution::TypeTag::I8, true,
-     execution::PlanKind::UNFFOR},
-    {fastlanes::OperatorToken::EXP_FFOR_I16, true, true, true, execution::TypeTag::I16, true,
-     execution::PlanKind::UNFFOR},
-    {fastlanes::OperatorToken::EXP_FFOR_SLPATCH_I08, true, true, true, execution::TypeTag::I8, true,
-     execution::PlanKind::UNFFOR_SLPATCH},
-    {fastlanes::OperatorToken::EXP_FFOR_SLPATCH_I16, true, true, true, execution::TypeTag::I16, true,
-     execution::PlanKind::UNFFOR_SLPATCH},
-    {fastlanes::OperatorToken::EXP_DELTA_I08, true, true, true, execution::TypeTag::I8, true,
-	 execution::PlanKind::DELTA},
-    {fastlanes::OperatorToken::EXP_DELTA_I16, true, true, true, execution::TypeTag::I16, true,
-	 execution::PlanKind::DELTA},
-    {fastlanes::OperatorToken::EXP_FREQUENCY_I08, true, true, true, execution::TypeTag::I8, true,
-     execution::PlanKind::FREQUENCY},
-    {fastlanes::OperatorToken::EXP_FREQUENCY_I16, true, true, true, execution::TypeTag::I16, true,
-     execution::PlanKind::FREQUENCY},
-    {fastlanes::OperatorToken::EXP_CROSS_RLE_I08, true, true, true, execution::TypeTag::I8, true,
-     execution::PlanKind::CROSS_RLE},
-    {fastlanes::OperatorToken::EXP_CROSS_RLE_I16, true, true, true, execution::TypeTag::I16, true,
-     execution::PlanKind::CROSS_RLE},
-    {fastlanes::OperatorToken::EXP_RLE_I08_U16, true, true, true, execution::TypeTag::I8, true,
-     execution::PlanKind::RLE_U16},
-    {fastlanes::OperatorToken::EXP_RLE_I16_U16, true, true, true, execution::TypeTag::I16, true,
-     execution::PlanKind::RLE_U16},
-    {fastlanes::OperatorToken::EXP_RLE_I08_SLPATCH_U16, true, true, true, execution::TypeTag::I8, true,
-     execution::PlanKind::RLE_SLPATCH_U16},
-    {fastlanes::OperatorToken::EXP_RLE_I16_SLPATCH_U16, true, true, true, execution::TypeTag::I16, true,
-     execution::PlanKind::RLE_SLPATCH_U16},
-    // Equality aliases an earlier physical column, so its concrete type and
-    // plan are inherited from that operand during materialization.
-    {fastlanes::OperatorToken::EXP_EQUAL, true, true, false, execution::TypeTag::I8, false,
-     execution::PlanKind::UNCOMPRESSED},
-    // Nullable I16 columns can select this before expression competition.
-    {fastlanes::OperatorToken::EXP_NULL_I16, false, true, true, execution::TypeTag::I16, false,
-     execution::PlanKind::UNCOMPRESSED},
-    {fastlanes::OperatorToken::EXP_DICT_I08_FFOR_SLPATCH_U08, true, true, true, execution::TypeTag::I8, true,
-     execution::PlanKind::DICT_FFOR_SLPATCH_U8},
-    {fastlanes::OperatorToken::EXP_DICT_I16_FFOR_SLPATCH_U08, true, true, true, execution::TypeTag::I16, true,
-     execution::PlanKind::DICT_FFOR_SLPATCH_U8},
-    {fastlanes::OperatorToken::EXP_DICT_I16_FFOR_SLPATCH_U16, true, true, true, execution::TypeTag::I16, true,
-     execution::PlanKind::DICT_FFOR_SLPATCH_U16},
-    {fastlanes::OperatorToken::EXP_DICT_I08_FFOR_U08, true, true, true, execution::TypeTag::I8, true,
-     execution::PlanKind::DICT_FFOR_U8},
-    {fastlanes::OperatorToken::EXP_DICT_I16_FFOR_U08, true, true, true, execution::TypeTag::I16, true,
-     execution::PlanKind::DICT_FFOR_U8},
-    {fastlanes::OperatorToken::EXP_DICT_I16_FFOR_U16, true, true, true, execution::TypeTag::I16, true,
-     execution::PlanKind::DICT_FFOR_U16},
-	// External dictionary references are resolved to an existing local
-	// DICT_FFOR/DICT_SLPATCH plan before GPU dispatch.
-	{fastlanes::OperatorToken::EXP_DICT_I16_U08, true, true, true, execution::TypeTag::I16, false,
-	 execution::PlanKind::DICT_FFOR_U8},
-	{fastlanes::OperatorToken::EXP_DICT_I16_U16, true, true, true, execution::TypeTag::I16, false,
-	 execution::PlanKind::DICT_FFOR_U16},
-    {fastlanes::OperatorToken::EXP_DICT_I08_U08, true, true, true, execution::TypeTag::I8, false,
-     execution::PlanKind::DICT_FFOR_U8},
-}};
+inline constexpr auto kOperatorCapabilities = [] {
+	using enum fastlanes::OperatorToken;
+	using execution::PlanKind;
+	using execution::TypeTag;
+	constexpr auto fixed = [](OperatorToken token, TypeTag type, PlanKind plan) {
+		return OperatorCapability {token, true, true, true, type, true, plan, true};
+	};
+
+	return std::array {
+	    fixed(EXP_UNCOMPRESSED_I08, TypeTag::I8, PlanKind::UNCOMPRESSED),
+	    fixed(EXP_UNCOMPRESSED_I16, TypeTag::I16, PlanKind::UNCOMPRESSED),
+	    fixed(EXP_CONSTANT_I08, TypeTag::I8, PlanKind::CONSTANT),
+	    fixed(EXP_CONSTANT_I16, TypeTag::I16, PlanKind::CONSTANT),
+	    fixed(EXP_FFOR_I08, TypeTag::I8, PlanKind::UNFFOR),
+	    fixed(EXP_FFOR_I16, TypeTag::I16, PlanKind::UNFFOR),
+	    fixed(EXP_FFOR_SLPATCH_I08, TypeTag::I8, PlanKind::UNFFOR_SLPATCH),
+	    fixed(EXP_FFOR_SLPATCH_I16, TypeTag::I16, PlanKind::UNFFOR_SLPATCH),
+	    fixed(EXP_DELTA_I08, TypeTag::I8, PlanKind::DELTA),
+	    fixed(EXP_DELTA_I16, TypeTag::I16, PlanKind::DELTA),
+	    fixed(EXP_FREQUENCY_I08, TypeTag::I8, PlanKind::FREQUENCY),
+	    fixed(EXP_FREQUENCY_I16, TypeTag::I16, PlanKind::FREQUENCY),
+	    fixed(EXP_CROSS_RLE_I08, TypeTag::I8, PlanKind::CROSS_RLE),
+	    fixed(EXP_CROSS_RLE_I16, TypeTag::I16, PlanKind::CROSS_RLE),
+	    fixed(EXP_RLE_I08_U16, TypeTag::I8, PlanKind::RLE_U16),
+	    fixed(EXP_RLE_I16_U16, TypeTag::I16, PlanKind::RLE_U16),
+	    fixed(EXP_RLE_I08_SLPATCH_U16, TypeTag::I8, PlanKind::RLE_SLPATCH_U16),
+	    fixed(EXP_RLE_I16_SLPATCH_U16, TypeTag::I16, PlanKind::RLE_SLPATCH_U16),
+	    // Equality inherits both the type and plan from its operand.
+	    OperatorCapability {EXP_EQUAL, true, true, false, TypeTag::I8, false, PlanKind::UNCOMPRESSED, true},
+	    // The CPU wizard can select this token for nullable I16 columns.
+	    OperatorCapability {EXP_NULL_I16, false, true, true, TypeTag::I16, false, PlanKind::UNCOMPRESSED, false},
+	    fixed(EXP_DICT_I08_FFOR_SLPATCH_U08, TypeTag::I8, PlanKind::DICT_FFOR_SLPATCH_U8),
+	    fixed(EXP_DICT_I16_FFOR_SLPATCH_U08, TypeTag::I16, PlanKind::DICT_FFOR_SLPATCH_U8),
+	    fixed(EXP_DICT_I16_FFOR_SLPATCH_U16, TypeTag::I16, PlanKind::DICT_FFOR_SLPATCH_U16),
+	    fixed(EXP_DICT_I08_FFOR_U08, TypeTag::I8, PlanKind::DICT_FFOR_U8),
+	    fixed(EXP_DICT_I16_FFOR_U08, TypeTag::I16, PlanKind::DICT_FFOR_U8),
+	    fixed(EXP_DICT_I16_FFOR_U16, TypeTag::I16, PlanKind::DICT_FFOR_U16),
+	    // External references inherit the dictionary plan from another column.
+	    OperatorCapability {EXP_DICT_I16_U08, true, true, true, TypeTag::I16, false, PlanKind::DICT_FFOR_U8, true},
+	    OperatorCapability {EXP_DICT_I16_U16, true, true, true, TypeTag::I16, false, PlanKind::DICT_FFOR_U16, true},
+	    OperatorCapability {EXP_DICT_I08_U08, true, true, true, TypeTag::I8, false, PlanKind::DICT_FFOR_U8, true},
+	};
+}();
 
 constexpr const OperatorCapability* capability_for_token(const fastlanes::OperatorToken token) {
 	for (const auto& capability : kOperatorCapabilities) {
