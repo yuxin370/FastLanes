@@ -125,11 +125,16 @@ if (FLS_ENABLE_INSTALL)
     # 4. Installation
     ###########################################################################
 
+    # Wheels ship only the versioned shared library. Native installs also
+    # need the linker name for consumers using -l instead of CMake targets.
+    if (SKBUILD)
+        set(FLS_CORE_NAMELINK NAMELINK_SKIP)
+    endif ()
     install(
             TARGETS FastLanes fls_headers
             EXPORT FLSTargets
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}   # .a / import-libs
-            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} NAMELINK_SKIP
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ${FLS_CORE_NAMELINK}
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}   # Windows .dll / executables
             INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     )

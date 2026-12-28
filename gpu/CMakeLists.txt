@@ -76,8 +76,13 @@ target_link_libraries(FlsGpu PUBLIC FLS::core CUDA::cudart)
 target_link_options(FlsGpu PRIVATE $<$<PLATFORM_ID:Linux>:$<HOST_LINK:LINKER:--no-undefined>>)
 
 if (FLS_ENABLE_INSTALL)
+    # Wheels ship only the versioned shared library. Native installs also
+    # need the linker name for consumers using -l instead of CMake targets.
+    if (SKBUILD)
+        set(FLS_GPU_NAMELINK NAMELINK_SKIP)
+    endif ()
     install(TARGETS FlsGpu EXPORT FLSGpuTargets
-            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} NAMELINK_SKIP
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ${FLS_GPU_NAMELINK}
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(EXPORT FLSGpuTargets NAMESPACE FLS:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/FLS)
     install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
