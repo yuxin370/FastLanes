@@ -10,6 +10,7 @@ REQUIRED = {
         "test_image_major.ImageMajorTest.test_reordered_subset_with_duplicates_and_tail",
         "test_image_major.ImageMajorTest.test_consumer_stream_keeps_output_alive_across_reads",
         "test_image_major.ImageMajorTest.test_rgb_requires_block_major",
+        "test_image_major.ImageMajorTest.test_projected_normalization_accepts_negative_divisors",
         "test_image_major.ImageMajorTest.test_training_keeps_sample_order_and_augmentations",
     },
     "test_rgb_imagenet.py": {

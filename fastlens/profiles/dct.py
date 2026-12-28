@@ -14,7 +14,8 @@ class DctModelProfile:
     Channels are ordered ``(component, natural_frequency_index)`` pairs;
     components 0/1/2 denote Y/Cb/Cr. Normalization contains one
     ``(subtract, divide)`` pair per channel, applied after online geometry,
-    round-to-even and int16 saturation. Omit it for unnormalized output.
+    round-to-even and int16 saturation. Both values must be finite and
+    the divisor must be nonzero. Omit normalization for unnormalized output.
 
     Source frequencies use storage-column indices, independently of output
     channels. ``"all"`` preserves the existing CNN reference; a tuple masks

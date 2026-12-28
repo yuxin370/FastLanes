@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from fastlens import cli
+from fastlens.profiles import DctModelProfile
 from fastlens.profiles.rgbnomore import TRAINING_PLS, VALIDATION
 from fastlens.torch import DirectDctPipeline, DirectDctReader, TrainingPolicy
 
@@ -104,6 +105,23 @@ class ImageMajorTest(unittest.TestCase):
         reader = DirectDctReader(self.manifests[1], module_path=self.module)
         with self.assertRaisesRegex(ValueError, "block-major"):
             reader.read([0], IMAGENET_224)
+
+    def test_projected_normalization_accepts_negative_divisors(self):
+        import torch
+
+        policy = TrainingPolicy(mapping=self.mapping, seed=317, segment_images=2, segments_per_pool=3,
+                                expected_mapping_sha256=hashlib.sha256(self.mapping.read_bytes()).hexdigest())
+        for training in (None, policy):
+            with self.subTest(training=training is not None):
+                outputs = []
+                for divisor in (2.0, -2.0):
+                    profile = DctModelProfile(28, ((0, 0),), ((1.5, divisor),))
+                    with DirectDctPipeline(self.manifests[1], profile=profile, training=training,
+                                           batch_size=2, module_path=self.module) as pipe:
+                        batches = pipe.start([[0, 1]]) if training is None else pipe.start_epoch(1)
+                        outputs.append(next(batches).projected.cpu())
+                self.assertTrue(torch.any(outputs[0] != 0))
+                torch.testing.assert_close(outputs[1], -outputs[0], rtol=0, atol=0)
 
     def test_training_keeps_sample_order_and_augmentations(self):
         import torch

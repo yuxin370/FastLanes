@@ -387,7 +387,7 @@ ProjectedTrainingChannels make_projected_training_channels(const std::vector<std
 		if (!std::isfinite(channel[0]) || !std::isfinite(channel[1]) || channel[0] < 0 || channel[0] > 2 ||
 		    channel[1] < 0 || channel[1] > 63 || channel[0] != std::floor(channel[0]) ||
 		    channel[1] != std::floor(channel[1]) || !std::isfinite(channel[2]) || !std::isfinite(channel[3]) ||
-		    channel[3] <= 0)
+		    channel[3] == 0.0F)
 			throw std::invalid_argument("invalid projected PLS component, frequency, or normalization");
 		const auto c = static_cast<uint8_t>(channel[0]);
 		const auto f = static_cast<uint8_t>(channel[1]);
