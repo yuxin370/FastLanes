@@ -827,6 +827,9 @@ bool is_constant_encoding(OperatorToken token) {
 	throw std::invalid_argument(message);
 }
 
+template <typename T>
+constexpr auto galp_token = std::is_same_v<T, float> ? OperatorToken::EXP_GALP_FLT : OperatorToken::EXP_GALP_DBL;
+
 // Constants need a verified payload. External dictionaries and aliases need
 // a reference to another column. None of these is a standalone expression.
 template <typename PT>
@@ -841,9 +844,12 @@ bool can_encode(const col_pt& column, DataType type, OperatorToken token) {
 	if constexpr (std::is_same_v<PT, u08_pt>) {
 		return false;
 	}
-	if ((type == DataType::DOUBLE && (token == EXP_GALP_DBL || token == EXP_NULL_DBL)) ||
-	    (type == DataType::FLOAT && (token == EXP_GALP_FLT || token == EXP_NULL_FLT)) ||
-	    (type == DataType::INT16 && token == EXP_NULL_I16) || (type == DataType::INT32 && token == EXP_NULL_I32) ||
+	if constexpr (std::is_floating_point_v<PT>) {
+		if (token == galp_token<PT> || token == (std::is_same_v<PT, float> ? EXP_NULL_FLT : EXP_NULL_DBL)) {
+			return true;
+		}
+	}
+	if ((type == DataType::INT16 && token == EXP_NULL_I16) || (type == DataType::INT32 && token == EXP_NULL_I32) ||
 	    (type == DataType::FLS_STR && (token == EXP_FSST || token == EXP_FSST12))) {
 		return true;
 	}
@@ -1476,9 +1482,7 @@ void select_float_encoding(const TypedCol<T>& col, ColumnDescriptorT& descriptor
 	    std::is_same_v<T, float> ? OperatorToken::EXP_UNCOMPRESSED_FLT : OperatorToken::EXP_UNCOMPRESSED_DBL;
 	constexpr auto constant =
 	    std::is_same_v<T, float> ? OperatorToken::EXP_CONSTANT_FLT : OperatorToken::EXP_CONSTANT_DBL;
-	const bool forced_constant = fls.is_forced_schema() && fls.get_forced_schema()[descriptor.idx] == constant;
-	const bool bitwise_only    = col.m_stats.requires_bitwise_encoding || forced_constant;
-	if (!bitwise_only && !fls.is_forced_schema_pool()) {
+	if (!col.m_stats.requires_bitwise_encoding && !fls.is_forced_schema() && !fls.is_forced_schema_pool()) {
 		return;
 	}
 
@@ -1489,14 +1493,21 @@ void select_float_encoding(const TypedCol<T>& col, ColumnDescriptorT& descriptor
 		descriptor.max->binary_data.resize(sizeof(T));
 		std::memcpy(descriptor.max->binary_data.data(), data.data(), sizeof(T));
 		descriptor.encoding_rpn->operator_tokens.push_back(constant);
-	} else if (!bitwise_only) {
-		// Finite, nonconstant columns can still use the other candidates in the pool.
 		return;
-	} else if (encoding_allowed(fls, descriptor.idx, raw)) {
-		descriptor.encoding_rpn->operator_tokens.push_back(raw);
-	} else {
-		reject_encoding(fls, descriptor);
 	}
+	if (!col.m_stats.requires_bitwise_encoding) {
+		return; // Try ordinary candidates, excluding the unverified constant.
+	}
+
+	// ALP and GALP store the original bits of special values in their exception stream.
+	constexpr auto alp = std::is_same_v<T, float> ? OperatorToken::EXP_ALP_FLT : OperatorToken::EXP_ALP_DBL;
+	for (const auto token : {raw, alp, galp_token<T>}) {
+		if (encoding_allowed(fls, descriptor.idx, token)) {
+			descriptor.encoding_rpn->operator_tokens.push_back(token);
+			return;
+		}
+	}
+	reject_encoding(fls, descriptor);
 }
 
 void rowgroup_check(const rowgroup_pt& rowgroup, RowgroupDescriptorT& footer, const Connection& fls) {

@@ -4,6 +4,7 @@
 // test/src/unit_tests/memory_table_test.cpp
 // ────────────────────────────────────────────────────────
 #include "fls/connection.hpp"
+#include "fls/reader/rowgroup_reader.hpp"
 #include "fls/reader/table_reader.hpp"
 #include "fls/table/memory_table.hpp"
 #include "fls/table/rowgroup.hpp"
@@ -83,6 +84,22 @@ std::filesystem::path float_path() {
 }
 
 template <typename T>
+void check_stored_float_bits(const fastlanes::Table& table, std::span<const T> input) {
+	size_t offset = 0;
+	for (const auto& group : table.m_rowgroups) {
+		const auto& data = std::get<fastlanes::up<fastlanes::TypedCol<T>>>(group->internal_rowgroup.at(0))->data;
+		ASSERT_LE(offset + group->n_tup, input.size());
+		ASSERT_LE(group->n_tup, data.size());
+		for (size_t i = 0; i < group->n_tup; ++i) {
+			using Bits = std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>;
+			ASSERT_EQ(std::bit_cast<Bits>(data[i]), std::bit_cast<Bits>(input[offset + i])) << "row " << offset + i;
+		}
+		offset += group->n_tup;
+	}
+	EXPECT_EQ(offset, input.size());
+}
+
+template <typename T>
 void check_float_bits(const std::vector<T>&                              input,
                       std::span<const fastlanes::n_t>                    groups,
                       size_t                                             workers,
@@ -101,18 +118,7 @@ void check_float_bits(const std::vector<T>&                              input,
 	writer.to_fls(name, workers);
 	auto table = reader.read_fls(name)->materialize();
 	std::filesystem::remove(name);
-	size_t offset = 0;
-	for (const auto& group : table->m_rowgroups) {
-		const auto& data = std::get<fastlanes::up<fastlanes::TypedCol<T>>>(group->internal_rowgroup.at(0))->data;
-		ASSERT_LE(offset + group->n_tup, input.size());
-		ASSERT_LE(group->n_tup, data.size());
-		for (size_t i = 0; i < group->n_tup; ++i) {
-			using Bits = std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>;
-			ASSERT_EQ(std::bit_cast<Bits>(data[i]), std::bit_cast<Bits>(input[offset + i])) << "row " << offset + i;
-		}
-		offset += group->n_tup;
-	}
-	EXPECT_EQ(offset, input.size());
+	check_stored_float_bits<T>(*table, input);
 }
 
 template <typename T>
@@ -138,6 +144,53 @@ TEST(MemoryTable, FloatBitsRoundTrip) {
 
 TEST(MemoryTable, DoubleBitsRoundTrip) {
 	check_special_floats<double>();
+}
+
+template <typename T>
+void check_float_reload() {
+	using Token                   = fastlanes::OperatorToken;
+	using Bits                    = std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>;
+	constexpr bool single         = std::is_same_v<T, float>;
+	constexpr auto alp            = single ? Token::EXP_ALP_FLT : Token::EXP_ALP_DBL;
+	constexpr auto galp           = single ? Token::EXP_GALP_FLT : Token::EXP_GALP_DBL;
+	constexpr auto wrong          = single ? Token::EXP_GALP_DBL : Token::EXP_GALP_FLT;
+	const auto     nan            = std::bit_cast<Bits>(std::numeric_limits<T>::quiet_NaN());
+	const auto     inf            = std::numeric_limits<T>::infinity();
+	const std::array<T, 6> values {T(0), -T(0), inf, -inf, std::bit_cast<T>(nan | Bits(1)), std::bit_cast<T>(nan | Bits(2))};
+	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span(values)}}};
+	const std::array<fastlanes::n_t, 2>          layout {4, 2};
+	const auto                                   file = float_path();
+	for (auto token : {alp, galp}) {
+		SCOPED_TRACE(static_cast<int>(token));
+		fastlanes::Connection writer, reader;
+		writer.inline_footer().force_schema({wrong}).read_memory(columns);
+		EXPECT_THROW(writer.spell(), std::invalid_argument);
+		for (bool pool : {false, true}) {
+			if (pool) {
+				writer.force_schema_pool({wrong, token}).read_memory(columns).spell();
+			} else {
+				writer.force_schema({token}).read_memory(columns, layout);
+			}
+			writer.to_fls(file);
+			{
+				auto source = reader.read_fls(file);
+				auto table  = source->materialize();
+				ASSERT_EQ(table->m_rowgroups.size(), pool ? 1U : layout.size());
+				for (size_t i = 0; i < table->m_rowgroups.size(); ++i) {
+					const auto group = source->get_rowgroup_reader(i);
+					const auto* col = group->get_descriptor().m_column_descriptors()->Get(0);
+					EXPECT_EQ(col->encoding_rpn()->operator_tokens()->Get(0), token);
+				}
+				check_stored_float_bits<T>(*table, values);
+			}
+			std::filesystem::remove(file);
+		}
+	}
+}
+
+TEST(MemoryTable, ReloadAfterWritingReplacesLayoutAndPreservesFloatingPointBits) {
+	check_float_reload<float>();
+	check_float_reload<double>();
 }
 
 template <typename T>
