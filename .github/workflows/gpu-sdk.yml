@@ -1,6 +1,11 @@
 name: FastLanes GPU SDK
 on:
   workflow_dispatch:
+    inputs:
+      include_dual_gpu:
+        description: Also run the device pool isolation test on two GPUs
+        type: boolean
+        default: false
   push:
     branches: [simulate/sdk]
   schedule:
@@ -16,6 +21,7 @@ jobs:
       max-parallel: 1
       matrix:
         toolkit: ['12.8', '13.0']
+        suite: ${{ fromJSON(inputs.include_dual_gpu && '["single", "dual"]' || '["single"]') }}
     env:
       CUDA_HOME: /usr/local/cuda-${{ matrix.toolkit }}
     steps:
@@ -35,10 +41,17 @@ jobs:
           ctest --test-dir build --no-tests=error --output-on-failure --output-junit "$RUNNER_TEMP/cpu.xml" \
             -R '^(Buffer|ParallelEncoder|ReadSourceTest)\.'
       - name: Test device resources, physical selection and decode
+        shell: bash
+        env:
+          GPU_SUITE: ${{ matrix.suite }}
         run: |
           nvidia-smi
-          ctest --test-dir build/gpu --no-tests=error --output-on-failure --output-junit "$RUNNER_TEMP/gpu.xml"
-          python3 - "$RUNNER_TEMP/gpu.xml" <<'PY'
+          dual_test=DevicePool.CachedAllocationsStayOnTheirDevice
+          filter=-E
+          if [[ "$GPU_SUITE" == dual ]]; then filter=-R; fi
+          ctest --test-dir build/gpu --no-tests=error --output-on-failure --output-junit "$RUNNER_TEMP/gpu.xml" \
+            "$filter" "^${dual_test//./[.]}$"
+          python3 - "$RUNNER_TEMP/gpu.xml" "$GPU_SUITE" "$dual_test" <<'PY'
           import sys
           import xml.etree.ElementTree as ET
 
@@ -48,10 +61,11 @@ jobs:
               "DecodeContext.PaddedTailAndSelectedChunksPreserveAdjacentOutputs",
               "DecodeContext.BatchRetainsStreamAndBuffersUntilRelease",
               "DecodeContext.DestructionJoinsAnUnclaimedBatchAndAllowsReuse",
-              "DevicePool.CachedAllocationsStayOnTheirDevice",
               "Reader.RejectsInvalidFileHeaderBeforeLoadingDescriptors",
               "Reader.SparseVectorBundlePackedDeviceRangesDecodeSelectedVectorsOnGpu",
           }
+          if sys.argv[2] == "dual":
+              required = {sys.argv[3]}
           cases = ET.parse(sys.argv[1]).findall(".//testcase")
           missing = required.difference(case.get("name") for case in cases)
           skipped = [
@@ -65,7 +79,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: sdk-${{ github.sha }}-cuda-${{ matrix.toolkit }}
+          name: sdk-${{ github.sha }}-cuda-${{ matrix.toolkit }}-${{ matrix.suite }}
           path: |
             ${{ runner.temp }}/cpu.xml
             ${{ runner.temp }}/gpu.xml

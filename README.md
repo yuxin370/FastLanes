@@ -49,10 +49,12 @@ context's buffers, stream and events. Join all consumers before
 The shared GPU library owns the device and pinned-host pools.
 
 The [GPU SDK workflow](.github/workflows/gpu-sdk.yml) validates CUDA 12.8
-and 13.0 on a trusted two-GPU runner and archives JUnit results. Dispatch
-it for a candidate or set the repository variable `FLS_GPU_CI=true` to
-enable `simulate/sdk` pushes and weekly checks. GitHub runs schedules
-only from the default branch.
+and 13.0 on a trusted runner with one GPU. For a release candidate, dispatch
+with `include_dual_gpu` on a two-GPU runner to also check device pool
+isolation. Each suite checks its required test IDs and archives separate
+JUnit results. Set `FLS_GPU_CI=true` to enable single-GPU checks on
+`simulate/sdk` pushes and weekly runs. GitHub runs schedules only from
+the default branch.
 
 ## Documentation
 
