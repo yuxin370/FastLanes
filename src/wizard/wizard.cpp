@@ -1414,7 +1414,7 @@ void rowgroup_check(const rowgroup_pt& rowgroup, RowgroupDescriptorT& footer, co
 
 up<TableDescriptorT> Wizard::Spell(const Connection& fls) {
 	// init
-	const auto& table = fls.get_table();
+	const auto& table = *fls.m_table;
 
 	auto table_descriptor = make_table_descriptor(table);
 

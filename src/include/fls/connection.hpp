@@ -97,7 +97,7 @@ public:
 	 *
 	 */
 	Connection& reset();
-	///!
+	/// CPU rowgroup projection is not implemented. Select columns before read_memory().
 	Connection& project(const vector<idx_t>& idxs);
 	///!
 	[[nodiscard]] bool is_forced_schema_pool() const;
@@ -128,8 +128,9 @@ public:
 	[[nodiscard]] const vector<OperatorToken>& get_forced_schema() const;
 	//
 	Connection& set_n_vectors_per_rowgroup(n_t n_vector_per_rowgroup);
-	///!
-	[[nodiscard]] Table& get_table() const;
+	/// Inspect the copied input. Select and order columns before read_memory().
+	/// Reload to change values. Reloading or resetting invalidates the view.
+	[[nodiscard]] InputTableView get_table() const;
 	//
 	[[nodiscard]] fls_bool is_footer_inlined() const;
 	//

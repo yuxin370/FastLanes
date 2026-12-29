@@ -233,9 +233,11 @@ n_t Connection::get_sample_size() const {
 	return m_config->sample_size;
 }
 
-Table& Connection::get_table() const {
-	//
-	return *m_table;
+InputTableView Connection::get_table() const {
+	if (!m_table) {
+		throw std::runtime_error("Data is not loaded.");
+	}
+	return InputTableView(*m_table);
 }
 
 fls_bool Connection::is_footer_inlined() const {

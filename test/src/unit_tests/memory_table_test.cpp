@@ -8,6 +8,7 @@
 #include "fls/table/memory_table.hpp"
 #include "fls/table/rowgroup.hpp"
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include <gtest/gtest.h>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -41,11 +43,11 @@ TEST(MemoryTable, ForcedSchemaCannotBypassUnsignedRangeCheck) {
 	std::array<uint64_t, 1>                      values {static_cast<uint64_t>(std::numeric_limits<int64_t>::max())};
 	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span<const uint64_t>(values)}}};
 	connection.read_memory(columns);
-	const auto* previous = &connection.get_table();
+	const auto* previous = connection.get_table().values<uint64_t>(0, 0).data();
 	++values.front();
 	connection.force_schema({fastlanes::OperatorToken::EXP_UNCOMPRESSED_I64});
 	EXPECT_THROW(connection.read_memory(columns), std::runtime_error);
-	EXPECT_EQ(&connection.get_table(), previous);
+	EXPECT_EQ(connection.get_table().values<uint64_t>(0, 0).data(), previous);
 }
 
 void check_string_roundtrip(const std::vector<std::string>&                    values,
@@ -73,6 +75,46 @@ void check_string_roundtrip(const std::vector<std::string>&                    v
 		}
 	}
 	EXPECT_EQ(row, values.size());
+	std::filesystem::remove(path);
+}
+
+std::filesystem::path float_path() {
+	return std::filesystem::temp_directory_path() /
+	       ("fls-float-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".fls");
+}
+
+TEST(MemoryTable, InputViewsAreReadOnlyAndReloadReplacesThePlan) {
+	std::array<double, 2>                        values {0.0, 0.0};
+	const std::array<fastlanes::MemoryColumn, 1> columns {{{"d", std::span<const double>(values)}}};
+	fastlanes::Connection                        writer, reader;
+	writer.read_memory(columns).inline_footer();
+	const auto view = writer.get_table();
+	static_assert(std::is_same_v<decltype(view.values<double>(0, 0)[0]), const double&>);
+	writer.spell();
+	values[1] = -0.0;
+	ASSERT_EQ(view.values<double>(0, 0).size(), values.size());
+	EXPECT_EQ(std::bit_cast<uint64_t>(view.values<double>(0, 0)[1]), std::bit_cast<uint64_t>(0.0));
+	for (const auto value : {-0.0, 2.5}) {
+		values[1]       = value;
+		const auto path = float_path();
+		writer.read_memory(columns).spell().set_sample_size(1).to_fls(path);
+		auto table = reader.read_fls(path)->materialize();
+		std::filesystem::remove(path);
+		const auto& data =
+		    std::get<fastlanes::up<fastlanes::dbl_col_t>>(table->GetRowgroup(0).internal_rowgroup[0])->data;
+		EXPECT_EQ(std::bit_cast<uint64_t>(data[1]), std::bit_cast<uint64_t>(value));
+	}
+}
+
+TEST(MemoryTable, UnsupportedProjectionLeavesPreparedInputUnchanged) {
+	const std::array<double, 2>                  values {1.5, 2.5};
+	const std::array<fastlanes::MemoryColumn, 1> columns {{{"d", std::span(values)}}};
+	fastlanes::Connection                        writer, reader;
+	writer.read_memory(columns).inline_footer().spell();
+	EXPECT_THROW(writer.project({0}), std::runtime_error);
+	const auto path = float_path();
+	writer.to_fls(path);
+	EXPECT_TRUE((writer.get_table() == *reader.read_fls(path)->materialize()).is_equal);
 	std::filesystem::remove(path);
 }
 
@@ -135,10 +177,10 @@ TEST(MemoryTable, UsesExplicitRowgroupTupleCounts) {
 	fastlanes::Connection connection;
 	connection.read_memory(columns, rowgroups);
 
-	const auto& table = connection.get_table();
-	ASSERT_EQ(table.m_rowgroups.size(), rowgroups.size());
+	const auto table = connection.get_table();
+	ASSERT_EQ(table.get_n_rowgroups(), rowgroups.size());
 	for (size_t rowgroup_idx = 0; rowgroup_idx < rowgroups.size(); ++rowgroup_idx) {
-		EXPECT_EQ(table.m_rowgroups[rowgroup_idx]->m_descriptor.m_n_tuples, rowgroups[rowgroup_idx]);
+		EXPECT_EQ(table.row_count(rowgroup_idx), rowgroups[rowgroup_idx]);
 	}
 }
 
@@ -162,14 +204,14 @@ TEST(MemoryTable, InvalidSizesPreserveThePreviouslyLoadedTable) {
 
 	fastlanes::Connection connection;
 	connection.read_memory(columns);
-	const auto* original = &connection.get_table();
+	const auto* original = connection.get_table().values<int32_t>(0, 0).data();
 
 	connection.set_n_vectors_per_rowgroup(std::numeric_limits<fastlanes::n_t>::max());
 	EXPECT_THROW(connection.read_memory(columns), std::overflow_error);
 	connection.set_n_vectors_per_rowgroup(1);
 	const std::array<fastlanes::n_t, 2> sizes {std::numeric_limits<fastlanes::n_t>::max(), 2};
 	EXPECT_THROW(connection.read_memory(columns, sizes), std::runtime_error);
-	EXPECT_EQ(&connection.get_table(), original);
+	EXPECT_EQ(connection.get_table().values<int32_t>(0, 0).data(), original);
 }
 
 TEST(MemoryTable, CopyFailurePreservesTableAndSchema) {
@@ -178,13 +220,13 @@ TEST(MemoryTable, CopyFailurePreservesTableAndSchema) {
 	const fastlanes::vector<fastlanes::OperatorToken> schema {fastlanes::OperatorToken::EXP_UNCOMPRESSED_I32};
 	fastlanes::Connection                             connection;
 	connection.force_schema(schema).read_memory(original);
-	const auto*                                  previous = &connection.get_table();
+	const auto*                                  previous = connection.get_table().values<int32_t>(0, 0).data();
 	const std::array<std::string, 2>             strings {"valid",
                                               std::string(fastlanes::CFG::String::max_bytes_per_string + 1, 'x')};
 	const std::array<fastlanes::MemoryColumn, 1> replacement {{{"s", std::span(strings)}}};
 	const std::array<fastlanes::n_t, 2>          counts {1, 1};
 	EXPECT_THROW(connection.read_memory(replacement, counts), std::runtime_error);
-	EXPECT_EQ(&connection.get_table(), previous);
+	EXPECT_EQ(connection.get_table().values<int32_t>(0, 0).data(), previous);
 	EXPECT_EQ(connection.get_forced_schema(), schema);
 	EXPECT_TRUE(connection.is_forced_schema());
 }
@@ -196,16 +238,16 @@ TEST(MemoryTable, ReusesConnectionGroupingAndSchemaAcrossLoads) {
 	const fastlanes::vector<fastlanes::OperatorToken> schema {fastlanes::OperatorToken::EXP_UNCOMPRESSED_I64};
 	fastlanes::Connection                             connection;
 	connection.set_n_vectors_per_rowgroup(1).force_schema_pool(schema).read_memory(columns);
-	ASSERT_EQ(connection.get_table().m_rowgroups.size(), 2U);
+	ASSERT_EQ(connection.get_table().get_n_rowgroups(), 2U);
 	ASSERT_TRUE(connection.is_forced_schema_pool());
 	EXPECT_EQ(connection.get_forced_schema_pool(), schema);
 	connection.force_schema(schema);
 	const std::array<fastlanes::n_t, 1> layout {rows};
 	connection.read_memory(columns, layout);
-	ASSERT_EQ(connection.get_table().m_rowgroups.size(), 1U);
-	EXPECT_EQ(connection.get_table().m_rowgroups.front()->n_tup, rows);
+	ASSERT_EQ(connection.get_table().get_n_rowgroups(), 1U);
+	EXPECT_EQ(connection.get_table().row_count(0), rows);
 	connection.read_memory(columns);
-	EXPECT_EQ(connection.get_table().m_rowgroups.size(), 2U);
+	EXPECT_EQ(connection.get_table().get_n_rowgroups(), 2U);
 	EXPECT_TRUE(connection.is_forced_schema());
 	EXPECT_EQ(connection.get_forced_schema(), schema);
 	EXPECT_TRUE(connection.is_forced_schema_pool());
@@ -270,9 +312,8 @@ TEST(MemoryTable, MissingNullMapRemainsValidBeyondLegacy64VectorBoundary) {
 	writer.set_n_vectors_per_rowgroup(66)
 	    .force_schema({fastlanes::OperatorToken::EXP_FFOR_I16})
 	    .read_memory(columns, rowgroups);
-	ASSERT_EQ(writer.get_table().m_rowgroups.size(), 1U);
-	const auto&            encoded_rowgroup = *writer.get_table().m_rowgroups.front();
-	fastlanes::NullMapView null_map(encoded_rowgroup.internal_rowgroup.front());
+	ASSERT_EQ(writer.get_table().get_n_rowgroups(), 1U);
+	auto null_map = writer.get_table().null_map(0, 0);
 	null_map.PointTo(0);
 	const auto* first_zero_vector = null_map.NullMap();
 	null_map.PointTo(64);

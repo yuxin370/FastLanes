@@ -126,16 +126,12 @@ Rowgroup::Rowgroup(const RowgroupDescriptorT& footer, const Connection& connecti
 
 Rowgroup::~Rowgroup() = default;
 
-up<Rowgroup> Rowgroup::Project(const vector<idx_t>& idxs, const Connection& connection) {
-	/**/
-	FLS_IMPLEMENT_THIS()
-	// auto  result = make_unique<Rowgroup>(*m_descriptor.Project(idxs), connection);
-	// idx_t c      = {0};
-	// for (const auto idx : idxs) {
-	// 	result->internal_rowgroup[c++] = std::move(internal_rowgroup[idx]);
-	// }
-	// result->n_tup = n_tup;
-	// return result;
+up<Rowgroup> Rowgroup::Project(const vector<idx_t>&, const Connection&) {
+	throw std::runtime_error("CPU rowgroup projection is not implemented");
+}
+
+up<Rowgroup> Rowgroup::Project(const vector<string>&, const Connection&) {
+	throw std::runtime_error("CPU rowgroup projection is not implemented");
 }
 
 /*--------------------------------------------------------------------------------------------------------------------*\
