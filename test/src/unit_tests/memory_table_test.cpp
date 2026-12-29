@@ -448,6 +448,10 @@ TEST(MemoryTable, EmptyStringsRoundTrip) {
 	}
 }
 
+TEST(MemoryTable, ForcedStringConstantRoundTrips) {
+	check_string_roundtrip({"", "", "same", "same"}, {2, 2}, {fastlanes::OperatorToken::EXP_CONSTANT_STR});
+}
+
 TEST(MemoryTable, DictionaryBeyondInitialSegmentCapacityRoundTrips) {
 	std::vector<std::string> values;
 	for (unsigned i = 0; i < 96; ++i) {
