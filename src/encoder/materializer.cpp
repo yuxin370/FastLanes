@@ -43,10 +43,11 @@ struct material_visitor {
 
 	template <typename PT>
 	void operator()(const sp<dec_uncompressed_opr<PT>>& opr, up<TypedCol<PT>>& typed_col) const {
-		for (n_t idx {0}; idx < CFG::VEC_SZ; ++idx) {
-			// fixme (reserve and memcopy);
-			typed_col->data.push_back(opr->Data()[idx]);
-		}
+		// Packed entry points can leave the following vector unaligned for PT.
+		auto&      data   = typed_col->data;
+		const auto offset = data.size();
+		data.resize(offset + CFG::VEC_SZ);
+		std::memcpy(data.data() + offset, opr->data_segment.data, TypedColumnView<PT>::GetSizeOfOneVector());
 	}
 	template <typename PT>
 	void operator()(const sp<dec_unffor_opr<PT>>& opr, up<TypedCol<PT>>& typed_col) const {

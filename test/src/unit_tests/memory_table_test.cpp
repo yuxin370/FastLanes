@@ -153,6 +153,7 @@ void check_float_reload() {
 	constexpr bool         single = std::is_same_v<T, float>;
 	constexpr auto         alp    = single ? Token::EXP_ALP_FLT : Token::EXP_ALP_DBL;
 	constexpr auto         galp   = single ? Token::EXP_GALP_FLT : Token::EXP_GALP_DBL;
+	constexpr auto         raw    = single ? Token::EXP_UNCOMPRESSED_FLT : Token::EXP_UNCOMPRESSED_DBL;
 	constexpr auto         wrong  = single ? Token::EXP_GALP_DBL : Token::EXP_GALP_FLT;
 	const auto             nan    = std::bit_cast<Bits>(std::numeric_limits<T>::quiet_NaN());
 	const auto             inf    = std::numeric_limits<T>::infinity();
@@ -161,7 +162,7 @@ void check_float_reload() {
 	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span(values)}}};
 	const std::array<fastlanes::n_t, 2>          layout {4, 2};
 	const auto                                   file = float_path();
-	for (auto token : {alp, galp}) {
+	for (auto token : {alp, galp, raw}) {
 		SCOPED_TRACE(static_cast<int>(token));
 		fastlanes::Connection writer, reader;
 		writer.inline_footer().force_schema({wrong}).read_memory(columns);
