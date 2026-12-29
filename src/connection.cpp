@@ -29,6 +29,7 @@
 #include <memory> // for std::make_unique, unique_ptr
 #include <optional>
 #include <stdexcept> // for std::runtime_error
+#include <system_error>
 #include <utility>
 
 namespace fastlanes {
@@ -81,16 +82,6 @@ bool prepare_rowgroup(Rowgroup& rowgroup, const Config& config) {
 	return cast;
 }
 
-void Connection::write_footer(const path& file_path) const {
-	// Write table descriptor
-
-	const n_t        table_descriptor_size = FlatBuffers::Write(*this, file_path, *m_table_descriptor);
-	const FileFooter file_footer {
-	    m_table_descriptor->m_table_binary_size, table_descriptor_size, Info::get_magic_bytes()};
-
-	FileFooter::Write(*this, file_path, file_footer);
-}
-
 up<Connection> connect() {
 	return make_unique<Connection>();
 }
@@ -131,20 +122,50 @@ Connection& Connection::to_fls(const path& file_path, n_t worker_count) {
 	}
 
 	spell();
-
-	FileHeader::Write(*this, file_path);
-
-	// encode
-	Encoder::encode(*this, file_path, worker_count);
-
-	if (m_config->enable_verbose) {
-		fs::path json_file = file_path;
-		json_file += ".json";
-		JSON::write(*this, json_file, *m_table_descriptor);
+	// Keep the exclusively created handles through the last write. Reserve
+	// rollback storage before opening anything so registration cannot allocate.
+	vector<path> created;
+	created.reserve(3);
+	const auto create = [&](File& file) {
+		auto name = file.m_path;
+		file.open_output("wbx");
+		created.push_back(std::move(name));
+	};
+	try {
+		File output(file_path);
+		create(output);
+		FileHeader::Append(*this, output);
+		Encoder::encode(*this, output, worker_count);
+		if (m_config->enable_verbose) {
+			auto name = file_path;
+			name += ".json";
+			File json(name);
+			create(json);
+			const auto text = JSON::dump(*m_table_descriptor);
+			json.Append(text.data(), text.size());
+			json.CloseOutput();
+		}
+		n_t descriptor_size;
+		if (is_footer_inlined()) {
+			descriptor_size = FlatBuffers::Append(output, *m_table_descriptor);
+		} else {
+			File descriptor(file_path.parent_path() / FlatBuffers::FOOTER_NAME);
+			create(descriptor);
+			descriptor_size = FlatBuffers::Append(descriptor, *m_table_descriptor);
+			descriptor.CloseOutput();
+		}
+		const FileFooter footer {m_table_descriptor->m_table_binary_size, descriptor_size, Info::get_magic_bytes()};
+		footer.Append(output);
+		output.CloseOutput();
+	} catch (...) {
+		// Encoding appends operands and offsets even when the write is incomplete.
+		m_table_descriptor.reset();
+		std::error_code ec;
+		for (const auto& output : created) {
+			fs::remove(output, ec);
+		}
+		throw;
 	}
-
-	// write the footer
-	write_footer(file_path);
 
 	return *this;
 }

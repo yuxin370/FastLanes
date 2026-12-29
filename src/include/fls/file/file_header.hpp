@@ -34,13 +34,17 @@ static_assert(sizeof(Setting) == 8);
 class FLS_API FileHeader {
 public:
 	static void   Write(const Connection& connection, const path& dir_path);
-	static Status Load(FileHeader& file_footer, const path& file_path);
-	static Status Load(FileHeader& file_footer, const ReadSource& source);
+	static Status Load(FileHeader& file_header, const path& file_path);
+	static Status Load(FileHeader& file_header, const ReadSource& source);
 
 public:
 	uint64_t magic_bytes;
 	uint64_t version;
 	Setting  settings;
+
+private:
+	friend class Connection;
+	static void Append(const Connection& connection, File& file);
 };
 
 static_assert(sizeof(FileHeader) == 24);

@@ -10,6 +10,7 @@
 #include "fls/common/alias.hpp"
 #include "fls/json/nlohmann/json.hpp"
 #include "fls/std/filesystem.hpp"
+#include "fls/std/string.hpp"
 
 namespace fastlanes {
 /*--------------------------------------------------------------------------------------------------------------------*/
@@ -83,6 +84,10 @@ FLS_API void from_json(const nlohmann::json& j, ExpressionResultT& p);
 class FLS_API JSON {
 public:
 	static n_t write(const Connection& connection, const path& file_path, TableDescriptorT& table_descriptor);
+
+private:
+	friend class Connection;
+	static string dump(const TableDescriptorT& table_descriptor);
 };
 
 /// write the footer or profiling as json file

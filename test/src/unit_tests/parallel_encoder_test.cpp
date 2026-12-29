@@ -6,6 +6,7 @@
 #include "fls/connection.hpp"
 #include "fls/cor/lyt/buf.hpp"
 #include "fls/encoder/encoder.hpp"
+#include "fls/reader/table_reader.hpp"
 #include "fls/table/rowgroup.hpp"
 #include <array>
 #include <chrono>
@@ -207,5 +208,32 @@ TEST(ParallelEncoder, ReportsBufferedOutputErrors) {
 	EXPECT_THROW(fastlanes::Encoder::encode(writer, "/dev/full", 2), std::runtime_error);
 }
 #endif
+
+TEST(ParallelEncoder, FailedWriteRemovesOnlyNewOutputsAndAllowsRetry) {
+	TemporaryDirectory temp("parallel_retry");
+	CsvInput           input(temp.path, 2 * fastlanes::CFG::VEC_SZ);
+	const auto         output     = temp.path / "data.fls";
+	const auto         json       = temp.path / "data.fls.json";
+	const auto         descriptor = temp.path / "table_descriptor.fbb";
+	std::ofstream(descriptor) << "keep";
+	fastlanes::Connection writer(csv_config(false)), reader;
+	writer.enable_verbose().read_csv(input.directory);
+	EXPECT_THROW(writer.to_fls(output, 2), std::runtime_error);
+	EXPECT_FALSE(std::filesystem::exists(output));
+	EXPECT_FALSE(std::filesystem::exists(json));
+	EXPECT_EQ(read_bytes(descriptor), (std::vector<uint8_t> {'k', 'e', 'e', 'p'}));
+	std::filesystem::remove(descriptor);
+	std::ofstream(json) << "keep";
+	EXPECT_THROW(writer.to_fls(output, 2), std::runtime_error);
+	EXPECT_FALSE(std::filesystem::exists(output));
+	EXPECT_FALSE(std::filesystem::exists(descriptor));
+	EXPECT_EQ(read_bytes(json), (std::vector<uint8_t> {'k', 'e', 'e', 'p'}));
+	std::filesystem::remove(json);
+	writer.to_fls(output, 2);
+	const auto bytes = read_bytes(output);
+	EXPECT_THROW(writer.to_fls(output, 2), std::runtime_error);
+	EXPECT_EQ(read_bytes(output), bytes);
+	EXPECT_TRUE((writer.get_table() == *reader.read_fls(output)->materialize()).is_equal);
+}
 
 } // namespace

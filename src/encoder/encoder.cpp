@@ -147,12 +147,17 @@ void Encoder::encode(const Connection& connection, const path& file_path, n_t wo
 	if (worker_count == 0) {
 		throw std::invalid_argument("worker_count must be positive");
 	}
+	File output(file_path);
+	encode(connection, output, worker_count);
+	output.CloseOutput();
+}
+
+void Encoder::encode(const Connection& connection, File& output, n_t worker_count) {
 	const auto& table          = *connection.m_table;
 	auto&       descriptor     = *connection.m_table_descriptor;
 	const auto  rowgroup_count = table.get_n_rowgroups();
 	const auto  workers        = std::min(worker_count, rowgroup_count);
-	File        output(file_path);
-	n_t         offset = sizeof(FileHeader);
+	n_t         offset         = sizeof(FileHeader);
 
 	const RowgroupPayload rowgroups {table, descriptor};
 	if (workers > 1) {
@@ -166,7 +171,6 @@ void Encoder::encode(const Connection& connection, const path& file_path, n_t wo
 			payload.Reset();
 		}
 	}
-	output.CloseOutput();
 	descriptor.m_table_binary_size = offset;
 }
 } // namespace fastlanes

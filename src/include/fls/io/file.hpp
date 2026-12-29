@@ -10,6 +10,7 @@
 #include "fls/common/common.hpp"
 #include "fls/std/filesystem.hpp"
 #include "fls/std/string.hpp"
+#include <cstdio>
 #include <mutex>
 #include <span>
 
@@ -49,6 +50,7 @@ public:
 	void Append(const Buf& buf);
 	// Append
 	void Append(const char* pointer, n_t size);
+	// Finish buffered writes while a close error can still be reported.
 	void CloseOutput();
 	//
 	void ReadRange(Buf& buf, n_t offset, n_t size);
@@ -75,15 +77,18 @@ public:
 	static void append(const path& file_path, const string& dump);
 
 private:
+	friend class Connection;
+	friend class FlatBuffers;
+	void open_output(const char* mode);
 #if !defined(_WIN32)
 	void open_read_handle();
 #endif
 	void close_read_handle();
 
 private:
-	path              m_path;
-	up<std::ofstream> m_of_stream;
-	std::mutex        m_read_mutex;
+	path       m_path;
+	std::FILE* m_output = nullptr;
+	std::mutex m_read_mutex;
 #if defined(__linux__)
 	struct IoUringState;
 	up<IoUringState> m_io_uring;

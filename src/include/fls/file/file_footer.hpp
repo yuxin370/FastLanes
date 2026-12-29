@@ -27,6 +27,10 @@ public:
 	n_t table_descriptor_offset;
 	n_t table_descriptor_size;
 	n_t magic_bytes;
+
+private:
+	friend class Connection;
+	void Append(File& file) const;
 };
 
 static_assert(sizeof(FileFooter) == 24);

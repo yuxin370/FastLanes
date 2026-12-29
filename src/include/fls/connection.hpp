@@ -85,7 +85,7 @@ public:
 	/// Prepare the loaded table and select encodings, as to_fls does implicitly.
 	/// After automatic type narrowing, reload the input to force a different schema or pool.
 	Connection& spell();
-	///!
+	/// Creates new outputs only, including any external table_descriptor.fbb and verbose JSON.
 	Connection& to_fls(const path& dir_path);
 	/// Encode with up to worker_count workers for this write. Zero is invalid.
 	Connection& to_fls(const path& dir_path, n_t worker_count);
@@ -140,7 +140,6 @@ public:
 
 private:
 	Connection& replace_table(up<Table> table);
-	void        write_footer(const path& dir_path) const;
 
 private:
 	enum class Preparation { Unprepared, Ready, Cast };

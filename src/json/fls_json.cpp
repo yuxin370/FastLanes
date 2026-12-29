@@ -313,12 +313,13 @@ void from_json(const nlohmann::json& j, SegmentDescriptorT& p) {
  * JSON
 \*--------------------------------------------------------------------------------------------------------------------*/
 n_t JSON::write(const Connection& connection, const path& file_path, TableDescriptorT& table_descriptor) {
-	const nlohmann::json table_descriptor_json      = table_descriptor;
-	const auto           table_descriptor_json_dump = table_descriptor_json.dump();
+	const auto text = dump(table_descriptor);
+	File::write(file_path, text);
+	return text.size();
+}
 
-	File::write(file_path, table_descriptor_json_dump);
-
-	return table_descriptor_json_dump.size();
+string JSON::dump(const TableDescriptorT& table_descriptor) {
+	return nlohmann::json(table_descriptor).dump();
 }
 
 /*--------------------------------------------------------------------------------------------------------------------*\

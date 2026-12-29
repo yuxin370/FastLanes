@@ -10,7 +10,6 @@
 #include "fls/file/file_footer.hpp"
 #include "fls/info.hpp"
 #include "fls/io/file.hpp"
-#include "fls/io/io.hpp"
 #include "fls/io/read_source.hpp"
 #include "fls/std/filesystem.hpp"
 #include <algorithm>
@@ -18,7 +17,12 @@
 namespace fastlanes {
 
 void FileHeader::Write(const Connection& connection, const path& file_path) {
-	File       file(file_path);
+	File file(file_path);
+	Append(connection, file);
+	file.CloseOutput();
+}
+
+void FileHeader::Append(const Connection& connection, File& file) {
 	FileHeader file_header {};
 
 	file_header.magic_bytes            = Info::get_magic_bytes();
@@ -26,7 +30,6 @@ void FileHeader::Write(const Connection& connection, const path& file_path) {
 	file_header.settings.inline_footer = connection.is_footer_inlined();
 
 	file.Append(reinterpret_cast<const char*>(&file_header), sizeof(file_header));
-	file.CloseOutput();
 }
 
 Status FileHeader::Load(FileHeader& file_header, const path& file_path) {

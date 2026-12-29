@@ -594,7 +594,7 @@ TEST(MemoryTable, MissingNullMapRemainsValidBeyondLegacy64VectorBoundary) {
 	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
 	const auto path   = std::filesystem::temp_directory_path() /
 	                  ("fastlanes_memory_table_large_rowgroup_" + std::to_string(suffix) + ".fls");
-	writer.to_fls(path);
+	writer.inline_footer().to_fls(path);
 
 	fastlanes::Connection reader_connection;
 	auto                  decoded = reader_connection.read_fls(path)->materialize();
