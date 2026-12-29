@@ -50,7 +50,8 @@ void enc_cross_rle_opr<PT>::Finalize() {
 	const auto* data = col_viewer.Data();
 	len_t       prev_legnth {1};
 	PT          prev_val = data[0];
-	for (n_t row_idx {1}; row_idx < col_viewer.GetNTuples(); row_idx++) {
+	const auto  count    = col_viewer.GetNTuples();
+	for (n_t row_idx {1}; row_idx < count; row_idx++) {
 		PT cur_val = data[row_idx];
 		if (prev_val != cur_val) {
 			values->Append(&prev_val, sizeof(PT));

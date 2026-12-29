@@ -475,6 +475,8 @@ void visit_dec(Visitor&& vis, const physical_operator& op, ColVariant& col) {
 using physical_operators = vector<physical_operator>;
 using physical_operands  = vector<fls_vec>;
 
+n_t ScaleDownTheSize(n_t segment_size, n_t sample_size, n_t n_vecs);
+
 class FLS_API PhysicalExpr {
 public:
 	physical_operators operators;
