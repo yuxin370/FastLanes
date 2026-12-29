@@ -1147,6 +1147,14 @@ struct col_map_1t1_visitor {
 			return false;
 		}
 
+		// A bijection preserves both the cardinality and the highest frequency.
+		const auto& left_stats  = left_col->m_stats.bimap_frequency;
+		const auto& right_stats = right_col->m_stats.bimap_frequency;
+		if (!left_has_null_map && !right_has_null_map &&
+		    (left_stats.size() != right_stats.size() || left_stats.max_freq != right_stats.max_freq)) {
+			return false;
+		}
+
 		unordered_map<FIRST_PT, SECOND_PT> forward_map; // col_1 → col_2
 		unordered_map<SECOND_PT, FIRST_PT> reverse_map; // col_2 → col_1
 
