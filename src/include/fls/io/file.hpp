@@ -77,7 +77,7 @@ public:
 	static void append(const path& file_path, const string& dump);
 
 private:
-	friend class Connection;
+	friend class Encoder;
 	friend class FlatBuffers;
 	void open_output(const char* mode);
 #if !defined(_WIN32)

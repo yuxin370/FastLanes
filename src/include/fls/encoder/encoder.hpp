@@ -23,6 +23,7 @@ public:
 
 private:
 	friend class Connection;
+	static void write_file(Connection& connection, const path& file_path, n_t worker_count);
 	static void encode(const Connection& connection, File& output, n_t worker_count);
 };
 } // namespace fastlanes

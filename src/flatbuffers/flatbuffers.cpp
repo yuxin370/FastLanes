@@ -4,6 +4,7 @@
 // src/flatbuffers/flatbuffers.cpp
 // ────────────────────────────────────────────────────────
 #include "fls/flatbuffers/flatbuffers.hpp"
+#include "../file/file_writer.hpp"
 #include "flatbuffers/flatbuffer_builder.h"
 #include "fls/common/alias.hpp"
 #include "fls/connection.hpp"
@@ -21,12 +22,12 @@ n_t FlatBuffers::Write(const Connection&            conn,
 	if (!inlined) {
 		file.open_output("wb");
 	}
-	const auto size = Append(file, table_descriptor);
+	const auto size = file_writer::append_descriptor(file, table_descriptor);
 	file.CloseOutput();
 	return size;
 }
 
-n_t FlatBuffers::Append(File& file, const TableDescriptorT& table_descriptor) {
+n_t file_writer::append_descriptor(File& file, const TableDescriptorT& table_descriptor) {
 	// build the FlatBuffer in memory
 	flatbuffers::FlatBufferBuilder builder(1024);
 	auto                           tbl_off = TableDescriptor::Pack(builder, &table_descriptor);

@@ -4,6 +4,7 @@
 // src/json/fls_json.cpp
 // ────────────────────────────────────────────────────────
 #include "fls/json/fls_json.hpp"
+#include "../file/file_writer.hpp"
 #include "fls/common/alias.hpp"
 #include "fls/common/decimal.hpp"
 #include "fls/common/magic_enum.hpp"
@@ -312,14 +313,19 @@ void from_json(const nlohmann::json& j, SegmentDescriptorT& p) {
 /*--------------------------------------------------------------------------------------------------------------------*\
  * JSON
 \*--------------------------------------------------------------------------------------------------------------------*/
+static string dump_descriptor(const TableDescriptorT& table_descriptor) {
+	return nlohmann::json(table_descriptor).dump();
+}
+
 n_t JSON::write(const Connection& connection, const path& file_path, TableDescriptorT& table_descriptor) {
-	const auto text = dump(table_descriptor);
+	const auto text = dump_descriptor(table_descriptor);
 	File::write(file_path, text);
 	return text.size();
 }
 
-string JSON::dump(const TableDescriptorT& table_descriptor) {
-	return nlohmann::json(table_descriptor).dump();
+void file_writer::append_json(File& file, const TableDescriptorT& table_descriptor) {
+	const auto text = dump_descriptor(table_descriptor);
+	file.Append(text.data(), text.size());
 }
 
 /*--------------------------------------------------------------------------------------------------------------------*\

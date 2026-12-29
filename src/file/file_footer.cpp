@@ -4,6 +4,7 @@
 // src/file/file_footer.cpp
 // ────────────────────────────────────────────────────────
 #include "fls/file/file_footer.hpp"
+#include "file_writer.hpp"
 #include "fls/common/status.hpp"
 #include "fls/connection.hpp"
 #include "fls/file/file_header.hpp"
@@ -16,12 +17,12 @@ namespace fastlanes {
 
 void FileFooter::Write(const Connection& connection, const path& file_path, const FileFooter& file_footer) {
 	File file(file_path);
-	file_footer.Append(file);
+	file_writer::append_footer(file, file_footer);
 	file.CloseOutput();
 }
 
-void FileFooter::Append(File& file) const {
-	file.Append(reinterpret_cast<const char*>(this), sizeof(*this));
+void file_writer::append_footer(File& file, const FileFooter& footer) {
+	file.Append(reinterpret_cast<const char*>(&footer), sizeof(footer));
 }
 
 Status FileFooter::Load(FileFooter& file_footer, const path& file_path) {
