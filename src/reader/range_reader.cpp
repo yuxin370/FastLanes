@@ -4,6 +4,10 @@
 // src/reader/range_reader.cpp
 // ────────────────────────────────────────────────────────
 #include "fls/reader/range_reader.hpp"
+#include "fls/io/file.hpp"
+#include "fls/std/filesystem.hpp"
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <stdexcept>

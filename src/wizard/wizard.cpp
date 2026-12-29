@@ -5,8 +5,7 @@
 // ────────────────────────────────────────────────────────
 #include "fls/wizard/wizard.hpp"
 #include "fls/cfg/cfg.hpp"
-#include "fls/common/alias.hpp" // for n_t, up, idx_t, make_unique
-#include "fls/common/assert.hpp"
+#include "fls/common/alias.hpp"  // for n_t, up, idx_t, make_unique
 #include "fls/common/common.hpp" // for FLS_UNREACHABLE
 #include "fls/common/string.hpp"
 #include "fls/connection.hpp"           // for Connector
@@ -15,11 +14,12 @@
 #include "fls/expression/interpreter.hpp"
 #include "fls/expression/physical_expression.hpp"
 #include "fls/expression/rpn.hpp" // for Operator, Operand, NewRPN
-#include "fls/footer/column_descriptor.hpp"
 #include "fls/footer/column_descriptor_generated.h"
+#include "fls/footer/datatype_generated.h"
 #include "fls/footer/operator_token_generated.h"
 #include "fls/footer/rowgroup_descriptor.hpp" // for ColumnMetadata, RowgroupDescriptor
 #include "fls/footer/table_descriptor.hpp"
+#include "fls/std/string.hpp"
 #include "fls/std/unordered_map.hpp"
 #include "fls/std/variant.hpp"    // for visit
 #include "fls/std/vector.hpp"     // for vector

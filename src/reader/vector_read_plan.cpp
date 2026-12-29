@@ -5,10 +5,15 @@
 // ────────────────────────────────────────────────────────
 #include "fls/reader/vector_read_plan.hpp"
 #include "fls/footer/operator_token_generated.h"
+#include "fls/reader/encoded_rowgroup.hpp"
+#include "fls/std/vector.hpp"
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <utility>
 

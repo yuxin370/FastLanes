@@ -12,6 +12,8 @@
 #include "fls/common/alias.hpp"
 #include "fls/expression/data_type.hpp"
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 
 namespace fastlanes {

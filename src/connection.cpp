@@ -25,7 +25,6 @@
 #include "fls/table/rowgroup.hpp"      // for Rowgroup
 #include "fls/table/table.hpp"         // for Table
 #include "fls/wizard/wizard.hpp"       // for Wizard
-#include <cstdint>                     // for uint64_t
 #include <filesystem>
 #include <memory> // for std::make_unique, unique_ptr
 #include <optional>

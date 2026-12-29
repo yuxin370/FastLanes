@@ -9,6 +9,7 @@
 #include "fls/connection.hpp"
 #include "fls/footer/table_descriptor_generated.h"
 #include "fls/io/file.hpp"
+#include <filesystem>
 
 namespace fastlanes {
 

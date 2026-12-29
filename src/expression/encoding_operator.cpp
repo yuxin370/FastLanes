@@ -22,6 +22,7 @@
 #include "fls/std/vector.hpp"
 #include "fls/table/rowgroup.hpp"
 #include <array>
+#include <cstdint>
 #include <cstring>
 #include <stdexcept> // for std::runtime_error
 #include <variant>   // for std::monostate
