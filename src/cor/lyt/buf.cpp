@@ -52,8 +52,9 @@ void Buf::Rewind() {
 }
 
 void Buf::Rewind(const n_t a_off) {
-	/**/
-	FLS_ASSERT_CORRECT_OFFSET(a_off)
+	if (a_off > m_capacity) {
+		throw std::length_error("rewind exceeds owned buffer capacity");
+	}
 
 	m_off      = a_off;
 	m_active_p = m_owned_p;
