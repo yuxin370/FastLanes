@@ -16,6 +16,7 @@
 #include <functional>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace fastlanes {
 static constexpr uint64_t BUF_SZ = 64ULL * 8 * 256 * 1024;
@@ -40,6 +41,31 @@ Buf::Buf(const sz_t capacity)
     , m_owned_p(nullptr)
     , m_active_p(nullptr) {
 	init();
+}
+
+Buf::Buf(Buf&& other) noexcept
+    : m_owned_p(nullptr) {
+	*this = std::move(other);
+}
+
+Buf& Buf::operator=(Buf&& other) noexcept {
+	if (this == &other) {
+		return *this;
+	}
+	// A view borrowed via Swap(*this) must not release its own backing.
+	if (m_owned_p && other.m_active_p == m_owned_p) {
+		m_active_p = m_owned_p;
+		m_off      = other.m_off;
+		other.Reset();
+		return *this;
+	}
+	delete[] m_owned_p;
+	m_borrowed_capacity = std::exchange(other.m_borrowed_capacity, 0);
+	m_capacity          = std::exchange(other.m_capacity, 0);
+	m_off               = std::exchange(other.m_off, 0);
+	m_owned_p           = std::exchange(other.m_owned_p, nullptr);
+	m_active_p          = std::exchange(other.m_active_p, nullptr);
+	return *this;
 }
 
 void Buf::SetSize(n_t size) {
@@ -134,7 +160,7 @@ void Buf::Append(const void* data_p, const n_t sz) {
 		throw std::invalid_argument("null buffer input");
 	}
 	// An append can read from the buffer it grows.
-	if (m_active_p == m_owned_p && sz > m_capacity - std::min(m_off, m_capacity) &&
+	if (m_capacity != 0 && m_active_p == m_owned_p && sz > m_capacity - std::min(m_off, m_capacity) &&
 	    !std::less<const void*> {}(data_p, m_owned_p) && std::less<const void*> {}(data_p, m_owned_p + m_capacity)) {
 		const auto offset = static_cast<n_t>(static_cast<const uint8_t*>(data_p) - m_owned_p);
 		if (sz > m_capacity - offset) {
@@ -182,9 +208,6 @@ void Buf::Advance(const n_t byte_c) {
 }
 
 Buf::~Buf() {
-	/**/
-	FLS_ASSERT_NOT_NULL_POINTER(m_owned_p)
-
 	delete[] m_owned_p;
 }
 
@@ -227,7 +250,9 @@ void Buf::Resize(const sz_t new_sz) {
 	}
 
 	auto* tmp_p = new uint8_t[new_sz];
-	ExternalMemory::Copy(tmp_p, m_owned_p, m_capacity);
+	if (m_capacity != 0) {
+		ExternalMemory::Copy(tmp_p, m_owned_p, m_capacity);
+	}
 
 	delete[] m_owned_p;
 	m_owned_p  = tmp_p;
@@ -253,7 +278,9 @@ void Buf::Clone(const Buf& a_buf) {
 	if (a_buf.m_off > m_capacity) {
 		Resize(a_buf.m_off);
 	}
-	ExternalMemory::Copy(m_owned_p, a_buf.m_active_p, a_buf.m_off);
+	if (a_buf.m_off != 0) {
+		ExternalMemory::Copy(m_owned_p, a_buf.m_active_p, a_buf.m_off);
+	}
 	m_off      = a_buf.m_off;
 	m_active_p = m_owned_p;
 }

@@ -16,8 +16,14 @@ public:
 	/// Construct with the default initial capacity.
 	explicit Buf();
 	/// Construct with the specified initial capacity.
-	explicit Buf(n_t capacity); //
-	~Buf();                     //
+	explicit Buf(n_t capacity);
+	~Buf();
+	Buf(const Buf&)            = delete;
+	Buf& operator=(const Buf&) = delete;
+	/// Moving transfers owned storage and keeps a borrowed view non-owning.
+	Buf(Buf&& other) noexcept;
+	Buf& operator=(Buf&& other) noexcept;
+
 public:
 	/// pointer to data
 	[[nodiscard]] uint8_t* data() const;
