@@ -122,6 +122,33 @@ TEST(MemoryTable, AcceptsUint16Columns) {
 	EXPECT_NO_THROW(connection.read_memory(columns));
 }
 
+template <typename T>
+void check_uncompressed_signed_zeros(fastlanes::OperatorToken token) {
+	// A single vector has a two-byte entry point before its uncompressed data.
+	const std::array<T, 2>                       values {T(0), -T(0)};
+	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span<const T>(values)}}};
+	const auto                                   file =
+	    std::filesystem::temp_directory_path() /
+	    ("fls-zeros-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".fls");
+	fastlanes::Connection writer, reader;
+	writer.force_schema({token}).read_memory(columns).inline_footer().to_fls(file);
+	auto table = reader.read_fls(file)->materialize();
+	std::filesystem::remove(file);
+	const auto& group = table->GetRowgroup(0);
+	const auto& data  = std::get<fastlanes::up<fastlanes::TypedCol<T>>>(group.internal_rowgroup.at(0))->data;
+	ASSERT_EQ(group.n_tup, values.size());
+	ASSERT_GE(data.size(), values.size());
+	EXPECT_EQ(std::memcmp(data.data(), values.data(), values.size() * sizeof(T)), 0);
+}
+
+TEST(MemoryTable, UncompressedFloatPreservesSignedZeros) {
+	check_uncompressed_signed_zeros<float>(fastlanes::OperatorToken::EXP_UNCOMPRESSED_FLT);
+}
+
+TEST(MemoryTable, UncompressedDoublePreservesSignedZeros) {
+	check_uncompressed_signed_zeros<double>(fastlanes::OperatorToken::EXP_UNCOMPRESSED_DBL);
+}
+
 TEST(MemoryTable, UsesExplicitRowgroupTupleCounts) {
 	const std::array<int32_t, 5>                 values {1, 2, 3, 4, 5};
 	const std::array<fastlanes::MemoryColumn, 1> columns {
