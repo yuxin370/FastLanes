@@ -105,7 +105,7 @@ public:
 	[[nodiscard]] bool is_forced_schema() const;
 	//
 	[[nodiscard]] const vector<OperatorToken>& get_forced_schema_pool() const;
-	//
+	/// Choose among standalone encodings compatible with each column in each rowgroup.
 	Connection& force_schema_pool(const vector<OperatorToken>& operator_token);
 	// API:
 	// If the specified sample size exceeds the row group size, it is capped at the row group size.
@@ -122,7 +122,7 @@ public:
 	Connection& enable_verbose();
 	//
 	[[nodiscard]] n_t get_sample_size() const;
-	//
+	/// Require one compatible encoding per column. Invalid assignments fail during planning.
 	Connection& force_schema(const vector<OperatorToken>& operator_token);
 	//
 	[[nodiscard]] const vector<OperatorToken>& get_forced_schema() const;
