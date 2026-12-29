@@ -255,8 +255,8 @@ public:
 	void GetStatistics();
 	///
 	void Finalize();
-	///
-	void Cast();
+	/// Returns true if any column changed its physical type.
+	bool Cast();
 	///
 	void PopulateBiMap();
 	///
