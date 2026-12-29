@@ -67,14 +67,14 @@ TEST(ReadSourceTest, ColumnPlanCountsLogicalBytesAndDistinctPagesBeforeAndAfterC
 		std::unique_ptr<RowgroupDescriptorT> unpack_rowgroup(size_t) const override {
 			auto group = std::make_unique<RowgroupDescriptorT>();
 			for (size_t i = 0; i < column_count(); ++i) {
-				auto column                           = std::make_unique<ColumnDescriptorT>();
-				column->encoding_rpn                  = std::make_unique<RPNT>();
-				column->encoding_rpn->operator_tokens = {OperatorToken::EXP_UNCOMPRESSED_I16};
+				auto column          = std::make_unique<ColumnDescriptorT>();
+				column->encoding_rpn = std::make_unique<RPNT>();
+				column->encoding_rpn->operator_tokens.push_back(OperatorToken::EXP_UNCOMPRESSED_I16);
 				group->m_column_descriptors.push_back(std::move(column));
 			}
-			auto& alias           = *group->m_column_descriptors.back()->encoding_rpn;
-			alias.operator_tokens = {OperatorToken::EXP_EQUAL};
-			alias.operand_tokens  = {0};
+			auto& alias                   = *group->m_column_descriptors.back()->encoding_rpn;
+			alias.operator_tokens.front() = OperatorToken::EXP_EQUAL;
+			alias.operand_tokens.push_back(0);
 			return group;
 		}
 	} source;
