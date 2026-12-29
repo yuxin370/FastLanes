@@ -29,6 +29,7 @@ gpu = ["pyfastlanes-gpu==0.1.6.dev1"]
 fastlens = ["pyfastlanes-fastlens==0.1.0.dev3"]
 
 [tool.scikit-build]
+build-dir = "skbuild-editable"
 cmake.args = [
     "-DFLS_BUILD_PYTHON=ON",
     "-DFLS_BUILD_SHARED_LIBS=ON",
