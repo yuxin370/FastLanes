@@ -7,6 +7,7 @@
 #include "fls/cor/lyt/buf.hpp"
 #include "fls/encoder/encoder.hpp"
 #include "fls/reader/table_reader.hpp"
+#include "fls/table/memory_table.hpp"
 #include "fls/table/rowgroup.hpp"
 #include <array>
 #include <chrono>
@@ -17,6 +18,7 @@
 #include <gtest/gtest.h>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -167,6 +169,29 @@ TEST(ParallelEncoder, EmptyAndSingleGroupMatchSerialWithExcessWorkers) {
 		write_csv(input, parallel, 8, true);
 		EXPECT_EQ(read_bytes(parallel), read_bytes(serial));
 	}
+}
+
+TEST(ParallelEncoder, ReusesGrowingPayloadsWithoutChangingFileBytes) {
+	TemporaryDirectory                  temp("parallel_growth");
+	const std::array<fastlanes::n_t, 3> groups {1024, 1024, 32768};
+	std::vector<int32_t>                values(1024 + 1024 + 32768);
+	for (size_t i = 0; i < values.size(); ++i) {
+		values[i] = CsvInput::value(i);
+	}
+	const std::array<fastlanes::MemoryColumn, 1> columns {{{"i", std::span<const int32_t>(values)}}};
+	const auto                                   serial   = temp.path / "serial.fls";
+	const auto                                   parallel = temp.path / "parallel.fls";
+	for (auto workers : {1U, 2U}) {
+		const auto&           output = workers == 1 ? serial : parallel;
+		fastlanes::Connection writer;
+		writer.force_schema({fastlanes::OperatorToken::EXP_UNCOMPRESSED_I32})
+		    .read_memory(columns, groups)
+		    .inline_footer()
+		    .to_fls(output, workers);
+		fastlanes::Connection reader;
+		EXPECT_TRUE((writer.get_table() == *reader.read_fls(output)->materialize()).is_equal);
+	}
+	EXPECT_EQ(read_bytes(serial), read_bytes(parallel));
 }
 
 TEST(ParallelEncoder, FullBorrowedPayloadBufferRejectsAppendWithoutChangingContents) {
