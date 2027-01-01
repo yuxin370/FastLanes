@@ -30,6 +30,11 @@ cmake --build build-sdk --parallel
 cmake --install build-sdk
 ```
 
+`Connection::to_fls(path, worker_count)` uses the requested parallelism
+for row group preparation, encoding selection and writing. Calling
+`spell()` separately plans on one thread. The following write reuses
+that plan.
+
 The Python preview separates `pyfastlanes` (CPU only), `pyfastlanes-gpu`
 (C++ GPU SDK) and `pyfastlanes-fastlens` (image pipelines).
 Select one wheel directory with matching CUDA 12.8 or 13.0 dependencies

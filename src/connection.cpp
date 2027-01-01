@@ -23,6 +23,8 @@
 #include "fls/table/rowgroup.hpp"      // for Rowgroup
 #include "fls/table/table.hpp"         // for Table
 #include "fls/wizard/wizard.hpp"       // for Wizard
+#include "parallel_rowgroups.hpp"
+#include <atomic>
 #include <filesystem>
 #include <memory> // for std::make_unique, unique_ptr
 #include <optional>
@@ -83,16 +85,24 @@ up<Connection> connect() {
 	return make_unique<Connection>();
 }
 
-Connection& Connection::spell() {
+void Connection::plan(n_t worker_count) {
 	if (m_table == nullptr) {
 		throw std::runtime_error("Data is not loaded.");
 	}
 
 	// Finalization and frequency counting modify the table. Replanning must not repeat them.
 	if (m_preparation == Preparation::Unprepared) {
-		bool cast = false;
-		for (auto& rowgroup : m_table->m_rowgroups) {
-			cast |= prepare_rowgroup(*rowgroup, *m_config);
+		std::atomic<bool> cast {false};
+		try {
+			detail::parallel_rowgroups(m_table->get_n_rowgroups(), worker_count, [&](n_t index) {
+				if (prepare_rowgroup(*m_table->m_rowgroups[index], *m_config)) {
+					cast.store(true, std::memory_order_relaxed);
+				}
+			});
+		} catch (...) {
+			// Partially finalized rowgroups cannot be prepared again.
+			reset();
+			throw;
 		}
 		m_preparation = cast ? Preparation::Cast : Preparation::Ready;
 	} else if (m_preparation == Preparation::Cast && (is_forced_schema() || is_forced_schema_pool())) {
@@ -100,9 +110,12 @@ Connection& Connection::spell() {
 	}
 	// A completed write adds file-specific segment offsets and operands to the plan.
 	if (!m_table_descriptor || m_table_descriptor->m_table_binary_size != 0) {
-		m_table_descriptor = Wizard::Spell(*this);
+		m_table_descriptor = Wizard::Spell(*this, worker_count);
 	}
+}
 
+Connection& Connection::spell() {
+	plan(1);
 	return *this;
 }
 
@@ -118,7 +131,7 @@ Connection& Connection::to_fls(const path& file_path, n_t worker_count) {
 		throw std::runtime_error("Fastlanes file already exists at: " + file_path.string());
 	}
 
-	spell();
+	plan(worker_count);
 	Encoder::write_file(*this, file_path, worker_count);
 
 	return *this;

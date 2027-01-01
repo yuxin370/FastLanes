@@ -4,6 +4,7 @@
 // src/wizard/wizard.cpp
 // ────────────────────────────────────────────────────────
 #include "fls/wizard/wizard.hpp"
+#include "../parallel_rowgroups.hpp"
 #include "fls/cfg/cfg.hpp"
 #include "fls/common/alias.hpp"  // for n_t, up, idx_t, make_unique
 #include "fls/common/common.hpp" // for FLS_UNREACHABLE
@@ -1549,16 +1550,20 @@ void rowgroup_check(const rowgroup_pt& rowgroup, RowgroupDescriptorT& footer, co
 }
 
 up<TableDescriptorT> Wizard::Spell(const Connection& fls) {
+	return Spell(fls, 1);
+}
+
+up<TableDescriptorT> Wizard::Spell(const Connection& fls, n_t worker_count) {
 	// init
 	const auto& table = *fls.m_table;
 
 	auto table_descriptor = make_table_descriptor(table);
 
-	for (n_t rowgroup_idx {0}; rowgroup_idx < table.get_n_rowgroups(); ++rowgroup_idx) {
+	detail::parallel_rowgroups(table.get_n_rowgroups(), worker_count, [&](n_t rowgroup_idx) {
 		rowgroup_check(table.m_rowgroups[rowgroup_idx]->internal_rowgroup,
 		               *table_descriptor->m_rowgroup_descriptors[rowgroup_idx],
 		               fls);
-	}
+	});
 
 	return table_descriptor;
 }

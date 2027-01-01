@@ -354,6 +354,22 @@ TEST(MemoryTable, ReplanningRejectsIncompatiblePhysicalTypesBeforeWriting) {
 	EXPECT_EQ(std::get<fastlanes::up<fastlanes::dbl_col_t>>(table->GetRowgroup(0).internal_rowgroup[0])->data[0], 1.5);
 }
 
+TEST(MemoryTable, ParallelPlanningRejectsNonconstantSecondGroupAndCanReplan) {
+	using Token                                       = fastlanes::OperatorToken;
+	const auto                                   path = float_path();
+	const std::array<double, 4>                  values {1.5, 1.5, 2.0, 3.0};
+	const std::array<fastlanes::MemoryColumn, 1> columns {{{"d", std::span(values)}}};
+	const std::array<fastlanes::n_t, 2>          groups {2, 2};
+	fastlanes::Connection                        writer, reader;
+	writer.read_memory(columns, groups).inline_footer().force_schema_pool({Token::EXP_CONSTANT_DBL});
+	EXPECT_THROW(writer.to_fls(path, 2), std::invalid_argument);
+	EXPECT_FALSE(std::filesystem::exists(path));
+
+	writer.force_schema_pool({Token::EXP_CONSTANT_DBL, Token::EXP_UNCOMPRESSED_DBL}).to_fls(path, 2);
+	EXPECT_TRUE((writer.get_table() == *reader.read_fls(path)->materialize()).is_equal);
+	std::filesystem::remove(path);
+}
+
 TEST(MemoryTable, ConstantPoolChecksEachColumnsTypeAndValues) {
 	using Token                                       = fastlanes::OperatorToken;
 	const auto                                   path = float_path();

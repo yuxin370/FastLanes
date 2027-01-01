@@ -87,7 +87,7 @@ public:
 	Connection& spell();
 	/// Creates new outputs only, including any external table_descriptor.fbb and verbose JSON.
 	Connection& to_fls(const path& dir_path);
-	/// Encode with up to worker_count workers for this write. Zero is invalid.
+	/// Prepare, plan and encode with up to worker_count workers. Zero is invalid.
 	Connection& to_fls(const path& dir_path, n_t worker_count);
 	//
 	Status verify_fls(const path& file_path);
@@ -140,6 +140,7 @@ public:
 
 private:
 	Connection& replace_table(up<Table> table);
+	void        plan(n_t worker_count);
 
 private:
 	enum class Preparation { Unprepared, Ready, Cast };
