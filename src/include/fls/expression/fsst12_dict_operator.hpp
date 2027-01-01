@@ -54,7 +54,6 @@ struct dec_fsst12_dict_opr {
 	                             InterpreterState&   state);
 
 	const INDEX_PT* Index();
-	const ofs_t*    Offsets();
 	const uint8_t*  Bytes();
 	void            Decode(vector<uint8_t>& byte_arr_vec, vector<ofs_t>& length_vec);
 

@@ -14,7 +14,6 @@
 #include "fls/expression/expression_executor.hpp"
 #include "fls/expression/interpreter.hpp"
 #include "fls/expression/rpn.hpp" // for Operator, Operand, NewRPN
-#include "fls/footer/column_descriptor.hpp"
 #include "fls/footer/column_descriptor_generated.h"
 #include "fls/footer/operator_token_generated.h"
 #include "fls/footer/rowgroup_descriptor.hpp" // for ColumnMetadata, RowgroupDescriptor
@@ -27,8 +26,9 @@
 #include <algorithm> // std::min_element
 #include <cstdint>   // int8_t, int16_t, int32_t, int64_t, uint8_t, uint16_t
 #include <cstring>
-#include <limits>        // std::numeric_limits
-#include <memory>        // for unique_ptr, make_unique
+#include <limits> // std::numeric_limits
+#include <memory> // for unique_ptr, make_unique
+#include <stdexcept>
 #include <type_traits>   // std::conditional_t
 #include <unordered_map> // std::unordered_map
 #include <utility>       // std::move
@@ -56,7 +56,9 @@ struct gather_statistics_visitor {
 	void operator()(const up<FLSStrColumn>& str_col) const {
 		const auto size = str_col->m_stats.maximum_n_bytes_p_value;
 		column_descriptor.max->binary_data.resize(size);
-		std::memcpy(column_descriptor.max->binary_data.data(), str_col->byte_arr.data(), size);
+		if (size != 0) {
+			std::memcpy(column_descriptor.max->binary_data.data(), str_col->byte_arr.data(), size);
+		}
 	}
 
 	void operator()(const up<Struct>& fls_struct) const {
@@ -155,12 +157,6 @@ void constant_visit(const col_pt& col, ColumnDescriptorT& column_descriptor) {
 	visit(constant_visitor {column_descriptor}, col);
 }
 
-void constant_check(const rowgroup_pt& rowgroup, vector<up<ColumnDescriptorT>>& column_descriptors) {
-	for (n_t col_idx {0}; col_idx < rowgroup.size(); col_idx++) {
-		constant_visit(rowgroup[col_idx], *column_descriptors[col_idx]);
-	}
-}
-
 /*--------------------------------------------------------------------------------------------------------------------*/
 struct null_visitor {
 	ColumnDescriptorT& column_descriptor;
@@ -230,6 +226,9 @@ struct col_equality_visitor {
 		if (lhs->data.size() != rhs->data.size())
 			return false;
 
+		if constexpr (std::is_floating_point_v<PT>) {
+			return std::memcmp(lhs->data.data(), rhs->data.data(), lhs->data.size() * sizeof(PT)) == 0;
+		}
 		return std::equal(lhs->data.begin(), lhs->data.end(), rhs->data.begin());
 	}
 
@@ -952,8 +951,8 @@ bool checkMappingImpl(const up<FLSStrColumn>& left_col, const up<TypedCol<PT>>& 
 		typename ForwardMapType::key_type right_value;
 		typename ReverseMapType::key_type left_value;
 
-		const auto& is_left_val_null  = left_col->null_map_arr[row_idx];
-		const auto& is_right_val_null = right_col->null_map_arr[row_idx];
+		const bool is_left_val_null  = !left_col->null_map_arr.empty() && left_col->null_map_arr[row_idx];
+		const bool is_right_val_null = !right_col->null_map_arr.empty() && right_col->null_map_arr[row_idx];
 
 		if (is_left_val_null != is_right_val_null) {
 			return false;
@@ -1005,8 +1004,8 @@ bool checkMappingImpl(const up<FLSStrColumn>& left_col, const up<FLSStrColumn>& 
 	n_t num_rows = left_col->length_arr.size();
 	for (n_t row_idx = 0; row_idx < num_rows; ++row_idx) {
 
-		const auto& is_left_val_null  = left_col->null_map_arr[row_idx];
-		const auto& is_right_val_null = right_col->null_map_arr[row_idx];
+		const bool is_left_val_null  = !left_col->null_map_arr.empty() && left_col->null_map_arr[row_idx];
+		const bool is_right_val_null = !right_col->null_map_arr.empty() && right_col->null_map_arr[row_idx];
 
 		if (is_left_val_null != is_right_val_null) {
 			return false;
@@ -1047,14 +1046,22 @@ struct col_map_1t1_visitor {
 	template <typename FIRST_PT, typename SECOND_PT>
 	bool operator()(const up<TypedCol<FIRST_PT>>& left_col, const up<TypedCol<SECOND_PT>>& right_col) {
 
-		/* ── added: safety guard (5 lines) ─────────────────────────────── */
-		if (!left_col || !right_col)
+		if (!left_col || !right_col) {
 			return false;
+		}
 		const n_t rows = left_col->data.size();
-		if (rows != right_col->data.size() || rows != left_col->null_map_arr.size() ||
-		    rows != right_col->null_map_arr.size())
+		if (rows != right_col->data.size()) {
 			return false;
-		/* ──────────────────────────────────────────────────────────────── */
+		}
+		// MemoryTable columns omit the null map to represent an all-valid
+		// column. CSV columns carry one byte per row. Reject only malformed
+		// partial maps, and handle the omitted form without indexing it.
+		const bool left_has_null_map  = !left_col->null_map_arr.empty();
+		const bool right_has_null_map = !right_col->null_map_arr.empty();
+		if ((left_has_null_map && rows != left_col->null_map_arr.size()) ||
+		    (right_has_null_map && rows != right_col->null_map_arr.size())) {
+			return false;
+		}
 
 		unordered_map<FIRST_PT, SECOND_PT> forward_map; // col_1 → col_2
 		unordered_map<SECOND_PT, FIRST_PT> reverse_map; // col_2 → col_1
@@ -1063,8 +1070,8 @@ struct col_map_1t1_visitor {
 			const auto& left_val  = left_col->data[row_idx];
 			const auto& right_val = right_col->data[row_idx];
 
-			const bool is_left_val_null  = left_col->null_map_arr[row_idx];
-			const bool is_right_val_null = right_col->null_map_arr[row_idx];
+			const bool is_left_val_null  = left_has_null_map && left_col->null_map_arr[row_idx];
+			const bool is_right_val_null = right_has_null_map && right_col->null_map_arr[row_idx];
 
 			if (is_left_val_null != is_right_val_null)
 				return false;
@@ -1328,34 +1335,80 @@ void map_1t1_check(const rowgroup_pt& rowgroup, vector<up<ColumnDescriptorT>>& f
 	}
 }
 
-void set_schema(ColumnDescriptors& column_descriptors, const Connection& fls) {
-	auto& forced_schema = fls.get_forced_schema();
-	for (n_t col_idx {0}; col_idx < column_descriptors.size(); ++col_idx) {
-		auto& column_descriptor = column_descriptors[col_idx];
-		column_descriptor->encoding_rpn->operator_tokens.emplace_back(forced_schema[col_idx]);
+// A numeric codec may merge signed zeros or change a NaN payload. Select a
+// byte-preserving representation before trying equality, RLE or dictionaries.
+template <typename T>
+void select_float_encoding(const TypedCol<T>& col, ColumnDescriptorT& descriptor, const Connection& fls) {
+	constexpr auto raw =
+	    std::is_same_v<T, float> ? OperatorToken::EXP_UNCOMPRESSED_FLT : OperatorToken::EXP_UNCOMPRESSED_DBL;
+	constexpr auto constant =
+	    std::is_same_v<T, float> ? OperatorToken::EXP_CONSTANT_FLT : OperatorToken::EXP_CONSTANT_DBL;
+	constexpr auto galp = std::is_same_v<T, float> ? OperatorToken::EXP_GALP_FLT : OperatorToken::EXP_GALP_DBL;
+	constexpr auto alp  = std::is_same_v<T, float> ? OperatorToken::EXP_ALP_FLT : OperatorToken::EXP_ALP_DBL;
+	const bool     forced_constant = fls.is_forced_schema() && fls.get_forced_schema()[descriptor.idx] == constant;
+	if (!col.m_stats.requires_bitwise_encoding && !forced_constant) {
+		return;
+	}
+
+	const auto allowed = [&](OperatorToken token) {
+		if (fls.is_forced_schema()) {
+			return fls.get_forced_schema()[descriptor.idx] == token;
+		}
+		const auto& pool = fls.get_forced_schema_pool();
+		return !fls.is_forced_schema_pool() || std::find(pool.begin(), pool.end(), token) != pool.end();
+	};
+	const auto& data = col.data;
+	if (allowed(constant) && !data.empty() &&
+	    std::memcmp(data.data(), data.data() + 1, (data.size() - 1) * sizeof(T)) == 0) {
+		// The constant decoder reads its payload from the descriptor's max field.
+		descriptor.max->binary_data.resize(sizeof(T));
+		std::memcpy(descriptor.max->binary_data.data(), data.data(), sizeof(T));
+		descriptor.encoding_rpn->operator_tokens.push_back(constant);
+	} else if (allowed(raw)) {
+		descriptor.encoding_rpn->operator_tokens.push_back(raw);
+	} else if (allowed(alp)) {
+		// ALP and GALP store special values in the ALP exception stream.
+		descriptor.encoding_rpn->operator_tokens.push_back(alp);
+	} else if (allowed(galp)) {
+		descriptor.encoding_rpn->operator_tokens.push_back(galp);
+	} else {
+		throw std::invalid_argument("Forced encoding cannot preserve floating-point bits for column " +
+		                            descriptor.name);
 	}
 }
 
 void rowgroup_check(const rowgroup_pt& rowgroup, RowgroupDescriptorT& footer, const Connection& fls) {
-
-	auto& column_descriptors = footer.m_column_descriptors;
-
-	if (fls.is_forced_schema()) {
-		set_schema(column_descriptors, fls);
+	auto&      column_descriptors = footer.m_column_descriptors;
+	const bool forced             = fls.is_forced_schema();
+	const bool pool               = fls.is_forced_schema_pool();
+	if (!forced && !pool) {
+		init(column_descriptors);
+		gather_statistics(rowgroup, column_descriptors);
+	}
+	for (n_t i = 0; i < column_descriptors.size(); ++i) {
+		auto& descriptor = *column_descriptors[i];
+		if (descriptor.data_type == DataType::FLOAT) {
+			select_float_encoding(*std::get<up<flt_col_t>>(rowgroup[i]), descriptor, fls);
+		} else if (descriptor.data_type == DataType::DOUBLE) {
+			select_float_encoding(*std::get<up<dbl_col_t>>(rowgroup[i]), descriptor, fls);
+		}
+		if (IsDetermined(descriptor)) {
+			continue;
+		}
+		if (forced) {
+			descriptor.encoding_rpn->operator_tokens.push_back(fls.get_forced_schema()[i]);
+		} else if (!pool) {
+			constant_visit(rowgroup[i], descriptor);
+		}
+	}
+	if (forced) {
 		return;
 	}
-
-	if (fls.is_forced_schema_pool()) {
-		expression_check(rowgroup, footer, fls);
-		return;
+	if (!pool) {
+		equality_check(rowgroup, column_descriptors);
+		null_check(rowgroup, column_descriptors);
+		map_1t1_check(rowgroup, column_descriptors);
 	}
-
-	init(column_descriptors);
-	gather_statistics(rowgroup, column_descriptors);
-	constant_check(rowgroup, column_descriptors);
-	equality_check(rowgroup, column_descriptors);
-	null_check(rowgroup, column_descriptors);
-	map_1t1_check(rowgroup, column_descriptors);
 	expression_check(rowgroup, footer, fls); // all left over columns are expression encoded.
 }
 
