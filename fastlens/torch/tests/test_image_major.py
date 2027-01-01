@@ -9,7 +9,9 @@ import unittest
 
 from fastlens import cli
 from fastlens.profiles import DctModelProfile
-from fastlens.profiles.rgbnomore import TRAINING_PLS, VALIDATION
+from fastlens.profiles.rgbnomore import (
+    SWINV2_BLOCK_MAJOR_VALIDATION, TRAINING_PLS, VALIDATION, VALIDATION_CENTER_CROP_512,
+)
 from fastlens.torch import DirectDctPipeline, DirectDctReader, TrainingPolicy
 
 
@@ -81,6 +83,40 @@ class ImageMajorTest(unittest.TestCase):
                     # RGB-no-more FP32 resize gives -0.500000715. The generic
                     # horizontal-first transform gave -0.499998361 and rounded to 0.
                     self.assertEqual(batch.projected[0, 1, 5, 0].item(), -1)
+
+    def test_block_major_pipeline_preserves_batches_across_resets(self):
+        import torch
+
+        reader = DirectDctReader(self.manifests[0], module_path=self.module)
+        profile = SWINV2_BLOCK_MAJOR_VALIDATION
+        with reader.pipeline(profile) as pipeline:
+            for batches, expected_reads in (
+                ([[0], [1, 2], [3]], [True, True, False]),
+                ([[1, 0], [3, 2]], [True, True]),
+                ([[2, 2], [1]], [True, True]),
+            ):
+                transforms = [[dict(logical_sample_id=str(i), augmentation_key=str(j))
+                               for j, i in enumerate(ids)] for ids in batches]
+                pipeline.start(batches, transforms_by_batch=transforms)
+                reads = []
+                for ids, descriptors in zip(batches, transforms):
+                    batch = next(pipeline)
+                    expected = reader.read(ids, profile, transforms=descriptors)
+                    self.assertEqual(batch.sample_ids, ids)
+                    self.assertEqual(batch.transform_descriptors, expected.transform_descriptors)
+                    torch.testing.assert_close(batch.y, expected.y, rtol=0, atol=0)
+                    torch.testing.assert_close(batch.cbcr, expected.cbcr, rtol=0, atol=0)
+                    reads.append(batch.metrics.physical_bytes > 0)
+                self.assertEqual(reads, expected_reads)
+                with self.assertRaises(StopIteration):
+                    next(pipeline)
+
+        with reader.iter_batches([[0], [1]], profile=VALIDATION_CENTER_CROP_512) as batches:
+            expected = reader.read([0, 1], VALIDATION_CENTER_CROP_512)
+            for index, batch in enumerate(batches):
+                self.assertEqual(batch.sample_ids, [index])
+                torch.testing.assert_close(batch.y[0], expected.y[index], rtol=0, atol=0)
+                torch.testing.assert_close(batch.cbcr[0], expected.cbcr[index], rtol=0, atol=0)
 
     def test_reordered_subset_with_duplicates_and_tail(self):
         import torch

@@ -31,10 +31,24 @@ with reader.iter_batches(
 
 `module_path` points to the compiled PyTorch extension. The profile determines the input geometry, normalization, and tensor representation expected by the model.
 
-The `VALIDATION` profile used here supports subsets, reordered sample IDs and
-batches crossing shards. For the `VALIDATION_CENTER_CROP_512` scheduled path,
-submit one complete shard per batch with image IDs in ascending order. That
-batching requirement applies specifically to this scheduled profile.
+Use `VALIDATION` for arbitrary subsets, reordered IDs and batches crossing
+shards. For 512×512 Block-major input, use `VALIDATION_CENTER_CROP_512` for
+the scheduled 28×28 luma grid or `SWINV2_BLOCK_MAJOR_VALIDATION` for the
+32×32 SwinV2 grid. Both are available from `fastlens.profiles.rgbnomore`.
+
+Pass model batches directly to `reader.iter_batches()` or `pipeline.start()`.
+With the default two output slots, consecutive batches covering complete
+shards in ascending order can share a decoded shard. A batch may cross a
+boundary if it starts at most one new shard and fits alongside the previous
+batch. The first batch using a shard reports its read bytes. Subsequent views
+of that shard report no additional reads. A view keeps its entire decoded
+shard in GPU memory, so peak memory can exceed that of individual batch reads.
+Release consumed batches and their tensors as you iterate.
+
+For example, pass groups of 50 consecutive IDs covering the full store for
+SwinV2. FastLens handles the split at image 1024 internally. Incomplete,
+reordered or repeated IDs use the profile's ordinary read path. The fixed
+center-crop schedule requires complete, ordered shards.
 
 By default, `coefficients=None` reads all 64 source DCT coefficients. You can also request specific frequencies:
 

@@ -1,7 +1,6 @@
 #include "direct_dct/native_logical_batch_pipeline.hpp"
 #include "direct_dct/native_logical_batch_pipeline_detail.hpp"
-#include "direct_dct/profile_registry.hpp"
-#include "direct_dct/resolved_execution_policy.hpp"
+#include "fastlens/profiles/registry.hpp"
 #include <array>
 #include <algorithm>
 #include <bit>
@@ -9,13 +8,12 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cuda_runtime_api.h>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -348,15 +346,23 @@ private:
 	std::shared_ptr<jpeg::DirectDctRuntime> runtime_;
 };
 
-jpeg::JpegDctDeviceBatchOptions resolved_shadow_options(const std::string_view profile_id) {
-	const auto semantic = SemanticProfileRegistry::resolve(profile_id);
-	const auto policy   = resolve_execution_policy(profile_id);
-	return materialize_shadow_options(semantic, policy);
-}
-
-bool native_physical_orchestration_enabled() noexcept {
+std::optional<PhysicalLayoutPlanner> block_major_planner(const std::filesystem::path& manifest_path,
+                                                         const std::string_view       profile) {
+	if (profile != profiles::kRgbNoMoreSwinV2BlockMajorValidationProfileId &&
+	    profile != profiles::kRgbNoMoreValidationCenterCrop512ProfileId) {
+		return std::nullopt;
+	}
+#ifdef FASTLENS_BUILD_TESTS
 	const auto* value = std::getenv("FASTLENS_PHASE6_NATIVE_PHYSICAL");
-	return value != nullptr && std::string_view(value) != "0";
+	if (value != nullptr && std::string_view(value) == "0") {
+		return std::nullopt;
+	}
+#endif
+	PhysicalLayoutPlanner planner(manifest_path);
+	if (planner.manifest().is_image_major()) {
+		return std::nullopt;
+	}
+	return planner;
 }
 
 size_t materialized_output_slot_capacity() {
@@ -372,20 +378,34 @@ size_t materialized_output_slot_capacity() {
 	throw std::invalid_argument("FASTLENS_DIRECT_DCT_OUTPUT_SLOT_CAPACITY must be 1 or 2");
 }
 
-jpeg::JpegDctImageCropRequest lower_sample_copy(const LogicalBatchRequest::Sample& sample) {
-	jpeg::JpegDctImageCropRequest request;
-	request.global_image_index = sample.image_id;
-	if (sample.transform.source_crop.has_value()) {
-		request.source_crop = *sample.transform.source_crop;
+std::vector<LogicalBatchRequest> shard_requests(std::vector<LogicalBatchRequest>&            requests,
+                                                const std::vector<LogicalBatchPhysicalPlan>& plans) {
+	std::vector<LogicalBatchRequest> shards;
+	for (size_t index = 0U; index < requests.size(); ++index) {
+		auto& request = requests[index];
+		if (request.semantic_profile_id != requests.front().semantic_profile_id ||
+		    request.samples.size() > request.logical_batch_size) {
+			throw std::invalid_argument("inconsistent logical batch profile or size");
+		}
+		for (const auto& segment : plans[index].segments) {
+			if (segment.shard_offset == 0U) {
+				shards.push_back({uint64_t {segment.shard_id} + 1U,
+				                  shards.size(),
+				                  request.semantic_profile_id,
+				                  segment.shard_image_count,
+				                  {}});
+				shards.back().samples.reserve(segment.shard_image_count);
+			}
+			auto  first   = request.samples.begin() + segment.logical_output_offset;
+			auto& samples = shards.back().samples;
+			std::move(first, first + segment.image_count, std::back_inserter(samples));
+		}
 	}
-	request.horizontal_flip   = sample.transform.horizontal_flip;
-	request.logical_sample_id = sample.transform.logical_sample_id;
-	request.augmentation_key  = sample.transform.augmentation_key;
-	return request;
+	return shards;
 }
 
-void add_prefetch_metrics(NativePipelinePrefetchMetrics& destination,
-	                       const NativePipelinePrefetchMetrics& source) noexcept {
+void add_prefetch_metrics(NativePipelinePrefetchMetrics&       destination,
+                          const NativePipelinePrefetchMetrics& source) noexcept {
 	destination.producer_active_nanoseconds += source.producer_active_nanoseconds;
 	destination.planning_nanoseconds += source.planning_nanoseconds;
 	destination.io_staging_nanoseconds += source.io_staging_nanoseconds;
@@ -399,11 +419,10 @@ struct NativeLogicalBatchPipeline::Impl final {
 	Impl(const std::filesystem::path& manifest_path,
 	     const std::string_view       semantic_profile_id,
 	     NativePipelineTraceBuffer*   trace)
-	    : planner(manifest_path),
-	      optimized_physical(native_physical_orchestration_enabled()),
+	    : planner(block_major_planner(manifest_path, semantic_profile_id)),
 	      core(DirectDctRuntimeAdapter(manifest_path),
 	           std::string(semantic_profile_id),
-	           resolved_shadow_options(semantic_profile_id),
+	           profiles::materialize_direct_dct_options(profiles::resolve_direct_dct_profile(semantic_profile_id)),
 	           trace,
 	           materialized_output_slot_capacity()) {
 	}
@@ -424,8 +443,7 @@ struct NativeLogicalBatchPipeline::Impl final {
 	     const std::string_view                   semantic_profile_id,
 	     jpeg::JpegDctDeviceBatchOptions          options,
 	     NativePipelineTraceBuffer*               trace)
-	    : planner(manifest_path),
-	      optimized_physical(native_physical_orchestration_enabled()),
+	    : planner(block_major_planner(manifest_path, semantic_profile_id)),
 	      core(DirectDctRuntimeAdapter(std::move(runtime)),
 	           std::string(semantic_profile_id),
 	           std::move(options),
@@ -433,98 +451,9 @@ struct NativeLogicalBatchPipeline::Impl final {
 	           materialized_output_slot_capacity()) {
 	}
 
-	[[nodiscard]] const jpeg::JpegDctShardManifestEntry& shard(const uint32_t shard_id) const {
-		if (!planner) {
-			throw std::logic_error("native physical orchestration has no manifest planner");
-		}
-		const auto& shards = planner->manifest().shards;
-		const auto found = std::find_if(shards.begin(), shards.end(), [shard_id](const auto& value) {
-			return value.shard_id == shard_id;
-		});
-		if (found == shards.end()) {
-			throw std::out_of_range("native physical plan references an unknown shard");
-		}
-		return *found;
-	}
-
-	[[nodiscard]] std::vector<LogicalBatchRequest>
-	canonical_shard_requests(const std::vector<LogicalBatchRequest>& requests) {
-		std::unordered_map<uint32_t, LogicalBatchRequest::Sample> samples;
-		for (const auto& request : requests) {
-			for (const auto& sample : request.samples) {
-				if (!samples.emplace(sample.image_id, sample).second) {
-					throw std::invalid_argument("native physical orchestration requires unique image IDs");
-				}
-			}
-		}
-		std::vector<uint32_t> touched_shards;
-		for (size_t logical_index = 0U; logical_index < physical_plans.size(); ++logical_index) {
-			const auto& plan = physical_plans[logical_index];
-			for (const auto& segment : plan.segments) {
-				if (std::find(touched_shards.begin(), touched_shards.end(), segment.shard_id) ==
-				    touched_shards.end()) {
-					touched_shards.push_back(segment.shard_id);
-				}
-				last_logical_use[segment.shard_id] = logical_index;
-			}
-		}
-		std::vector<LogicalBatchRequest> canonical;
-		canonical.reserve(touched_shards.size());
-		physical_shard_ids.clear();
-		for (size_t ordinal = 0U; ordinal < touched_shards.size(); ++ordinal) {
-			const auto shard_id = touched_shards[ordinal];
-			const auto& entry = shard(shard_id);
-			LogicalBatchRequest request;
-			request.request_identity = static_cast<uint64_t>(shard_id) + 1U;
-			request.batch_ordinal = ordinal;
-			request.semantic_profile_id = requests.front().semantic_profile_id;
-			request.logical_batch_size = entry.image_count;
-			request.partial_tail = false;
-			request.samples.reserve(entry.image_count);
-			for (uint64_t offset = 0U; offset < entry.image_count; ++offset) {
-				const auto image_id = static_cast<uint32_t>(entry.first_global_image_index + offset);
-				const auto found = samples.find(image_id);
-				if (found == samples.end()) {
-					throw std::invalid_argument(
-					    "optimized native physical orchestration requires complete physical-shard coverage");
-				}
-				request.samples.push_back(found->second);
-			}
-			validate_logical_batch_request(request);
-			physical_shard_ids.push_back(shard_id);
-			canonical.push_back(std::move(request));
-		}
-		return canonical;
-	}
-
-	std::shared_ptr<jpeg::DirectDctBatch> load_shard(const uint32_t shard_id) {
-		if (const auto found = active_shards.find(shard_id); found != active_shards.end()) {
-			return found->second;
-		}
-		while (next_physical_batch < physical_shard_ids.size()) {
-			const auto loaded_id = physical_shard_ids[next_physical_batch++];
-			auto loaded_batch = core.next();
-			NativeLogicalBatchPipeline::attach_materialized_output_slot(
-			    loaded_batch, core.take_delivered_output_slot_owner());
-			auto loaded = std::make_shared<jpeg::DirectDctBatch>(std::move(loaded_batch));
-			add_prefetch_metrics(last_logical_prefetch_metrics, core.prefetch_metrics());
-			active_shards.emplace(loaded_id, loaded);
-			if (loaded_id == shard_id) {
-				return loaded;
-			}
-		}
-		throw std::logic_error("native physical shard execution order did not satisfy SegmentPlan");
-	}
-
 	std::optional<PhysicalLayoutPlanner> planner;
-	bool optimized_physical = false;
 	std::vector<LogicalBatchPhysicalPlan> physical_plans;
-	std::vector<LogicalBatchRequest> logical_requests;
-	std::vector<uint32_t> physical_shard_ids;
-	std::unordered_map<uint32_t, size_t> last_logical_use;
-	std::unordered_map<uint32_t, std::shared_ptr<jpeg::DirectDctBatch>> active_shards;
-	std::unordered_set<uint32_t> reported_shards;
-	size_t next_physical_batch = 0U;
+	std::shared_ptr<jpeg::DirectDctBatch> active_shard;
 	size_t next_logical_batch = 0U;
 	NativePipelineState logical_state;
 	NativePipelinePrefetchMetrics last_logical_prefetch_metrics;
@@ -557,94 +486,87 @@ NativeLogicalBatchPipeline::NativeLogicalBatchPipeline(std::shared_ptr<jpeg::Dir
 NativeLogicalBatchPipeline::~NativeLogicalBatchPipeline() = default;
 
 void NativeLogicalBatchPipeline::reset(std::vector<LogicalBatchRequest> requests) {
-	impl_->physical_plans = impl_->planner.has_value()
-	                            ? impl_->planner->plan(requests)
-	                            : std::vector<LogicalBatchPhysicalPlan> {};
-	if (!impl_->optimized_physical) {
+	impl_->active_shard.reset();
+	impl_->physical_plans.clear();
+	if (impl_->planner && impl_->core.state().output_slot_capacity == 2U) {
+		auto plans = impl_->planner->plan(requests);
+		if (can_reuse_shards(plans)) {
+			impl_->physical_plans = std::move(plans);
+		}
+	}
+	if (impl_->physical_plans.empty()) {
 		impl_->core.reset(std::move(requests));
 		return;
 	}
-	if (!impl_->planner || requests.empty()) {
-		throw std::invalid_argument("optimized native physical orchestration requires a manifest and requests");
-	}
-	impl_->logical_requests = requests;
-	impl_->last_logical_use.clear();
-	impl_->active_shards.clear();
-	impl_->reported_shards.clear();
-	impl_->next_physical_batch = 0U;
-	impl_->next_logical_batch = 0U;
-	impl_->last_logical_prefetch_metrics = {};
-	auto canonical = impl_->canonical_shard_requests(requests);
-	impl_->logical_state = {};
-	impl_->logical_state.lifecycle = NativePipelineState::Lifecycle::kRunning;
-	impl_->logical_state.request_count = requests.size();
-	impl_->logical_state.next_request = requests.size();
-	impl_->logical_state.pending_count = std::min<size_t>(2U, requests.size());
+	impl_->next_logical_batch              = 0U;
+	impl_->last_logical_prefetch_metrics   = {};
+	impl_->logical_state                   = {};
+	impl_->logical_state.lifecycle         = NativePipelineState::Lifecycle::kRunning;
+	impl_->logical_state.request_count     = requests.size();
+	impl_->logical_state.next_request      = requests.size();
+	impl_->logical_state.pending_count     = std::min<size_t>(2U, requests.size());
 	impl_->logical_state.max_pending_count = impl_->logical_state.pending_count;
-	impl_->logical_state.closed = false;
-	impl_->core.reset(std::move(canonical));
+	impl_->logical_state.closed            = false;
+	impl_->core.reset(shard_requests(requests, impl_->physical_plans));
 }
 
 jpeg::DirectDctBatch NativeLogicalBatchPipeline::next() {
-	if (!impl_->optimized_physical) {
+	if (impl_->physical_plans.empty()) {
 		auto batch = impl_->core.next();
 		attach_materialized_output_slot(batch, impl_->core.take_delivered_output_slot_owner());
 		return batch;
 	}
-	if (impl_->logical_state.closed || impl_->next_logical_batch >= impl_->logical_requests.size()) {
+	if (impl_->logical_state.closed || impl_->next_logical_batch >= impl_->physical_plans.size()) {
 		throw std::out_of_range("NativeLogicalBatchPipeline is closed or exhausted");
 	}
-	impl_->last_logical_prefetch_metrics = {};
-	const auto logical_index = impl_->next_logical_batch;
-	const auto& request = impl_->logical_requests[logical_index];
-	const auto& plan = impl_->physical_plans[logical_index];
+	impl_->last_logical_prefetch_metrics                        = {};
+	const auto&                                            plan = impl_->physical_plans[impl_->next_logical_batch];
 	std::vector<jpeg::DirectDctBatch::LogicalSegmentInput> segments;
 	segments.reserve(plan.segments.size());
-	std::shared_ptr<jpeg::DirectDctBatch> stats_source;
-	for (const auto& segment : plan.segments) {
-		auto source = impl_->load_shard(segment.shard_id);
-		const auto& shard = impl_->shard(segment.shard_id);
-		const auto source_offset = static_cast<size_t>(
-		    static_cast<uint64_t>(segment.first_global_image_id) - shard.first_global_image_index);
-		segments.push_back(jpeg::DirectDctBatch::LogicalSegmentInput {
-		    source, source_offset, segment.image_count, segment.logical_output_offset});
-		if (!stats_source && impl_->reported_shards.insert(segment.shard_id).second) {
-			stats_source = source;
-		}
-	}
-	std::vector<uint32_t> image_ids;
+	std::shared_ptr<jpeg::DirectDctBatch>      stats_source;
+	std::vector<uint32_t>                      image_ids;
 	std::vector<jpeg::JpegDctImageCropRequest> transforms;
-	image_ids.reserve(request.samples.size());
-	transforms.reserve(request.samples.size());
-	for (const auto& sample : request.samples) {
-		image_ids.push_back(sample.image_id);
-		transforms.push_back(lower_sample_copy(sample));
+	image_ids.reserve(plan.logical_image_count);
+	transforms.reserve(plan.logical_image_count);
+	for (const auto& segment : plan.segments) {
+		if (segment.shard_offset == 0U) {
+			auto batch = impl_->core.next();
+			attach_materialized_output_slot(batch, impl_->core.take_delivered_output_slot_owner());
+			impl_->active_shard = std::make_shared<jpeg::DirectDctBatch>(std::move(batch));
+			add_prefetch_metrics(impl_->last_logical_prefetch_metrics, impl_->core.prefetch_metrics());
+			stats_source = impl_->active_shard;
+		}
+		const auto& source = impl_->active_shard;
+		segments.push_back({source, segment.shard_offset, segment.image_count, segment.logical_output_offset});
+		const auto ids   = source->global_image_ids().begin() + segment.shard_offset;
+		const auto crops = source->transform_requests().begin() + segment.shard_offset;
+		image_ids.insert(image_ids.end(), ids, ids + segment.image_count);
+		transforms.insert(transforms.end(), crops, crops + segment.image_count);
+		if (segment.shard_offset + segment.image_count == segment.shard_image_count) {
+			impl_->active_shard.reset();
+		}
 	}
 	auto result = jpeg::DirectDctBatch::MakeLogicalGridBatch(
 	    std::move(segments), std::move(image_ids), std::move(transforms), std::move(stats_source));
-	for (const auto& segment : plan.segments) {
-		const auto found = impl_->last_logical_use.find(segment.shard_id);
-		if (found != impl_->last_logical_use.end() && found->second == logical_index) {
-			impl_->active_shards.erase(segment.shard_id);
-		}
-	}
 	++impl_->next_logical_batch;
 	++impl_->logical_state.completed_request_count;
-	impl_->logical_state.pending_count = std::min<size_t>(
-	    2U, impl_->logical_requests.size() - impl_->next_logical_batch);
-	if (impl_->next_logical_batch == impl_->logical_requests.size()) {
+	impl_->logical_state.pending_count = std::min<size_t>(2U, impl_->physical_plans.size() - impl_->next_logical_batch);
+	if (impl_->next_logical_batch == impl_->physical_plans.size()) {
 		impl_->logical_state.lifecycle = NativePipelineState::Lifecycle::kDrained;
 	}
 	return result;
 }
 
-void NativeLogicalBatchPipeline::attach_materialized_output_slot(
-    jpeg::DirectDctBatch& batch, std::shared_ptr<void> output_slot_owner) noexcept {
+void NativeLogicalBatchPipeline::attach_materialized_output_slot(jpeg::DirectDctBatch& batch,
+                                                                 std::shared_ptr<void> output_slot_owner) noexcept {
 	batch.materialized_output_slot_owner_ = std::move(output_slot_owner);
 }
 
 bool NativeLogicalBatchPipeline::ready() const {
-	return impl_->optimized_physical && impl_->active_shards.size() != 0U ? true : impl_->core.ready();
+	if (impl_->active_shard && impl_->physical_plans[impl_->next_logical_batch].segments.size() == 1U) {
+		return true;
+	}
+	return impl_->core.ready();
 }
 
 bool NativeLogicalBatchPipeline::started() const noexcept {
@@ -652,11 +574,11 @@ bool NativeLogicalBatchPipeline::started() const noexcept {
 }
 
 size_t NativeLogicalBatchPipeline::prefetched_batch_count() const noexcept {
-	return impl_->optimized_physical ? impl_->logical_state.next_request : impl_->core.prefetched_batch_count();
+	return !impl_->physical_plans.empty() ? impl_->logical_state.next_request : impl_->core.prefetched_batch_count();
 }
 
 NativePipelineState NativeLogicalBatchPipeline::state() const noexcept {
-	if (!impl_->optimized_physical) {
+	if (impl_->physical_plans.empty()) {
 		return impl_->core.state();
 	}
 	auto state = impl_->logical_state;
@@ -672,7 +594,7 @@ NativePipelineState NativeLogicalBatchPipeline::state() const noexcept {
 }
 
 NativePipelinePrefetchMetrics NativeLogicalBatchPipeline::prefetch_metrics() const noexcept {
-	return impl_->optimized_physical ? impl_->last_logical_prefetch_metrics : impl_->core.prefetch_metrics();
+	return !impl_->physical_plans.empty() ? impl_->last_logical_prefetch_metrics : impl_->core.prefetch_metrics();
 }
 
 const std::vector<LogicalBatchPhysicalPlan>& NativeLogicalBatchPipeline::physical_plans() const noexcept {
@@ -681,10 +603,8 @@ const std::vector<LogicalBatchPhysicalPlan>& NativeLogicalBatchPipeline::physica
 
 size_t NativeLogicalBatchPipeline::close() noexcept {
 	const auto cancelled = impl_->core.close();
-	if (impl_->optimized_physical) {
-		impl_->active_shards.clear();
-		impl_->logical_requests.clear();
-		impl_->physical_shard_ids.clear();
+	if (!impl_->physical_plans.empty()) {
+		impl_->active_shard.reset();
 		impl_->logical_state.request_count = 0U;
 		impl_->logical_state.next_request = 0U;
 		impl_->logical_state.pending_count = 0U;

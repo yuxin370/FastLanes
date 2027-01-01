@@ -22,11 +22,16 @@ SWINV2_VALIDATION = DirectDctProfile(
     id="rgbnomore-swinv2-validation-v1",
 )
 
+SWINV2_BLOCK_MAJOR_VALIDATION = DirectDctProfile(
+    id="rgbnomore-swinv2-block-major-validation-v1",
+)
+
 TRAINING_PLS = DirectDctProfile(
     id="rgbnomore-training-pls-v1",
 )
 
 __all__ = [
+    "SWINV2_BLOCK_MAJOR_VALIDATION",
     "SWINV2_VALIDATION",
     "TRAINING_PLS",
     "VALIDATION",

@@ -1,4 +1,5 @@
 #include "fastlens/direct_dct.hpp"
+#include "fastlens/profiles/registry.hpp"
 #include <cuda_runtime_api.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
@@ -15,9 +16,6 @@
 #include <utility>
 #include <vector>
 
-// Deliberately compile the Phase-2 shadow executor into this private test
-// module.  The production Torch extension remains linked only to the legacy
-// pipeline, and no test hook is added to either production implementation.
 #include "../src/direct_dct/native_logical_batch_pipeline.cpp"
 
 namespace py = pybind11;
@@ -95,44 +93,26 @@ std::vector<LogicalBatchRequest> parse_requests(const py::list& batches,
 		request.batch_ordinal       = batch_index;
 		request.semantic_profile_id = profile_id;
 		request.logical_batch_size  = logical_batch_size;
-		request.partial_tail        = samples.size() < logical_batch_size;
 		request.samples.reserve(samples.size());
 		for (const auto sample_value : samples) {
 			const auto sample = py::reinterpret_borrow<py::dict>(sample_value);
-			LogicalBatchRequest::Sample parsed;
-			parsed.image_id = sample["image_id"].cast<uint32_t>();
+			fastlens::jpeg::JpegDctImageCropRequest parsed;
+			parsed.global_image_index = sample["image_id"].cast<uint32_t>();
 			if (sample.contains("crop") && !sample["crop"].is_none()) {
-				parsed.transform.source_crop = parse_crop(sample["crop"]);
+				parsed.source_crop = parse_crop(sample["crop"]);
 			}
 			if (sample.contains("horizontal_flip")) {
-				parsed.transform.horizontal_flip = sample["horizontal_flip"].cast<bool>();
+				parsed.horizontal_flip = sample["horizontal_flip"].cast<bool>();
 			}
 			if (sample.contains("logical_sample_id")) {
-				parsed.transform.logical_sample_id = sample["logical_sample_id"].cast<std::string>();
+				parsed.logical_sample_id = sample["logical_sample_id"].cast<std::string>();
 			}
 			if (sample.contains("augmentation_key")) {
-				parsed.transform.augmentation_key = sample["augmentation_key"].cast<std::string>();
+				parsed.augmentation_key = sample["augmentation_key"].cast<std::string>();
 			}
 			request.samples.push_back(std::move(parsed));
 		}
 		fastlens::direct_dct::validate_logical_batch_request(request);
-		result.push_back(std::move(request));
-	}
-	return result;
-}
-
-std::vector<fastlens::jpeg::JpegDctImageCropRequest> lower_request(const LogicalBatchRequest& logical) {
-	std::vector<fastlens::jpeg::JpegDctImageCropRequest> result;
-	result.reserve(logical.samples.size());
-	for (const auto& sample : logical.samples) {
-		fastlens::jpeg::JpegDctImageCropRequest request;
-		request.global_image_index = sample.image_id;
-		if (sample.transform.source_crop.has_value()) {
-			request.source_crop = *sample.transform.source_crop;
-		}
-		request.horizontal_flip   = sample.transform.horizontal_flip;
-		request.logical_sample_id = sample.transform.logical_sample_id;
-		request.augmentation_key  = sample.transform.augmentation_key;
 		result.push_back(std::move(request));
 	}
 	return result;
@@ -194,7 +174,7 @@ production_plan_identities(const std::filesystem::path& manifest,
 			per_batch_options.transform_submission_gate =
 			    std::make_shared<fastlens::jpeg::JpegDctDeviceTransformSubmissionGate>();
 		}
-		identities.push_back(adapter.trace_identity(lower_request(logical), per_batch_options));
+		identities.push_back(adapter.trace_identity(logical.samples, per_batch_options));
 	}
 	return identities;
 }
@@ -207,9 +187,8 @@ CapturedRun execute_native(const std::filesystem::path& manifest,
                            const bool capture_data,
                            const bool capture_details) {
 	CapturedRun result;
-	const auto semantic = fastlens::direct_dct::SemanticProfileRegistry::resolve(profile_id);
-	const auto policy   = fastlens::direct_dct::resolve_execution_policy(profile_id);
-	auto       options  = fastlens::direct_dct::materialize_shadow_options(semantic, policy);
+	const auto profile = fastlens::profiles::resolve_direct_dct_profile(profile_id);
+	auto options = fastlens::profiles::materialize_direct_dct_options(profile);
 	if (!fastlens::jpeg::parse_jpeg_dct_coefficient_selection(dct_coeffs, options.coefficient_selection)) {
 		throw std::invalid_argument(
 		    "invalid DCT coefficient selection; expected all, first:N, or list:0,1,...");

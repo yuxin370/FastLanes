@@ -1,6 +1,5 @@
 #include "direct_dct/native_logical_batch_pipeline_detail.hpp"
-#include "direct_dct/profile_registry.hpp"
-#include "direct_dct/resolved_execution_policy.hpp"
+#include "fastlens/profiles/registry.hpp"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -172,10 +171,8 @@ private:
 
 using FakePipeline = fastlens::direct_dct::detail::NativeLogicalBatchPipelineCore<FakeRuntime>;
 
-fastlens::jpeg::JpegDctDeviceBatchOptions shadow_options() {
-	const auto semantic = fastlens::direct_dct::SemanticProfileRegistry::resolve(kProfileId);
-	const auto policy   = fastlens::direct_dct::resolve_execution_policy(kProfileId);
-	return fastlens::direct_dct::materialize_shadow_options(semantic, policy);
+fastlens::jpeg::JpegDctDeviceBatchOptions batch_options() {
+	return fastlens::profiles::materialize_direct_dct_options(fastlens::profiles::resolve_direct_dct_profile(kProfileId));
 }
 
 LogicalBatchRequest make_request(const uint32_t first_image_id,
@@ -187,10 +184,9 @@ LogicalBatchRequest make_request(const uint32_t first_image_id,
 	request.batch_ordinal       = 50U + request_ordinal;
 	request.semantic_profile_id = std::string(kProfileId);
 	request.logical_batch_size  = logical_batch_size;
-	request.partial_tail        = sample_count < logical_batch_size;
 	for (size_t index = 0U; index < sample_count; ++index) {
-		LogicalBatchRequest::Sample sample;
-		sample.image_id = first_image_id + static_cast<uint32_t>(index);
+		fastlens::jpeg::JpegDctImageCropRequest sample;
+		sample.global_image_index = first_image_id + static_cast<uint32_t>(index);
 		request.samples.push_back(std::move(sample));
 	}
 	return request;
@@ -250,7 +246,7 @@ TEST(NativePipelineRequestStateContract, QueuedCancellationAndStartedTransitionM
 
 TEST(NativeLogicalBatchPipelineState, InitialStartOneBatchDrainAndCloseMatchLegacy) {
 	auto         control = std::make_shared<FakeRuntimeControl>();
-	FakePipeline pipeline(FakeRuntime(control), std::string(kProfileId), shadow_options());
+	FakePipeline pipeline(FakeRuntime(control), std::string(kProfileId), batch_options());
 	const auto   initial = pipeline.state();
 	EXPECT_EQ(initial.lifecycle, NativePipelineState::Lifecycle::kIdle);
 	EXPECT_TRUE(initial.closed);
@@ -277,7 +273,7 @@ TEST(NativeLogicalBatchPipelineState, InitialStartOneBatchDrainAndCloseMatchLega
 
 TEST(NativeLogicalBatchPipelineState, TwoBatchesFillExactlyTheFrozenLegacyDepth) {
 	auto         control = std::make_shared<FakeRuntimeControl>();
-	FakePipeline pipeline(FakeRuntime(control), std::string(kProfileId), shadow_options());
+	FakePipeline pipeline(FakeRuntime(control), std::string(kProfileId), batch_options());
 	pipeline.reset({make_request(100U, 0U), make_request(101U, 1U)});
 	EXPECT_EQ(pipeline.state().pending_count, kLegacyPipelineDepth);
 	EXPECT_EQ(pipeline.state().max_pending_count, kLegacyPipelineDepth);
@@ -290,7 +286,7 @@ TEST(NativeLogicalBatchPipelineState, TwoBatchesFillExactlyTheFrozenLegacyDepth)
 TEST(NativeLogicalBatchPipelineTrace, MoreThanDepthPreservesLegacyBackpressureAndSubmissionOrder) {
 	auto                      control = std::make_shared<FakeRuntimeControl>();
 	NativePipelineTraceBuffer trace;
-	FakePipeline              pipeline(FakeRuntime(control), std::string(kProfileId), shadow_options(), &trace);
+	FakePipeline              pipeline(FakeRuntime(control), std::string(kProfileId), batch_options(), &trace);
 	pipeline.reset({make_request(100U, 0U), make_request(101U, 1U), make_request(102U, 2U)});
 	EXPECT_EQ(pipeline.state().pending_count, kLegacyPipelineDepth);
 	EXPECT_EQ(pipeline.prefetched_batch_count(), kLegacyPipelineDepth);
@@ -348,7 +344,7 @@ TEST(NativeLogicalBatchPipelineOutputSlots, TwoSlotsOverlapAndThirdWaitsForSafeR
 	auto                      control = std::make_shared<FakeRuntimeControl>();
 	NativePipelineTraceBuffer trace;
 	FakePipeline pipeline(
-	    FakeRuntime(control), std::string(kProfileId), shadow_options(), &trace, 2U);
+	    FakeRuntime(control), std::string(kProfileId), batch_options(), &trace, 2U);
 	pipeline.reset({make_request(100U, 0U), make_request(101U, 1U), make_request(102U, 2U)});
 
 	const auto first = pipeline.next();
@@ -382,12 +378,12 @@ TEST(NativeLogicalBatchPipelineOutputSlots, TwoSlotsOverlapAndThirdWaitsForSafeR
 
 TEST(NativeLogicalBatchPipelineState, PartialTailAndSemanticTransformsLowerWithoutReinterpretation) {
 	auto         control = std::make_shared<FakeRuntimeControl>();
-	FakePipeline pipeline(FakeRuntime(control), std::string(kProfileId), shadow_options());
+	FakePipeline pipeline(FakeRuntime(control), std::string(kProfileId), batch_options());
 	auto         request                           = make_request(200U, 0U, 2U, 4U);
-	request.samples[0].transform.source_crop       = fastlens::jpeg::JpegDctCropBox {8U, 16U, 224U, 224U};
-	request.samples[0].transform.horizontal_flip   = true;
-	request.samples[0].transform.logical_sample_id = "sample-200";
-	request.samples[0].transform.augmentation_key  = "crop-flip";
+	request.samples[0].source_crop       = fastlens::jpeg::JpegDctCropBox {8U, 16U, 224U, 224U};
+	request.samples[0].horizontal_flip   = true;
+	request.samples[0].logical_sample_id = "sample-200";
+	request.samples[0].augmentation_key  = "crop-flip";
 	pipeline.reset({std::move(request)});
 	const auto batch = pipeline.next();
 	EXPECT_EQ(batch.image_ids, std::vector<uint32_t>({200U, 201U}));
@@ -396,7 +392,7 @@ TEST(NativeLogicalBatchPipelineState, PartialTailAndSemanticTransformsLowerWitho
 
 TEST(NativeLogicalBatchPipelineState, EmptyInvalidAndMismatchedRequestsDoNotReplaceActiveLegacyState) {
 	auto         control = std::make_shared<FakeRuntimeControl>();
-	FakePipeline pipeline(FakeRuntime(control), std::string(kProfileId), shadow_options());
+	FakePipeline pipeline(FakeRuntime(control), std::string(kProfileId), batch_options());
 	EXPECT_THROW(static_cast<void>(pipeline.next()), std::out_of_range);
 
 	pipeline.reset({make_request(100U, 0U)});
@@ -419,7 +415,7 @@ TEST(NativeLogicalBatchPipelineState, EmptyInvalidAndMismatchedRequestsDoNotRepl
 
 TEST(NativeLogicalBatchPipelineState, ResetAfterDrainStartsASeparateLegacySequence) {
 	auto         control = std::make_shared<FakeRuntimeControl>();
-	FakePipeline pipeline(FakeRuntime(control), std::string(kProfileId), shadow_options());
+	FakePipeline pipeline(FakeRuntime(control), std::string(kProfileId), batch_options());
 	pipeline.reset({make_request(100U, 0U)});
 	EXPECT_EQ(pipeline.next().first_image_id, 100U);
 	pipeline.reset({make_request(300U, 0U), make_request(301U, 1U)});
@@ -433,7 +429,7 @@ TEST(NativeLogicalBatchPipelineState, CloseWhileActiveReleasesGatesWaitsAndIsIde
 	control->hold_prepare    = true;
 	control->release_prepare = false;
 	NativePipelineTraceBuffer trace;
-	FakePipeline              pipeline(FakeRuntime(control), std::string(kProfileId), shadow_options(), &trace);
+	FakePipeline              pipeline(FakeRuntime(control), std::string(kProfileId), batch_options(), &trace);
 	pipeline.reset({make_request(100U, 0U), make_request(101U, 1U)});
 	ASSERT_TRUE(control->wait_for_prepare_entries(2U));
 	auto close_future = std::async(std::launch::async, [&pipeline] { return pipeline.close(); });
@@ -451,7 +447,7 @@ TEST(NativeLogicalBatchPipelineState, ProducerExceptionPropagatesAndClosesLikeLe
 	auto control              = std::make_shared<FakeRuntimeControl>();
 	control->failing_image_id = 101U;
 	NativePipelineTraceBuffer trace;
-	FakePipeline              pipeline(FakeRuntime(control), std::string(kProfileId), shadow_options(), &trace);
+	FakePipeline              pipeline(FakeRuntime(control), std::string(kProfileId), batch_options(), &trace);
 	pipeline.reset({make_request(100U, 0U), make_request(101U, 1U)});
 	EXPECT_EQ(pipeline.next().first_image_id, 100U);
 	EXPECT_THROW(static_cast<void>(pipeline.next()), std::runtime_error);
@@ -466,7 +462,7 @@ TEST(NativeLogicalBatchPipelineState, ConsumerStopsEarlyDestructorUsesLegacyClos
 	auto                      control = std::make_shared<FakeRuntimeControl>();
 	NativePipelineTraceBuffer trace;
 	{
-		FakePipeline pipeline(FakeRuntime(control), std::string(kProfileId), shadow_options(), &trace);
+		FakePipeline pipeline(FakeRuntime(control), std::string(kProfileId), batch_options(), &trace);
 		pipeline.reset({make_request(100U, 0U), make_request(101U, 1U), make_request(102U, 2U)});
 		EXPECT_EQ(pipeline.next().first_image_id, 100U);
 	}
@@ -478,7 +474,7 @@ TEST(NativeLogicalBatchPipelineState, ConsumerStopsEarlyDestructorUsesLegacyClos
 
 TEST(NativeLogicalBatchPipelineTrace, DisabledTracePerformsNoPlanPreviewOrTraceWork) {
 	auto         control = std::make_shared<FakeRuntimeControl>();
-	FakePipeline pipeline(FakeRuntime(control), std::string(kProfileId), shadow_options(), nullptr);
+	FakePipeline pipeline(FakeRuntime(control), std::string(kProfileId), batch_options(), nullptr);
 	pipeline.reset({make_request(100U, 0U), make_request(101U, 1U)});
 	EXPECT_EQ(pipeline.next().first_image_id, 100U);
 	EXPECT_EQ(pipeline.next().first_image_id, 101U);

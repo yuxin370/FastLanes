@@ -185,27 +185,29 @@ public:
 	NativeLogicalBatchPipelineCore& operator=(NativeLogicalBatchPipelineCore&&)      = delete;
 
 	void reset(std::vector<LogicalBatchRequest> logical_requests) {
-		std::vector<QueuedRequest> lowered;
-		lowered.reserve(logical_requests.size());
-		for (size_t index = 0U; index < logical_requests.size(); ++index) {
-			lowered.push_back(lower_request(std::move(logical_requests[index]), index));
+		for (const auto& request : logical_requests) {
+			validate_logical_batch_request(request);
+			if (request.semantic_profile_id != semantic_profile_id_) {
+				throw std::invalid_argument(
+				    "NativeLogicalBatchPipeline request semantic profile does not match pipeline");
+			}
 		}
 
 		close();
 		if (trace_ != nullptr) {
-			trace_->reset(lowered.size());
+			trace_->reset(logical_requests.size());
 		}
-		requests_ = std::move(lowered);
+		requests_ = std::move(logical_requests);
 		last_prefetch_.reset();
 		last_prefetch_metrics_ = {};
-		pipeline_state_ = {};
+		pipeline_state_        = {};
 		pipeline_state_.lifecycle =
 		    requests_.empty() ? NativePipelineState::Lifecycle::kDrained : NativePipelineState::Lifecycle::kRunning;
 		pipeline_state_.request_count = requests_.size();
 		pipeline_state_.closed        = false;
 
-		for (const auto& request : requests_) {
-			emit_trace(request, PipelineTraceEvent::Stage::kRequestAccepted);
+		for (size_t index = 0; index < requests_.size(); ++index) {
+			emit_trace(requests_[index], index, PipelineTraceEvent::Stage::kRequestAccepted);
 		}
 		fill_pending();
 	}
@@ -293,13 +295,6 @@ private:
 		std::mutex               runtime_mutex;
 		std::mutex               prefetch_mutex;
 		std::shared_future<void> prefetch_tail;
-	};
-
-	struct QueuedRequest final {
-		uint64_t                                   request_identity = 0U;
-		uint64_t                                   request_ordinal  = 0U;
-		uint64_t                                   batch_ordinal    = 0U;
-		std::vector<jpeg::JpegDctImageCropRequest> requests;
 	};
 
 	struct PendingTelemetry final {
@@ -393,46 +388,22 @@ private:
 		NativePipelineTraceBuffer*                                  trace_ = nullptr;
 	};
 
-	QueuedRequest lower_request(LogicalBatchRequest logical, const size_t request_ordinal) const {
-		validate_logical_batch_request(logical);
-		if (logical.semantic_profile_id != semantic_profile_id_) {
-			throw std::invalid_argument("NativeLogicalBatchPipeline request semantic profile does not match pipeline");
-		}
-
-		QueuedRequest lowered;
-		lowered.request_identity = logical.request_identity;
-		lowered.request_ordinal  = static_cast<uint64_t>(request_ordinal);
-		lowered.batch_ordinal    = logical.batch_ordinal;
-		lowered.requests.reserve(logical.samples.size());
-		for (auto& sample : logical.samples) {
-			jpeg::JpegDctImageCropRequest request;
-			request.global_image_index = sample.image_id;
-			if (sample.transform.source_crop.has_value()) {
-				request.source_crop = *sample.transform.source_crop;
-			}
-			request.horizontal_flip   = sample.transform.horizontal_flip;
-			request.logical_sample_id = std::move(sample.transform.logical_sample_id);
-			request.augmentation_key  = std::move(sample.transform.augmentation_key);
-			lowered.requests.push_back(std::move(request));
-		}
-		return lowered;
-	}
-
 	void fill_pending() {
 		while (pending_.size() < kNativePrefetchDepth && pipeline_state_.next_request < requests_.size()) {
-			pending_.push_back(prefetch(std::move(requests_[pipeline_state_.next_request])));
+			pending_.push_back(
+			    prefetch(std::move(requests_[pipeline_state_.next_request]), pipeline_state_.next_request));
 			++pipeline_state_.next_request;
 			pipeline_state_.max_pending_count = std::max(pipeline_state_.max_pending_count, pending_.size());
 		}
 		pipeline_state_.pending_count = pending_.size();
 	}
 
-	std::shared_ptr<Pending> prefetch(QueuedRequest request) {
+	std::shared_ptr<Pending> prefetch(LogicalBatchRequest request, const size_t ordinal) {
 		auto state_copy                   = shared_state_;
 		auto completion                   = std::make_shared<std::promise<void>>();
 		auto telemetry                    = std::make_shared<PendingTelemetry>();
 		telemetry->request_identity       = request.request_identity;
-		telemetry->request_ordinal        = request.request_ordinal;
+		telemetry->request_ordinal        = ordinal;
 		telemetry->batch_ordinal          = request.batch_ordinal;
 		auto options                      = options_;
 		// Native admission is output-slot driven. The legacy/manual prefetch API
@@ -474,9 +445,9 @@ private:
 
 					    NativePlanTraceIdentity identity;
 					    if (trace != nullptr) {
-						    identity = state_copy->runtime.trace_identity(request.requests, options);
+						    identity = state_copy->runtime.trace_identity(request.samples, options);
 					    }
-					    auto prepared = state_copy->runtime.prepare(request.requests, options);
+					    auto prepared = state_copy->runtime.prepare(request.samples, options);
 					    const auto planning_end = std::chrono::steady_clock::now();
 					    telemetry->planning_nanoseconds.store(
 					        std::chrono::duration_cast<std::chrono::nanoseconds>(planning_end - planning_begin).count(),
@@ -585,14 +556,16 @@ private:
 		}
 	}
 
-	void emit_trace(const QueuedRequest& request, const PipelineTraceEvent::Stage stage) const noexcept {
+	void emit_trace(const LogicalBatchRequest&      request,
+	                const size_t                    ordinal,
+	                const PipelineTraceEvent::Stage stage) const noexcept {
 		if (trace_ == nullptr) {
 			return;
 		}
 		try {
 			PipelineTraceEvent event;
 			event.request_identity = request.request_identity;
-			event.request_ordinal  = request.request_ordinal;
+			event.request_ordinal  = ordinal;
 			event.batch_ordinal    = request.batch_ordinal;
 			event.stage            = stage;
 			trace_->emit(event);
@@ -631,7 +604,7 @@ private:
 	std::string                          semantic_profile_id_;
 	jpeg::JpegDctDeviceBatchOptions      options_;
 	NativePipelineTraceBuffer*           trace_ = nullptr;
-	std::vector<QueuedRequest>           requests_;
+	std::vector<LogicalBatchRequest>     requests_;
 	std::deque<std::shared_ptr<Pending>> pending_;
 	std::shared_ptr<Pending>             last_prefetch_;
 	std::shared_ptr<void>                last_output_slot_owner_;

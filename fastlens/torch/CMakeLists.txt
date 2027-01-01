@@ -60,8 +60,6 @@ Python3_add_library(_fastlens_direct_dct MODULE WITH_SOABI
 		${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/direct_dct_metrics.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/native_batch_lifetime.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/physical_layout_planner.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/profile_registry.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/resolved_execution_policy.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/native_pipeline_state.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/native_logical_batch_pipeline.cpp
 )
@@ -136,6 +134,7 @@ if (FASTLENS_INSTALL_TORCH_PACKAGE)
 endif ()
 
 if (FASTLENS_BUILD_TESTS)
+	target_compile_definitions(_fastlens_direct_dct PRIVATE FASTLENS_BUILD_TESTS=1)
 	# Private deterministic outstanding-consumer harness. The module
 	# submits its gate, sentinel-read consumer, and completion marker in one
 	# native call and is never linked into or installed with _fastlens_direct_dct.
@@ -154,8 +153,6 @@ if (FASTLENS_BUILD_TESTS)
 	# Private scheduler comparison probe, built as a separate test module.
 	Python3_add_library(_fastlens_phase2_native_ab MODULE WITH_SOABI
 		phase2_native_ab.cpp
-		${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/profile_registry.cpp
-		${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/resolved_execution_policy.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/native_pipeline_state.cpp
 	)
 	set_target_properties(_fastlens_phase2_native_ab PROPERTIES EXCLUDE_FROM_ALL TRUE)

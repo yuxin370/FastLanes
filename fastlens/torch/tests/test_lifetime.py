@@ -46,7 +46,7 @@ class DirectDctLifetimeTests(unittest.TestCase):
 
     def test_backing_survives_until_every_tensor_storage_is_released(self):
         pipeline, batch = self.open_batch()
-        state = batch._native._enable_lifetime_shadow_for_test()
+        state = batch._native._lifetime_for_test
         y, cbcr = batch.tensors
         expected = y.square().mean() + cbcr.square().mean()
         torch.cuda.current_stream().synchronize()
@@ -71,7 +71,7 @@ class DirectDctLifetimeTests(unittest.TestCase):
 
     def test_side_stream_blocks_reclaim_and_reuse_until_consumer_completes(self):
         pipeline, batch = self.open_batch()
-        state = batch._native._enable_lifetime_shadow_for_test()
+        state = batch._native._lifetime_for_test
         y = batch.y
         batch._native._wait_for_producer_completion_for_test()
         _ = pipeline.metrics

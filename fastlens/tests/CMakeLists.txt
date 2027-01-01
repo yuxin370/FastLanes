@@ -59,24 +59,22 @@ if (Python3_Interpreter_FOUND)
                 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" LABELS "fastlens;codegen;cpu")
 endif ()
 if (FASTLENS_WITH_JPEG_DCT)
-	add_library(fastlens_direct_dct_shadow_contract STATIC
+	add_library(fastlens_direct_dct_test_support STATIC
 			${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/direct_dct_metrics.cpp
 			${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/native_batch_lifetime.cpp
 			${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/physical_layout_planner.cpp
-			${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/profile_registry.cpp
-			${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/resolved_execution_policy.cpp
 			${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/native_pipeline_state.cpp
 			${CMAKE_CURRENT_SOURCE_DIR}/../src/direct_dct/native_logical_batch_pipeline.cpp)
-	target_link_libraries(fastlens_direct_dct_shadow_contract PUBLIC
+	target_link_libraries(fastlens_direct_dct_test_support PUBLIC
 			fastlens_jpeg_dct_device)
-	target_include_directories(fastlens_direct_dct_shadow_contract PUBLIC
+	target_include_directories(fastlens_direct_dct_test_support PUBLIC
 			${CMAKE_CURRENT_SOURCE_DIR}/../src)
-	apply_warnings(fastlens_direct_dct_shadow_contract)
+	apply_warnings(fastlens_direct_dct_test_support)
 
 	add_executable(fastlens_direct_dct_contract_tests
 			direct_dct_contract_test.cpp)
 	target_link_libraries(fastlens_direct_dct_contract_tests PRIVATE
-			fastlens_direct_dct_shadow_contract
+			fastlens_direct_dct_test_support
 			GTest::gtest_main)
 	apply_warnings(fastlens_direct_dct_contract_tests)
 	gtest_discover_tests(fastlens_direct_dct_contract_tests
@@ -89,7 +87,7 @@ if (FASTLENS_WITH_JPEG_DCT)
 			native_logical_batch_pipeline_test.cpp
 			physical_layout_planner_test.cpp)
 	target_link_libraries(fastlens_native_logical_batch_pipeline_tests PRIVATE
-			fastlens_direct_dct_shadow_contract
+			fastlens_direct_dct_test_support
 			GTest::gtest_main)
 	apply_warnings(fastlens_native_logical_batch_pipeline_tests)
 	gtest_discover_tests(fastlens_native_logical_batch_pipeline_tests

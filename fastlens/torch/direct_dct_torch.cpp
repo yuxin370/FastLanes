@@ -1291,6 +1291,7 @@ py::dict aggregate_direct_dct_metrics(const py::iterable& snapshots) {
 	return direct_dct_metrics_to_dict(aggregator.snapshot(), true);
 }
 
+#ifdef FASTLENS_BUILD_TESTS
 const char* lifetime_differential_name(
     const fastlens::direct_dct::NativeEligibilityDifferential differential) noexcept {
 	switch (differential) {
@@ -1302,7 +1303,7 @@ const char* lifetime_differential_name(
 	return "unknown";
 }
 
-py::dict lifetime_shadow_snapshot_to_dict(
+py::dict lifetime_snapshot_to_dict(
     const fastlens::direct_dct::NativeBatchLeaseSnapshot& snapshot) {
 	py::dict out;
 	out["batch_identity"] = snapshot.completion.batch_identity;
@@ -1329,33 +1330,18 @@ py::dict lifetime_shadow_snapshot_to_dict(
 	return out;
 }
 
-class TorchDirectDctLifetimeShadowHandle final {
-public:
-	explicit TorchDirectDctLifetimeShadowHandle(
-	    std::shared_ptr<fastlens::direct_dct::NativeBatchLease> lease)
-	    : lease_(std::move(lease)) {
-		if (!lease_) {
-			throw std::invalid_argument("lifetime shadow handle requires a lease");
-		}
-	}
-
-	[[nodiscard]] py::dict snapshot() const {
-		return lifetime_shadow_snapshot_to_dict(lease_->snapshot());
-	}
-
-private:
-	std::shared_ptr<fastlens::direct_dct::NativeBatchLease> lease_;
-};
+#endif
 
 enum class TorchDirectDctLifetimeBackend : uint8_t { kLegacy, kNative };
 
-TorchDirectDctLifetimeBackend requested_phase4_lifetime_backend() noexcept {
-	// Select the lifetime backend once at pipeline construction. Native lifetime
-	// management is the default; the override enables legacy-path comparisons.
-	const auto* override = std::getenv("FASTLENS_PHASE4_NATIVE_LIFETIME");
-	return override == nullptr || std::string_view(override) != "0"
-	           ? TorchDirectDctLifetimeBackend::kNative
-	           : TorchDirectDctLifetimeBackend::kLegacy;
+TorchDirectDctLifetimeBackend pipeline_lifetime_backend() noexcept {
+#ifdef FASTLENS_BUILD_TESTS
+	const auto* value = std::getenv("FASTLENS_PHASE4_NATIVE_LIFETIME");
+	if (value != nullptr && std::string_view(value) == "0") {
+		return TorchDirectDctLifetimeBackend::kLegacy;
+	}
+#endif
+	return TorchDirectDctLifetimeBackend::kNative;
 }
 
 uint64_t next_direct_dct_lifetime_batch_identity() noexcept {
@@ -1413,16 +1399,13 @@ public:
 		return queue;
 	}
 
-	void defer(
-	    std::shared_ptr<fastlens::jpeg::DirectDctBatch> owner,
-	    const c10::DeviceIndex device_index,
-	    std::shared_ptr<fastlens::direct_dct::NativeBatchLease> lifetime_shadow = {}) noexcept {
+	void defer(std::shared_ptr<fastlens::jpeg::DirectDctBatch> owner, const c10::DeviceIndex device_index) noexcept {
 		if (!owner) {
 			return;
 		}
 		try {
 			const auto stream = c10::cuda::getCurrentCUDAStream(device_index);
-			defer_on_stream(std::move(owner), stream, std::move(lifetime_shadow));
+			defer_on_stream(std::move(owner), stream);
 		} catch (const std::exception& e) {
 			std::fprintf(stderr,
 			             "FASTLENS direct-DCT PyTorch tensor deleter: failed to defer CUDA release; "
@@ -1439,10 +1422,8 @@ public:
 		}
 	}
 
-	void defer_on_stream(
-	    std::shared_ptr<fastlens::jpeg::DirectDctBatch> owner,
-	    const c10::cuda::CUDAStream stream,
-	    std::shared_ptr<fastlens::direct_dct::NativeBatchLease> lifetime_shadow = {}) noexcept {
+	void defer_on_stream(std::shared_ptr<fastlens::jpeg::DirectDctBatch> owner,
+	                     const c10::cuda::CUDAStream                     stream) noexcept {
 		if (!owner) {
 			return;
 		}
@@ -1454,9 +1435,6 @@ public:
 				pending_.emplace_back();
 				pending_.back().ready = std::move(ready);
 				pending_.back().owner = std::move(owner);
-				pending_.back().lifetime_shadow = std::move(lifetime_shadow);
-				pending_.back().cuda_device = stream.device_index();
-				pending_.back().stream_identity = reinterpret_cast<uintptr_t>(stream.stream());
 				++consumer_event_count_;
 				++enqueued_batch_count_;
 				pending_peak_ = std::max(pending_peak_, pending_.size());
@@ -1484,20 +1462,6 @@ public:
 			std::lock_guard<std::mutex> lock(mutex_);
 			for (auto it = pending_.begin(); it != pending_.end();) {
 				if (it->ready.query()) {
-					if (it->lifetime_shadow) {
-						try {
-							it->lifetime_shadow->mark_producer_complete();
-							it->lifetime_shadow->mark_consumer_complete(
-							    it->cuda_device, it->stream_identity);
-							if (it->lifetime_shadow->snapshot().completion.pending_consumer_dependency_count == 0U) {
-								it->lifetime_shadow->observe_legacy_reclaim_eligibility(true);
-							}
-						} catch (...) {
-							// Shadow observation is never allowed to delay or veto
-							// the authoritative legacy release path.
-							it->lifetime_shadow.reset();
-						}
-					}
 					ready.push_back(std::move(it->owner));
 					it = pending_.erase(it);
 					++reclaimed_batch_count_;
@@ -1558,9 +1522,6 @@ private:
 	struct PendingRelease {
 		at::cuda::CUDAEvent                         ready;
 		std::shared_ptr<fastlens::jpeg::DirectDctBatch> owner;
-		std::shared_ptr<fastlens::direct_dct::NativeBatchLease> lifetime_shadow;
-		int                                         cuda_device = -1;
-		uintptr_t                                   stream_identity = 0U;
 	};
 
 	static void synchronize_current_stream(const c10::DeviceIndex device_index) noexcept {
@@ -1623,7 +1584,7 @@ py::dict direct_dct_lifetime_reclaim_stats() {
 	pinned_out["allocation_requests"] = pinned.allocation_requests;
 	pinned_out["cuda_allocation_count"] = pinned.cuda_allocation_count;
 	pinned_out["cuda_allocation_bytes"] = pinned.cuda_allocation_bytes;
-	out["pinned_pool"] = std::move(pinned_out);
+	out["pinned_pool"]                  = std::move(pinned_out);
 	return out;
 }
 
@@ -1631,140 +1592,67 @@ class TorchDirectDctConsumerStreams {
 public:
 	TorchDirectDctConsumerStreams() = default;
 
-	explicit TorchDirectDctConsumerStreams(
-	    std::shared_ptr<fastlens::direct_dct::NativeBatchLease> native_lifetime)
-	    : lifetime_shadow_(std::move(native_lifetime))
-	    , native_authority_(true) {
-		if (!lifetime_shadow_ || !lifetime_shadow_->authoritative()) {
-			throw std::invalid_argument("native lifetime adapter requires an authoritative lease");
-		}
-		lifetime_shadow_enabled_.store(true, std::memory_order_release);
+	explicit TorchDirectDctConsumerStreams(std::shared_ptr<fastlens::direct_dct::NativeBatchLease> lease)
+	    : lease_(std::move(lease)) {
 	}
 
-	void register_current(
-	    const c10::DeviceIndex device_index,
-	    const fastlens::direct_dct::ConsumerDependency::Source source =
-	        fastlens::direct_dct::ConsumerDependency::Source::kGetterCompatibility) {
+	void register_current(const c10::DeviceIndex                                 device_index,
+	                      const fastlens::direct_dct::ConsumerDependency::Source source =
+	                          fastlens::direct_dct::ConsumerDependency::Source::kGetterCompatibility) {
 		register_stream(c10::cuda::getCurrentCUDAStream(device_index), source);
 	}
 
-	void register_stream(
-	    const c10::cuda::CUDAStream stream,
-	    const fastlens::direct_dct::ConsumerDependency::Source source =
-	        fastlens::direct_dct::ConsumerDependency::Source::kGetterCompatibility) {
-		std::shared_ptr<fastlens::direct_dct::NativeBatchLease> lifetime_shadow;
-		{
-			std::lock_guard<std::mutex> lock(mutex_);
-			if (!native_authority_) {
-				const auto registered = std::find_if(streams_.begin(), streams_.end(), [&](const auto& value) {
-					return value.device_index() == stream.device_index() && value.stream() == stream.stream();
-				});
-				if (registered == streams_.end()) {
-					streams_.push_back(stream);
-				}
-			}
-			lifetime_shadow = lifetime_shadow_;
-		}
-		if (lifetime_shadow) {
+	void register_stream(const c10::cuda::CUDAStream                            stream,
+	                     const fastlens::direct_dct::ConsumerDependency::Source source =
+	                         fastlens::direct_dct::ConsumerDependency::Source::kGetterCompatibility) {
+		if (lease_) {
 			fastlens::direct_dct::ConsumerDependency dependency;
-			dependency.cuda_device = stream.device_index();
+			dependency.cuda_device     = stream.device_index();
 			dependency.stream_identity = reinterpret_cast<uintptr_t>(stream.stream());
-			dependency.source = source;
-			lifetime_shadow->register_consumer(dependency);
+			dependency.source          = source;
+			lease_->register_consumer(dependency);
+			return;
 		}
-	}
-
-	std::shared_ptr<fastlens::direct_dct::NativeBatchLease> enable_lifetime_shadow(
-	    const uint64_t batch_identity,
-	    const uintptr_t producer_completion_event_identity,
-	    const int producer_cuda_device) {
 		std::lock_guard<std::mutex> lock(mutex_);
-		if (!lifetime_shadow_) {
-			auto completion = std::make_shared<fastlens::direct_dct::NativeBatchCompletion>(
-			    batch_identity, producer_completion_event_identity, producer_cuda_device);
-			lifetime_shadow_ = std::make_shared<fastlens::direct_dct::NativeBatchLease>(std::move(completion));
-			lifetime_shadow_enabled_.store(true, std::memory_order_release);
+		const auto                  registered = std::find_if(streams_.begin(), streams_.end(), [&](const auto& value) {
+            return value.device_index() == stream.device_index() && value.stream() == stream.stream();
+        });
+		if (registered == streams_.end()) {
+			streams_.push_back(stream);
 		}
-		return lifetime_shadow_;
 	}
 
 	void retain_storage_reference() {
-		if (!lifetime_shadow_enabled_.load(std::memory_order_acquire)) {
-			return;
+		if (lease_) {
+			lease_->retain_storage_reference();
 		}
-		std::shared_ptr<fastlens::direct_dct::NativeBatchLease> lifetime_shadow;
-		{
-			std::lock_guard<std::mutex> lock(mutex_);
-			lifetime_shadow = lifetime_shadow_;
-		}
-		if (lifetime_shadow) {
-			lifetime_shadow->retain_storage_reference();
-		}
-	}
-
-	void mark_producer_complete_for_test() {
-		std::shared_ptr<fastlens::direct_dct::NativeBatchLease> lifetime_shadow;
-		{
-			std::lock_guard<std::mutex> lock(mutex_);
-			lifetime_shadow = lifetime_shadow_;
-		}
-		if (!lifetime_shadow) {
-			throw std::logic_error("lifetime shadow must be enabled before marking producer completion");
-		}
-		lifetime_shadow->mark_producer_complete();
 	}
 
 	void defer(std::shared_ptr<fastlens::jpeg::DirectDctBatch> owner,
-	           const c10::DeviceIndex                      device_index) const noexcept {
+	           const c10::DeviceIndex                          device_index) const noexcept {
+		if (lease_) {
+			static_cast<void>(lease_->release_storage_reference());
+			return;
+		}
 		std::vector<c10::cuda::CUDAStream> streams;
-		std::shared_ptr<fastlens::direct_dct::NativeBatchLease> lifetime_shadow;
-		bool native_authority = false;
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			streams = streams_;
-			lifetime_shadow = lifetime_shadow_;
-			native_authority = native_authority_;
-		}
-		if (native_authority) {
-			if (lifetime_shadow) {
-				static_cast<void>(lifetime_shadow->release_storage_reference());
-			}
-			return;
 		}
 		auto& queue = DeferredDirectDctBatchReleaseQueue::instance();
 		if (streams.empty()) {
-			try {
-				const auto stream = c10::cuda::getCurrentCUDAStream(device_index);
-				streams.push_back(stream);
-				if (lifetime_shadow) {
-					fastlens::direct_dct::ConsumerDependency dependency;
-					dependency.cuda_device = stream.device_index();
-					dependency.stream_identity = reinterpret_cast<uintptr_t>(stream.stream());
-					dependency.source = fastlens::direct_dct::ConsumerDependency::Source::kGetterCompatibility;
-					lifetime_shadow->register_consumer(dependency);
-				}
-			} catch (...) {
-				// Preserve the pre-shadow exception-safe fallback.
-				queue.defer(std::move(owner), device_index);
-				return;
-			}
-		}
-		std::shared_ptr<fastlens::direct_dct::NativeBatchLease> final_release_shadow;
-		if (lifetime_shadow && lifetime_shadow->release_storage_reference()) {
-			final_release_shadow = lifetime_shadow;
+			queue.defer(std::move(owner), device_index);
+			return;
 		}
 		for (const auto& stream : streams) {
-			queue.defer_on_stream(owner, stream, final_release_shadow);
+			queue.defer_on_stream(owner, stream);
 		}
-		owner.reset();
 	}
 
 private:
-	mutable std::mutex                 mutex_;
+	const std::shared_ptr<fastlens::direct_dct::NativeBatchLease> lease_;
+	mutable std::mutex mutex_;
 	std::vector<c10::cuda::CUDAStream> streams_;
-	std::shared_ptr<fastlens::direct_dct::NativeBatchLease> lifetime_shadow_;
-	std::atomic<bool>                  lifetime_shadow_enabled_ {false};
-	bool                               native_authority_ = false;
 };
 
 struct TorchDirectDctPrefetchTelemetry {
@@ -1891,17 +1779,7 @@ struct TorchDirectDctBatch {
 		    stream, fastlens::direct_dct::ConsumerDependency::Source::kExplicitConsumer);
 	}
 
-	std::shared_ptr<TorchDirectDctLifetimeShadowHandle> enable_lifetime_shadow_for_test() {
-		if (tensor.defined() || y_tensor.defined() || cbcr_tensor.defined() || projected_tensor.defined()) {
-			throw std::logic_error("lifetime shadow must be enabled before creating native-backed tensors");
-		}
-		const auto batch_identity = next_direct_dct_lifetime_batch_identity();
-		const auto producer_event_identity = reinterpret_cast<uintptr_t>(batch->cuda_completion_event());
-		auto lease = consumer_streams->enable_lifetime_shadow(
-		    batch_identity, producer_event_identity, static_cast<int>(tensor_device_index()));
-		return std::make_shared<TorchDirectDctLifetimeShadowHandle>(std::move(lease));
-	}
-
+#ifdef FASTLENS_BUILD_TESTS
 	void wait_for_producer_completion_for_test() {
 		auto* event = batch->cuda_completion_event();
 		if (event != nullptr) {
@@ -1909,8 +1787,11 @@ struct TorchDirectDctBatch {
 			c10::cuda::CUDAGuard guard(device_index);
 			C10_CUDA_CHECK(cudaEventSynchronize(static_cast<cudaEvent_t>(event)));
 		}
-		consumer_streams->mark_producer_complete_for_test();
+		if (native_lifetime) {
+			native_lifetime->mark_producer_complete();
+		}
 	}
+#endif
 
 	torch::Tensor image_offsets_tensor() {
 		if (image_offsets_tensor_cache.defined()) {
@@ -2607,137 +2488,85 @@ private:
 
 class TorchDirectDctPipeline {
 public:
-	enum class Backend : uint8_t { kLegacy, kNative, kNativeLogical };
+	TorchDirectDctPipeline(const std::shared_ptr<TorchDirectDctReaderState>& state,
+	                       fastlens::jpeg::JpegDctDeviceBatchOptions         options,
+	                       std::string                                       semantic_profile_id)
+	    : semantic_profile_id_(std::move(semantic_profile_id))
+	    , pipeline_(std::shared_ptr<fastlens::jpeg::DirectDctRuntime>(state, &state->runtime),
+	                state->manifest_path,
+	                semantic_profile_id_,
+	                std::move(options)) {
+	}
 
-	TorchDirectDctPipeline(std::shared_ptr<TorchDirectDctReaderState> state,
-	                       fastlens::jpeg::JpegDctDeviceBatchOptions     options,
-	                       std::string                               semantic_profile_id,
-	                       Backend                                    backend = Backend::kLegacy)
-	    : state_(std::move(state)),
-	      options_(std::move(options)),
-	      semantic_profile_id_(std::move(semantic_profile_id)) {
-		if (backend != Backend::kLegacy) {
-			auto runtime = std::shared_ptr<fastlens::jpeg::DirectDctRuntime>(
-			    &state_->runtime, [](fastlens::jpeg::DirectDctRuntime*) {});
-			if (backend == Backend::kNativeLogical) {
-				native_delegate_ = std::make_unique<fastlens::direct_dct::NativeLogicalBatchPipeline>(
-				    std::move(runtime), semantic_profile_id_, options_);
-			} else {
-				native_delegate_ = std::make_unique<fastlens::direct_dct::NativeLogicalBatchPipeline>(
-				    std::move(runtime), state_->manifest_path, semantic_profile_id_, options_);
-			}
-			lifetime_backend_ = requested_phase4_lifetime_backend();
-		}
+	TorchDirectDctPipeline(const std::shared_ptr<TorchDirectDctReaderState>& state,
+	                       fastlens::jpeg::JpegDctDeviceBatchOptions         options)
+	    : semantic_profile_id_("configured")
+	    , pipeline_(std::shared_ptr<fastlens::jpeg::DirectDctRuntime>(state, &state->runtime),
+	                semantic_profile_id_,
+	                std::move(options)) {
 	}
 
 	~TorchDirectDctPipeline() {
 		close();
 	}
 
-	void reset(const std::vector<std::vector<uint32_t>>& image_id_batches,
-	           const py::object&                         transforms_by_batch) {
+	void reset(const std::vector<std::vector<uint32_t>>& image_id_batches, const py::object& transforms_by_batch) {
 		const bool has_transforms = !transforms_by_batch.is_none();
 		py::list   transform_batches;
 		if (has_transforms) {
 			transform_batches = transforms_by_batch.cast<py::list>();
 			if (static_cast<size_t>(transform_batches.size()) != image_id_batches.size()) {
-				throw std::invalid_argument(
-				    "transforms_by_batch must contain exactly one entry per image-id batch");
+				throw std::invalid_argument("transforms_by_batch must contain exactly one entry per image-id batch");
 			}
 		}
-		std::vector<std::vector<fastlens::jpeg::JpegDctImageCropRequest>> parsed_requests;
-		parsed_requests.reserve(image_id_batches.size());
-		for (size_t index = 0; index < image_id_batches.size(); ++index) {
-			if (image_id_batches[index].empty()) {
+		size_t logical_batch_size = 0;
+		for (const auto& ids : image_id_batches) {
+			if (ids.empty()) {
 				throw std::invalid_argument("DirectDctPipeline batches must not be empty");
 			}
-			const py::object transforms = has_transforms
-			                                  ? py::reinterpret_borrow<py::object>(transform_batches[index])
-			                                  : py::none();
-			parsed_requests.push_back(parse_transform_requests(
-			    image_id_batches[index], transforms, fastlens::jpeg::JpegDctCropBox {}));
+			logical_batch_size = std::max(logical_batch_size, ids.size());
+		}
+		std::vector<fastlens::direct_dct::LogicalBatchRequest> requests;
+		requests.reserve(image_id_batches.size());
+		for (size_t index = 0; index < image_id_batches.size(); ++index) {
+			const py::object transforms =
+			    has_transforms ? py::reinterpret_borrow<py::object>(transform_batches[index]) : py::none();
+			requests.push_back({index + 1U, index, semantic_profile_id_, logical_batch_size,
+			                    parse_transform_requests(image_id_batches[index], transforms, {})});
 		}
 		close();
 		metrics_.reset();
-		closed_ = false;
-		if (native_delegate_) {
-			size_t logical_batch_size = 0U;
-			for (const auto& request : parsed_requests) {
-				logical_batch_size = std::max(logical_batch_size, request.size());
-			}
-			std::vector<fastlens::direct_dct::LogicalBatchRequest> logical_requests;
-			logical_requests.reserve(parsed_requests.size());
-			for (size_t index = 0U; index < parsed_requests.size(); ++index) {
-				logical_requests.push_back(fastlens::direct_dct::shadow_convert_legacy_requests(
-				    parsed_requests[index],
-				    logical_batch_size,
-				    semantic_profile_id_,
-				    index + 1U,
-				    index));
-			}
-			native_delegate_->reset(std::move(logical_requests));
-			return;
-		}
-		requests_ = std::move(parsed_requests);
-		fill_pending();
-		if (!pending_.empty()) {
-			pending_.front()->release_submission();
-		}
+		pipeline_.reset(std::move(requests));
 	}
 
 	TorchDirectDctBatch next() {
-		if (closed_) {
+		const auto state = pipeline_.state();
+		if (state.lifecycle == fastlens::direct_dct::NativePipelineState::Lifecycle::kDrained || state.closed) {
 			throw py::stop_iteration();
 		}
-		if (native_delegate_) {
-			const auto state = native_delegate_->state();
-			if (state.lifecycle == fastlens::direct_dct::NativePipelineState::Lifecycle::kDrained || state.closed) {
-				throw py::stop_iteration();
-			}
-			try {
-				// Metrics keeps a native owner reference only until the producer
-				// timing event can be finalized. Release completed observations
-				// before bounded output admission waits for that lease.
-				metrics_.progress();
-				reclaim_finished_direct_dct_batches();
-				const auto wait_started = std::chrono::steady_clock::now();
-				auto batch = TorchDirectDctBatch(native_delegate_->next(), lifetime_backend_);
-				const auto ready_at = std::chrono::steady_clock::now();
-				const auto native_metrics = native_delegate_->prefetch_metrics();
-				auto telemetry = std::make_shared<TorchDirectDctPrefetchTelemetry>();
-				telemetry->producer_active_nanoseconds.store(
-				    native_metrics.producer_active_nanoseconds, std::memory_order_release);
-				telemetry->planning_nanoseconds.store(
-				    native_metrics.planning_nanoseconds, std::memory_order_release);
-				telemetry->io_staging_nanoseconds.store(
-				    native_metrics.io_staging_nanoseconds, std::memory_order_release);
-				telemetry->ordered_submission_nanoseconds.store(
-				    native_metrics.ordered_submission_nanoseconds, std::memory_order_release);
-				telemetry->submit_to_ready_nanoseconds.store(
-				    native_metrics.submit_to_ready_nanoseconds, std::memory_order_release);
-				batch.prefetch_telemetry = std::move(telemetry);
-				batch.consumer_wait_ms =
-				    std::chrono::duration<double, std::milli>(ready_at - wait_started).count();
-				batch.submit_to_ready_ms =
-				    static_cast<double>(native_metrics.submit_to_ready_nanoseconds) / 1.0e6;
-				reclaim_finished_direct_dct_batches();
-				metrics_.observe(batch);
-				return batch;
-			} catch (...) {
-				close();
-				throw;
-			}
-		}
-		if (pending_.empty()) {
-			throw py::stop_iteration();
-		}
-		auto current = pending_.front();
-		current->release_submission();
 		try {
-			auto batch = current->read();
-			last_prefetch_ = std::move(current);
-			pending_.pop_front();
-			fill_pending();
+			// Metrics keeps a native owner reference only until the producer
+			// timing event can be finalized. Release completed observations
+			// before bounded output admission waits for that lease.
+			metrics_.progress();
+			reclaim_finished_direct_dct_batches();
+			const auto wait_started   = std::chrono::steady_clock::now();
+			auto       batch          = TorchDirectDctBatch(pipeline_.next(), lifetime_backend_);
+			const auto ready_at       = std::chrono::steady_clock::now();
+			const auto native_metrics = pipeline_.prefetch_metrics();
+			auto       telemetry      = std::make_shared<TorchDirectDctPrefetchTelemetry>();
+			telemetry->producer_active_nanoseconds.store(native_metrics.producer_active_nanoseconds,
+			                                             std::memory_order_release);
+			telemetry->planning_nanoseconds.store(native_metrics.planning_nanoseconds, std::memory_order_release);
+			telemetry->io_staging_nanoseconds.store(native_metrics.io_staging_nanoseconds, std::memory_order_release);
+			telemetry->ordered_submission_nanoseconds.store(native_metrics.ordered_submission_nanoseconds,
+			                                                std::memory_order_release);
+			telemetry->submit_to_ready_nanoseconds.store(native_metrics.submit_to_ready_nanoseconds,
+			                                             std::memory_order_release);
+			batch.prefetch_telemetry = std::move(telemetry);
+			batch.consumer_wait_ms   = std::chrono::duration<double, std::milli>(ready_at - wait_started).count();
+			batch.submit_to_ready_ms = static_cast<double>(native_metrics.submit_to_ready_nanoseconds) / 1.0e6;
+			reclaim_finished_direct_dct_batches();
 			metrics_.observe(batch);
 			return batch;
 		} catch (...) {
@@ -2747,47 +2576,27 @@ public:
 	}
 
 	[[nodiscard]] bool ready() const {
-		if (native_delegate_) {
-			return native_delegate_->ready();
-		}
-		return !pending_.empty() && pending_.front()->ready();
+		return pipeline_.ready();
 	}
 
 	[[nodiscard]] bool started() const noexcept {
-		if (native_delegate_) {
-			return native_delegate_->started();
-		}
-		return !pending_.empty() && pending_.front()->started();
+		return pipeline_.started();
 	}
 
 	[[nodiscard]] py::dict prefetch_metrics() const {
-		if (native_delegate_) {
-			const auto metrics = native_delegate_->prefetch_metrics();
-			py::dict out;
-			out["producer_ms"] = static_cast<double>(metrics.producer_active_nanoseconds) / 1.0e6;
-			out["planning_ms"] = static_cast<double>(metrics.planning_nanoseconds) / 1.0e6;
-			out["io_ms"] = static_cast<double>(metrics.io_staging_nanoseconds) / 1.0e6;
-			out["ordered_submission_ms"] = static_cast<double>(metrics.ordered_submission_nanoseconds) / 1.0e6;
-			return out;
-		}
-		std::shared_ptr<TorchDirectDctPrefetch> source = last_prefetch_;
-		if (!source && !pending_.empty()) {
-			source = pending_.front();
-		}
-		py::dict out;
-		out["producer_ms"]           = source ? source->producer_active_ms() : 0.0;
-		out["planning_ms"]           = source ? source->planning_ms() : 0.0;
-		out["io_ms"]                 = source ? source->io_staging_ms() : 0.0;
-		out["ordered_submission_ms"] = source ? source->ordered_submission_ms() : 0.0;
+		const auto metrics = pipeline_.prefetch_metrics();
+		py::dict   out;
+		out["producer_ms"]           = static_cast<double>(metrics.producer_active_nanoseconds) / 1.0e6;
+		out["planning_ms"]           = static_cast<double>(metrics.planning_nanoseconds) / 1.0e6;
+		out["io_ms"]                 = static_cast<double>(metrics.io_staging_nanoseconds) / 1.0e6;
+		out["ordered_submission_ms"] = static_cast<double>(metrics.ordered_submission_nanoseconds) / 1.0e6;
 		return out;
 	}
 
+#ifdef FASTLENS_BUILD_TESTS
 	[[nodiscard]] py::dict native_state_for_test() const {
-		if (!native_delegate_) {
-			throw std::logic_error("native pipeline state is unavailable for the legacy delegate");
-		}
-		const auto state = native_delegate_->state();
-		py::dict out;
+		const auto state = pipeline_.state();
+		py::dict   out;
 		out["output_slot_capacity"]      = state.output_slot_capacity;
 		out["live_output_slots"]         = state.live_output_slots;
 		out["peak_live_output_slots"]    = state.peak_live_output_slots;
@@ -2797,12 +2606,10 @@ public:
 		out["maximum_output_slot_bytes"] = state.maximum_output_slot_bytes;
 		return out;
 	}
+#endif
 
 	[[nodiscard]] size_t prefetched_batch_count() const noexcept {
-		if (native_delegate_) {
-			return native_delegate_->prefetched_batch_count();
-		}
-		return next_request_;
+		return pipeline_.prefetched_batch_count();
 	}
 
 	[[nodiscard]] py::dict metrics() {
@@ -2813,28 +2620,26 @@ public:
 		return metrics_.completion_snapshot();
 	}
 
+#ifdef FASTLENS_BUILD_TESTS
 	[[nodiscard]] const char* lifetime_backend_for_test() const noexcept {
 		return lifetime_backend_ == TorchDirectDctLifetimeBackend::kNative ? "native" : "legacy";
 	}
 
 	[[nodiscard]] py::list segment_plans_for_test() const {
 		py::list batches;
-		if (!native_delegate_) {
-			return batches;
-		}
-		for (const auto& plan : native_delegate_->physical_plans()) {
+		for (const auto& plan : pipeline_.physical_plans()) {
 			py::dict batch;
-			batch["request_identity"] = plan.request_identity;
-			batch["batch_ordinal"] = plan.batch_ordinal;
+			batch["request_identity"]    = plan.request_identity;
+			batch["batch_ordinal"]       = plan.batch_ordinal;
 			batch["logical_image_count"] = plan.logical_image_count;
 			py::list segments;
 			for (const auto& segment : plan.segments) {
 				py::dict item;
-				item["shard_id"] = segment.shard_id;
+				item["shard_id"]              = segment.shard_id;
 				item["logical_output_offset"] = segment.logical_output_offset;
-				item["image_count"] = segment.image_count;
+				item["image_count"]           = segment.image_count;
 				item["first_global_image_id"] = segment.first_global_image_id;
-				item["last_global_image_id"] = segment.last_global_image_id;
+				item["last_global_image_id"]  = segment.last_global_image_id;
 				segments.append(std::move(item));
 			}
 			batch["segments"] = std::move(segments);
@@ -2842,59 +2647,30 @@ public:
 		}
 		return batches;
 	}
+#endif
 
 	size_t close() noexcept {
-		if (native_delegate_) {
-			const auto cancelled = native_delegate_->close();
-			requests_.clear();
-			next_request_ = 0;
-			closed_ = true;
-			return cancelled;
-		}
-		size_t cancelled = 0;
-		for (auto& pending : pending_) {
-			cancelled += pending && pending->cancel() ? 1U : 0U;
-		}
-		pending_.clear();
-		requests_.clear();
-		last_prefetch_.reset();
-		next_request_ = 0;
-		closed_       = true;
-		return cancelled;
+		return pipeline_.close();
 	}
 
 private:
-	static constexpr size_t kNativePrefetchDepth = 2U;
-
-	void fill_pending() {
-		while (pending_.size() < kNativePrefetchDepth && next_request_ < requests_.size()) {
-			pending_.push_back(prefetch_batch_from_state(
-			    state_, std::move(requests_[next_request_]), options_));
-			++next_request_;
-		}
-	}
-
-	std::shared_ptr<TorchDirectDctReaderState> state_;
-	fastlens::jpeg::JpegDctDeviceBatchOptions options_;
-	std::string semantic_profile_id_;
-	std::unique_ptr<fastlens::direct_dct::NativeLogicalBatchPipeline> native_delegate_;
-	TorchDirectDctLifetimeBackend lifetime_backend_ = TorchDirectDctLifetimeBackend::kLegacy;
-	std::vector<std::vector<fastlens::jpeg::JpegDctImageCropRequest>> requests_;
-	std::deque<std::shared_ptr<TorchDirectDctPrefetch>> pending_;
-	std::shared_ptr<TorchDirectDctPrefetch> last_prefetch_;
-	TorchDirectDctPipelineMetrics metrics_;
-	size_t next_request_ = 0;
-	bool   closed_       = true;
+	std::string                                      semantic_profile_id_;
+	fastlens::direct_dct::NativeLogicalBatchPipeline pipeline_;
+	TorchDirectDctLifetimeBackend                    lifetime_backend_ = pipeline_lifetime_backend();
+	TorchDirectDctPipelineMetrics                    metrics_;
 };
 
 } // namespace
 
 PYBIND11_MODULE(_fastlens_direct_dct, m) {
 	m.doc() = "Private FASTLENS Direct-DCT backend; applications must import fastlens.torch";
-	py::class_<TorchDirectDctLifetimeShadowHandle,
-	           std::shared_ptr<TorchDirectDctLifetimeShadowHandle>>(
-	    m, "_DirectDctLifetimeShadowHandle")
-	    .def_property_readonly("snapshot", &TorchDirectDctLifetimeShadowHandle::snapshot);
+#ifdef FASTLENS_BUILD_TESTS
+	using fastlens::direct_dct::NativeBatchLease;
+	py::class_<NativeBatchLease, std::shared_ptr<NativeBatchLease>>(m, "_NativeBatchLease")
+	    .def_property_readonly("snapshot", [](const NativeBatchLease& lease) {
+		    return lifetime_snapshot_to_dict(lease.snapshot());
+	    });
+#endif
 
 	py::class_<TorchDirectDctBatch>(m, "DirectDctBatch")
 	    .def_property_readonly("coefficients", &TorchDirectDctBatch::coefficients)
@@ -2910,12 +2686,10 @@ PYBIND11_MODULE(_fastlens_direct_dct, m) {
 	         py::arg("stream_identity"),
 	         py::arg("cuda_device"),
 	         "Register an explicit CUDA stream as an actual consumer before submitting work.")
-	    .def("_enable_lifetime_shadow_for_test",
-	         &TorchDirectDctBatch::enable_lifetime_shadow_for_test,
-	         "Enable the test lifetime observer before tensor creation.")
-	    .def("_wait_for_producer_completion_for_test",
-	         &TorchDirectDctBatch::wait_for_producer_completion_for_test,
-	         "Wait for the producer event and update the test lifetime observer.")
+#ifdef FASTLENS_BUILD_TESTS
+	    .def_readonly("_lifetime_for_test", &TorchDirectDctBatch::native_lifetime)
+	    .def("_wait_for_producer_completion_for_test", &TorchDirectDctBatch::wait_for_producer_completion_for_test)
+#endif
 	    .def_property_readonly("image_offsets_tensor", &TorchDirectDctBatch::image_offsets_tensor)
 	    .def_property_readonly("image_counts_tensor", &TorchDirectDctBatch::image_counts_tensor)
 	    .def_property_readonly("block_to_image_tensor", &TorchDirectDctBatch::block_to_image_tensor)
@@ -3010,9 +2784,11 @@ PYBIND11_MODULE(_fastlens_direct_dct, m) {
 	    .def_property_readonly("metrics", &TorchDirectDctPipeline::metrics)
 	    .def_property_readonly("_metrics_completion", &TorchDirectDctPipeline::metrics_completion)
 	    .def_property_readonly("prefetch_metrics", &TorchDirectDctPipeline::prefetch_metrics)
+#ifdef FASTLENS_BUILD_TESTS
 	    .def_property_readonly("_native_state_for_test", &TorchDirectDctPipeline::native_state_for_test)
 	    .def_property_readonly("_lifetime_backend_for_test", &TorchDirectDctPipeline::lifetime_backend_for_test)
 	    .def_property_readonly("_segment_plans", &TorchDirectDctPipeline::segment_plans_for_test)
+#endif
 	    .def("close", &TorchDirectDctPipeline::close);
 
 	py::class_<TorchDirectDctReader>(m, "DirectDctReader")
@@ -3076,14 +2852,8 @@ PYBIND11_MODULE(_fastlens_direct_dct, m) {
 	        "pipeline",
 	        [](TorchDirectDctReader& reader, const std::string& profile_id, const std::string& dct_coeffs) {
 		        const auto profile = fastlens::profiles::resolve_direct_dct_profile(profile_id);
-		        const auto* backend_override = std::getenv("FASTLENS_PHASE3_NATIVE_DELEGATE");
-		        const auto native_delegate = backend_override == nullptr || std::string_view(backend_override) != "0";
 		        return std::make_shared<TorchDirectDctPipeline>(
-		            reader.shared_state(),
-		            materialize_profile_options(profile, dct_coeffs),
-		            profile_id,
-		            native_delegate ? TorchDirectDctPipeline::Backend::kNative
-		                            : TorchDirectDctPipeline::Backend::kLegacy);
+		            reader.shared_state(), materialize_profile_options(profile, dct_coeffs), profile_id);
 	        },
 	        py::arg("profile_id"),
 	        py::arg("dct_coeffs") = "all",
@@ -3363,7 +3133,7 @@ PYBIND11_MODULE(_fastlens_direct_dct, m) {
                                                   bounded_read_max_run_bytes);
 		        options.output_batch_images = output_batch_images;
 		        return std::make_shared<TorchDirectDctPipeline>(
-		            reader.shared_state(), options, "configured", TorchDirectDctPipeline::Backend::kNativeLogical);
+		            reader.shared_state(), std::move(options));
 	        },
 	        py::arg("dct_coeffs")                = "all",
 	        py::arg("cache_capacity_mib")        = kDefaultDirectDctCacheCapacityMiB,
@@ -3558,6 +3328,7 @@ PYBIND11_MODULE(_fastlens_direct_dct, m) {
 	      "Aggregate stable Direct-DCT snapshots using the native metric descriptors.");
 	m.def("manual_reclaim", []() { return reclaim_finished_direct_dct_batches(); });
 	m.def("_lifetime_reclaim_stats_for_test", &direct_dct_lifetime_reclaim_stats);
+#ifdef FASTLENS_BUILD_TESTS
 	m.def("_device_pool_reuse_probe_for_test", [](const size_t bytes, const size_t attempts) {
 		if (bytes == 0U || attempts == 0U || attempts > 16U) {
 			throw std::invalid_argument("device-pool reuse probe requires non-zero bytes and 1..16 attempts");
@@ -3570,5 +3341,6 @@ PYBIND11_MODULE(_fastlens_direct_dct, m) {
 		}
 		return pointers;
 	}, py::arg("bytes"), py::arg("attempts"));
+#endif
 	bind_direct_dct_pls_torch(m);
 }

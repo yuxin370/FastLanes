@@ -145,6 +145,11 @@ class ConvertedStoreTests(unittest.TestCase):
                         check_batch(batch, expected)
             with DirectDctPipeline(output / "manifest.bin", profile=VALIDATION, native_module=native) as pipeline:
                 schedule = [[2, 0], [1]]  # The first batch crosses the 2-image shard boundary.
+                # Stop with the second batch pending, then restart the same reader.
+                check_batch(next(pipeline.start(schedule)), schedule[0])
+                pipeline.close()
+                with self.assertRaises(StopIteration):
+                    next(pipeline)
                 for expected, batch in zip(schedule, pipeline.start(schedule), strict=True):
                     check_batch(batch, expected)
             torch.cuda.synchronize()
