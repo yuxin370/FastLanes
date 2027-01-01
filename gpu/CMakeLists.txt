@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    project(FastLanesGPU VERSION 0.1.7 LANGUAGES CXX CUDA)
+    project(FastLanesGPU VERSION 0.1.8 LANGUAGES CXX CUDA)
     include(GNUInstallDirs)
     set(CMAKE_CXX_STANDARD 20)
     set(FLS_ENABLE_INSTALL ON)
