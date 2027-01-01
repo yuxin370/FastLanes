@@ -22,6 +22,10 @@
 
 namespace fastlanes::gpu::format {
 
+namespace detail {
+struct BatchLayout;
+}
+
 struct SparseReaderInitializationStats {
 	double descriptor_open_ms                        = 0.0;
 	double zero_copy_schema_plan_build_ms            = 0.0;
@@ -275,6 +279,28 @@ public:
 	std::vector<Rowgroup> read_table();
 
 private:
+	void                          read_selected_columns(size_t                                               rowgroup_idx,
+	                                                    const std::vector<uint8_t>&                          selected_columns,
+	                                                    std::byte*                                           backing_data,
+	                                                    size_t                                               backing_capacity,
+	                                                    ZeroCopyReadTiming*                                  timing,
+	                                                    std::vector<std::shared_ptr<const EncodedRowgroup>>* direct);
+	ZeroCopyRowgroup              make_zero_copy_view(size_t                                      rowgroup_idx,
+	                                                  std::shared_ptr<void>                       backing_owner,
+	                                                  std::byte*                                  backing_data,
+	                                                  size_t                                      backing_capacity,
+	                                                  bool                                        backing_is_pinned,
+	                                                  ZeroCopyReadTiming*                         timing,
+	                                                  std::shared_ptr<const EncodedRowgroup>      direct,
+	                                                  std::shared_ptr<const SelectedSegmentViews> selected_segments = {},
+	                                                  size_t                                      selected_n_vecs = 0);
+	std::vector<ZeroCopyRowgroup> make_batch_views(const detail::BatchLayout&       batch,
+	                                               const std::shared_ptr<void>&     owner,
+	                                               std::byte*                       data,
+	                                               bool                             pinned,
+	                                               std::vector<ZeroCopyReadTiming>* timings,
+	                                               size_t                           workers,
+	                                               const std::vector<uint8_t>&      selected_columns = {});
 	ZeroCopyRowgroup   read_rowgroup_zero_copy_compiled_impl(const SparseVectorReadPlan&     plan,
 	                                                         ZeroCopyReadTiming*             timing,
 	                                                         std::shared_ptr<fastlanes::Buf> preloaded);

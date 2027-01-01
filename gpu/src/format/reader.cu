@@ -3255,6 +3255,15 @@ void FlsReader::read_rowgroup_bytes_selected_columns_into(const size_t          
                                                           std::byte* const            backing_data,
                                                           const size_t                backing_capacity,
                                                           ZeroCopyReadTiming*         timing) {
+	read_selected_columns(rowgroup_idx, selected_columns, backing_data, backing_capacity, timing, nullptr);
+}
+
+void FlsReader::read_selected_columns(const size_t                                         rowgroup_idx,
+                                      const std::vector<uint8_t>&                          selected_columns,
+                                      std::byte* const                                     backing_data,
+                                      const size_t                                         backing_capacity,
+                                      ZeroCopyReadTiming*                                  timing,
+                                      std::vector<std::shared_ptr<const EncodedRowgroup>>* direct) {
 	if (selected_columns.empty()) {
 		throw std::invalid_argument("selected-column read requires at least one column");
 	}
@@ -3358,8 +3367,8 @@ void FlsReader::read_rowgroup_bytes_selected_columns_into(const size_t          
 	if (rowgroup_idx > std::numeric_limits<uint32_t>::max()) {
 		throw std::out_of_range("Encoded vector source selected rowgroup exceeds uint32 range");
 	}
-	const auto plan =
-	    compile_vector_read_plan(*m_vector_source, {static_cast<uint32_t>(rowgroup_idx)}, selected_columns);
+	const auto plan = compile_vector_read_plan(
+	    *m_vector_source, {static_cast<uint32_t>(rowgroup_idx)}, selected_columns, {}, nullptr, direct);
 	if (record.payload_size != 0U) {
 		std::memset(backing_data, 0, record.payload_size);
 	}
@@ -3388,9 +3397,28 @@ FlsReader::make_zero_copy_rowgroup_from_backing(const size_t                    
                                                 ZeroCopyReadTiming*                         timing,
                                                 std::shared_ptr<const SelectedSegmentViews> selected_segments,
                                                 size_t                                      selected_n_vecs) {
+	return make_zero_copy_view(rowgroup_idx,
+	                           std::move(backing_owner),
+	                           backing_data,
+	                           backing_capacity,
+	                           backing_is_pinned,
+	                           timing,
+	                           {},
+	                           std::move(selected_segments),
+	                           selected_n_vecs);
+}
+
+ZeroCopyRowgroup FlsReader::make_zero_copy_view(const size_t                                rowgroup_idx,
+                                                std::shared_ptr<void>                       backing_owner,
+                                                std::byte* const                            backing_data,
+                                                const size_t                                backing_capacity,
+                                                const bool                                  backing_is_pinned,
+                                                ZeroCopyReadTiming*                         timing,
+                                                std::shared_ptr<const EncodedRowgroup>      direct,
+                                                std::shared_ptr<const SelectedSegmentViews> selected_segments,
+                                                size_t                                      selected_n_vecs) {
 	const auto                             setup_start = std::chrono::steady_clock::now();
 	OwnedRowgroupDescriptor                owned_rowgroup;
-	std::shared_ptr<const EncodedRowgroup> direct;
 	bool                                   direct_matches_schema_plan = false;
 	const fastlanes::RowgroupDescriptor*   rg                         = nullptr;
 	if (m_vector_source != nullptr) {
@@ -3398,7 +3426,9 @@ FlsReader::make_zero_copy_rowgroup_from_backing(const size_t                    
 			throw std::out_of_range("rowgroup_idx out of range");
 		}
 		if (m_vector_source->supports_direct_rowgroup_geometry()) {
-			direct = std::make_shared<EncodedRowgroup>(m_vector_source->decode_direct_rowgroup(rowgroup_idx));
+			if (!direct) {
+				direct = std::make_shared<EncodedRowgroup>(m_vector_source->decode_direct_rowgroup(rowgroup_idx));
+			}
 			direct_matches_schema_plan = m_zero_copy_schema_plan != nullptr && m_zero_copy_schema_plan->enabled &&
 			                             direct_rowgroup_matches_plan(*direct, m_zero_copy_schema_plan->columns);
 		}
@@ -3617,9 +3647,15 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_selected_columns_into(const 
                                                                           const size_t                backing_capacity,
                                                                           const bool                  backing_is_pinned,
                                                                           ZeroCopyReadTiming*         timing) {
-	read_rowgroup_bytes_selected_columns_into(rowgroup_idx, selected_columns, backing_data, backing_capacity, timing);
-	auto rowgroup = make_zero_copy_rowgroup_from_backing(
-	    rowgroup_idx, std::move(backing_owner), backing_data, backing_capacity, backing_is_pinned, timing);
+	std::vector<std::shared_ptr<const EncodedRowgroup>> direct;
+	read_selected_columns(rowgroup_idx, selected_columns, backing_data, backing_capacity, timing, &direct);
+	auto rowgroup                        = make_zero_copy_view(rowgroup_idx,
+                                        std::move(backing_owner),
+                                        backing_data,
+                                        backing_capacity,
+                                        backing_is_pinned,
+                                        timing,
+                                        direct.empty() ? nullptr : std::move(direct.front()));
 	rowgroup.materialized_column_indices = selected_columns;
 	return rowgroup;
 }
@@ -3674,7 +3710,7 @@ ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_selected_columns(const size_
 	                                                     timing);
 }
 
-namespace {
+namespace detail {
 
 // Entries stay in caller order even when the I/O is sorted by file offset.
 struct BatchLayout {
@@ -3684,15 +3720,16 @@ struct BatchLayout {
 		size_t              backing_offset;
 	};
 	std::vector<Entry>  entries;
+	std::vector<std::shared_ptr<const EncodedRowgroup>> direct;
 	std::vector<size_t> output_index_by_rowgroup;
 	size_t              required_capacity = 0;
 };
 
-BatchLayout layout_batch(const EncodedVectorSource&   source,
-                         const std::vector<size_t>&   rowgroups,
-                         const std::shared_ptr<void>& owner,
-                         std::byte*                   data,
-                         size_t                       capacity) {
+static BatchLayout layout_batch(const EncodedVectorSource&   source,
+                                const std::vector<size_t>&   rowgroups,
+                                const std::shared_ptr<void>& owner,
+                                std::byte*                   data,
+                                size_t                       capacity) {
 	BatchLayout batch;
 	batch.entries.reserve(rowgroups.size());
 	batch.output_index_by_rowgroup.assign(source.rowgroup_count(), std::numeric_limits<size_t>::max());
@@ -3712,22 +3749,28 @@ BatchLayout layout_batch(const EncodedVectorSource&   source,
 	return batch;
 }
 
-std::vector<ZeroCopyRowgroup> make_batch_views(FlsReader&                       reader,
-                                               const BatchLayout&               batch,
-                                               const std::shared_ptr<void>&     owner,
-                                               std::byte*                       data,
-                                               bool                             pinned,
-                                               std::vector<ZeroCopyReadTiming>* timings,
-                                               size_t                           workers,
-                                               const std::vector<uint8_t>&      selected_columns = {}) {
+} // namespace detail
+
+std::vector<ZeroCopyRowgroup> FlsReader::make_batch_views(const detail::BatchLayout&       batch,
+                                                          const std::shared_ptr<void>&     owner,
+                                                          std::byte*                       data,
+                                                          bool                             pinned,
+                                                          std::vector<ZeroCopyReadTiming>* timings,
+                                                          size_t                           workers,
+                                                          const std::vector<uint8_t>&      selected_columns) {
 	std::vector<ZeroCopyRowgroup> rowgroups(batch.entries.size());
 	parallel_for_views(batch.entries.size(), workers, [&](const size_t i) {
 		const auto& entry  = batch.entries[i];
 		auto* const timing = timings ? &timings->at(i) : nullptr;
 		auto* const bytes  = entry.record.payload_size ? data + entry.backing_offset : nullptr;
 		auto&       group  = rowgroups[i];
-		group              = reader.make_zero_copy_rowgroup_from_backing(
-            entry.rowgroup_index, owner, bytes, entry.record.payload_size, pinned, timing);
+		group              = make_zero_copy_view(entry.rowgroup_index,
+                                    owner,
+                                    bytes,
+                                    entry.record.payload_size,
+                                    pinned,
+                                    timing,
+                                    batch.direct.empty() ? nullptr : batch.direct[i]);
 		if (pinned && batch.required_capacity) {
 			group.transfer_backing_span = fastlanes::span<std::byte> {data, batch.required_capacity};
 		}
@@ -3737,8 +3780,6 @@ std::vector<ZeroCopyRowgroup> make_batch_views(FlsReader&                       
 	});
 	return rowgroups;
 }
-
-} // namespace
 
 std::vector<ZeroCopyRowgroup>
 FlsReader::read_vector_rowgroups_zero_copy_scatter(const std::vector<size_t>&             rowgroup_indices,
@@ -3778,7 +3819,8 @@ FlsReader::read_vector_rowgroups_zero_copy_scatter_into(const std::vector<size_t
 		return {};
 	}
 
-	const auto  batch = layout_batch(*m_vector_source, rowgroup_indices, backing_owner, backing_data, backing_capacity);
+	const auto batch =
+	    detail::layout_batch(*m_vector_source, rowgroup_indices, backing_owner, backing_data, backing_capacity);
 	const auto& entries   = batch.entries;
 	const auto  file_size = m_file->Size();
 	std::vector<size_t> read_order;
@@ -3871,7 +3913,7 @@ FlsReader::read_vector_rowgroups_zero_copy_scatter_into(const std::vector<size_t
 		}
 	});
 
-	return make_batch_views(*this, batch, backing_owner, backing_data, backing_is_pinned, timings, view_workers);
+	return make_batch_views(batch, backing_owner, backing_data, backing_is_pinned, timings, view_workers);
 }
 
 std::vector<ZeroCopyRowgroup>
@@ -3926,10 +3968,19 @@ FlsReader::read_vector_rowgroups_zero_copy_selected_columns_into(const std::vect
 		}
 		plan_rowgroups.push_back(static_cast<uint32_t>(index));
 	}
-	const auto batch = layout_batch(*m_vector_source, rowgroup_indices, backing_owner, backing_data, backing_capacity);
+	auto batch =
+	    detail::layout_batch(*m_vector_source, rowgroup_indices, backing_owner, backing_data, backing_capacity);
 	std::vector<uint64_t> logical_bytes;
-	const auto            plan = compile_vector_read_plan(
-        *m_vector_source, plan_rowgroups, selected_columns, {}, timings ? &logical_bytes : nullptr);
+	std::vector<std::shared_ptr<const EncodedRowgroup>> direct;
+	const auto                                          plan = compile_vector_read_plan(
+        *m_vector_source, plan_rowgroups, selected_columns, {}, timings ? &logical_bytes : nullptr, &direct);
+	if (!direct.empty()) {
+		// The plan sorts rowgroup IDs. Views must stay in caller order.
+		batch.direct.resize(direct.size());
+		for (size_t i = 0; i < direct.size(); ++i) {
+			batch.direct[batch.output_index_by_rowgroup[plan.rowgroups()[i]]] = std::move(direct[i]);
+		}
+	}
 	if (batch.required_capacity) {
 		std::memset(backing_data, 0, batch.required_capacity);
 	}
@@ -3959,7 +4010,7 @@ FlsReader::read_vector_rowgroups_zero_copy_selected_columns_into(const std::vect
 		}
 	}
 	return make_batch_views(
-	    *this, batch, backing_owner, backing_data, backing_is_pinned, timings, view_workers, selected_columns);
+	    batch, backing_owner, backing_data, backing_is_pinned, timings, view_workers, selected_columns);
 }
 
 ZeroCopyRowgroup FlsReader::read_rowgroup_zero_copy_selected_vectors_packed(

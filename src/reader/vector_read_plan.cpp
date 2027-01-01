@@ -124,6 +124,16 @@ VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&   descriptor,
                                         const vector<uint8_t>&       selected_columns,
                                         const VectorReadPlanOptions& options,
                                         vector<uint64_t>*            logical_bytes_by_rowgroup) {
+	return compile_vector_read_plan(
+	    descriptor, selected_rowgroups, selected_columns, options, logical_bytes_by_rowgroup, nullptr);
+}
+
+VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&         descriptor,
+                                        const vector<uint32_t>&            selected_rowgroups,
+                                        const vector<uint8_t>&             selected_columns,
+                                        const VectorReadPlanOptions&       options,
+                                        vector<uint64_t>*                  logical_bytes_by_rowgroup,
+                                        vector<sp<const EncodedRowgroup>>* direct_rowgroups) {
 	if (options.page_size == 0U || (options.page_size & (options.page_size - 1U)) != 0U) {
 		throw std::invalid_argument("Encoded vector source read-plan page size must be a non-zero power of two");
 	}
@@ -166,6 +176,13 @@ VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&   descriptor,
 		logical_bytes_by_rowgroup->clear();
 		logical_bytes_by_rowgroup->reserve(plan.m_rowgroups.size());
 	}
+	const bool direct = descriptor.supports_direct_rowgroup_geometry();
+	if (direct_rowgroups) {
+		direct_rowgroups->clear();
+		if (direct) {
+			direct_rowgroups->reserve(plan.m_rowgroups.size());
+		}
+	}
 	PageIntervals pages;
 	pages.reserve(plan.m_rowgroups.size());
 	vector<uint8_t>         physical_columns(descriptor.column_count());
@@ -183,8 +200,12 @@ VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&   descriptor,
 				add_column_dependencies(rowgroup, column, physical_columns, visiting);
 			}
 		};
-		if (descriptor.supports_direct_rowgroup_geometry()) {
-			resolve(descriptor.decode_direct_rowgroup(rowgroup_index));
+		if (direct) {
+			auto geometry = descriptor.decode_direct_rowgroup(rowgroup_index);
+			resolve(geometry);
+			if (direct_rowgroups) {
+				direct_rowgroups->push_back(make_shared<EncodedRowgroup>(std::move(geometry)));
+			}
 		} else {
 			resolve(*descriptor.unpack_rowgroup(rowgroup_index));
 		}

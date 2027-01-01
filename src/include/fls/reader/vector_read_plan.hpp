@@ -63,7 +63,8 @@ private:
 	                                                       const vector<uint32_t>&,
 	                                                       const vector<uint8_t>&,
 	                                                       const VectorReadPlanOptions&,
-	                                                       vector<uint64_t>*);
+	                                                       vector<uint64_t>*,
+	                                                       vector<sp<const EncodedRowgroup>>*);
 	vector<VectorReadRange>       m_ranges;
 	vector<uint32_t>              m_rowgroups;
 	vector<uint8_t>               m_requested_columns;
@@ -81,6 +82,15 @@ FLS_API VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&   des
                                                 const vector<uint8_t>&       selected_columns,
                                                 const VectorReadPlanOptions& options,
                                                 vector<uint64_t>*            logical_bytes_by_rowgroup);
+
+// For zero-copy readers, retain direct geometry in plan.rowgroups() order.
+// The source owns the borrowed schemas and must outlive the decoded rowgroups.
+FLS_API VectorReadPlan compile_vector_read_plan(const EncodedVectorSource&         descriptor,
+                                                const vector<uint32_t>&            selected_rowgroups,
+                                                const vector<uint8_t>&             selected_columns,
+                                                const VectorReadPlanOptions&       options,
+                                                vector<uint64_t>*                  logical_bytes_by_rowgroup,
+                                                vector<sp<const EncodedRowgroup>>* direct_rowgroups);
 
 } // namespace fastlanes
 
