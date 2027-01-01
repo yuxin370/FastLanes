@@ -13,6 +13,7 @@
 #include <limits>
 #include <mutex>
 #include <span>
+#include <utility>
 #if !defined(_WIN32)
 #include <cerrno>
 #endif
@@ -24,7 +25,6 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
-#include <utility>
 #endif
 #include <cstddef>
 #include <cstdint> // for int64_t
@@ -500,7 +500,7 @@ void File::ReadRangeUnchecked(void* dst, const n_t offset, const n_t size) {
 #endif
 }
 
-void File::ReadRangesUnchecked(const std::span<const FileRangeReadTarget> targets) {
+bool File::ReadRangesUnchecked(const std::span<const FileRangeReadTarget> targets) {
 #if defined(__linux__)
 	if (std::any_of(targets.begin(), targets.end(), [](const auto& target) { return target.size != 0; })) {
 		open_read_handle();
@@ -515,7 +515,7 @@ void File::ReadRangesUnchecked(const std::span<const FileRangeReadTarget> target
 				m_io_uring.reset();
 				throw;
 			}
-			return;
+			return true;
 		}
 	}
 #endif
@@ -536,6 +536,7 @@ void File::ReadRangesUnchecked(const std::span<const FileRangeReadTarget> target
 		}
 		ReadScatterUnchecked(target.scatter, target.offset);
 	}
+	return false;
 }
 
 n_t File::ReadScatterUnchecked(const std::span<const FileScatterReadTarget> targets, const n_t offset) {
@@ -631,9 +632,6 @@ n_t File::ReadScatterUnchecked(const std::span<const FileScatterReadTarget> targ
 }
 
 n_t File::Size() const {
-	if (!exists(m_path)) {
-		throw std::runtime_error("File does not exist");
-	}
 	return static_cast<n_t>(fs::file_size(m_path));
 }
 

@@ -183,8 +183,8 @@ TEST(ReadSourceTest, EmptyBatchesDoNotOpenTheFile) {
 	File                                     file(temp.dir / "missing.bin");
 	std::array<FileScatterReadTarget, 1>     scatter {{{nullptr, 0}}};
 	const std::array<FileRangeReadTarget, 2> targets {{{nullptr, 7, 0}, {nullptr, 13, 0, scatter}}};
-	EXPECT_NO_THROW(file.ReadRangesUnchecked({}));
-	EXPECT_NO_THROW(file.ReadRangesUnchecked(targets));
+	EXPECT_FALSE(file.ReadRangesUnchecked({}));
+	EXPECT_FALSE(file.ReadRangesUnchecked(targets));
 	scatter.front().size = 1;
 	EXPECT_THROW(file.ReadRangesUnchecked(targets), std::invalid_argument);
 	const std::array<FileRangeReadTarget, 1> overflow {{{nullptr, std::numeric_limits<n_t>::max(), 0}}};
@@ -225,7 +225,7 @@ TEST(ReadSourceTest, BatchedRangesReuseBuffersAndHandleScatterLimits) {
 	scatter.push_back({nullptr, 0});
 	targets.push_back({nullptr, 13, scattered.size(), scatter});
 	targets.push_back({nullptr, 0, 0});
-	EXPECT_NO_THROW(file.ReadRangesUnchecked({}));
+	EXPECT_FALSE(file.ReadRangesUnchecked({}));
 	for (int iteration = 0; iteration < 2; ++iteration) {
 		result.fill(0);
 		file.ReadRangesUnchecked(targets);
