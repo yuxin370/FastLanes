@@ -4,14 +4,15 @@
 // src/expression/decoding_operator.cpp
 // ────────────────────────────────────────────────────────
 #include "fls/expression/decoding_operator.hpp"
+#include "fls/cfg/cfg.hpp"
 #include "fls/common/alias.hpp"
 #include "fls/common/assert.hpp"
 #include "fls/expression/data_type.hpp"
 #include "fls/expression/interpreter.hpp"
 #include "fls/expression/physical_expression.hpp"
 #include "fls/reader/column_view.hpp"
+#include "fls/table/rowgroup.hpp"
 #include "fls/unffor.hpp"
-#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
@@ -131,12 +132,18 @@ void dec_fls_str_uncompressed_opr::PointTo(n_t vec_idx) {
 	length_segment.PointTo(vec_idx);
 }
 
-std::byte* dec_fls_str_uncompressed_opr::Data() const {
-	return byte_arr_segment.data;
-}
+void dec_fls_str_uncompressed_opr::Decode(byte_arr_t& bytes, length_arr_t& lengths) const {
+	// Packed strings can leave the length vector unaligned for len_t.
+	const auto length_offset = lengths.size();
+	lengths.resize(length_offset + CFG::VEC_SZ);
+	std::memcpy(lengths.data() + length_offset, length_segment.data, FlsStrColumnView::GetSizeOfOneVector());
 
-len_t* dec_fls_str_uncompressed_opr::Length() const {
-	return reinterpret_cast<len_t*>(length_segment.data);
+	const auto byte_count = byte_arr_segment.Size();
+	if (byte_count != 0) {
+		const auto byte_offset = bytes.size();
+		bytes.resize(byte_offset + byte_count);
+		std::memcpy(bytes.data() + byte_offset, byte_arr_segment.data, byte_count);
+	}
 }
 
 /*--------------------------------------------------------------------------------------------------------------------*\
