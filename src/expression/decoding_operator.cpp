@@ -11,6 +11,7 @@
 #include "fls/expression/interpreter.hpp"
 #include "fls/expression/physical_expression.hpp"
 #include "fls/reader/column_view.hpp"
+#include "fls/std/span.hpp"
 #include "fls/table/rowgroup.hpp"
 #include "fls/unffor.hpp"
 #include <cstdint>
@@ -76,8 +77,9 @@ void dec_uncompressed_opr<PT>::PointTo(const n_t vec_n) {
 }
 
 template <typename PT>
-PT* dec_uncompressed_opr<PT>::Data() {
-	return reinterpret_cast<PT*>(data_segment.data);
+void dec_uncompressed_opr<PT>::Decode(span<PT, CFG::VEC_SZ> output) const {
+	// Packed entry points can leave the following vector unaligned for PT.
+	std::memcpy(output.data(), data_segment.data, output.size_bytes());
 }
 
 template struct dec_uncompressed_opr<i64_pt>;
@@ -90,7 +92,6 @@ template struct dec_uncompressed_opr<u16_pt>;
 template struct dec_uncompressed_opr<u08_pt>;
 template struct dec_uncompressed_opr<dbl_pt>;
 template struct dec_uncompressed_opr<flt_pt>;
-template struct dec_uncompressed_opr<str_pt>;
 
 /*--------------------------------------------------------------------------------------------------------------------*\
  * dec_constant_opr

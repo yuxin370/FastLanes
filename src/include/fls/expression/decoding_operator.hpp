@@ -6,7 +6,9 @@
 #ifndef FLS_EXPRESSION_DECODING_OPERATOR_HPP
 #define FLS_EXPRESSION_DECODING_OPERATOR_HPP
 
+#include "fls/cfg/cfg.hpp"
 #include "fls/reader/segment.hpp"
+#include "fls/std/span.hpp"
 #include "fls/table/chunk.hpp"
 #include "fls/table/rowgroup.hpp"
 
@@ -43,9 +45,9 @@ public:
 
 public:
 	void PointTo(n_t vec_n);
-	PT*  Data();
+	void Decode(span<PT, CFG::VEC_SZ> output) const;
 
-public:
+private:
 	SegmentView data_segment;
 };
 

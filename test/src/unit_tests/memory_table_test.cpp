@@ -8,6 +8,7 @@
 #include "fls/reader/table_reader.hpp"
 #include "fls/table/memory_table.hpp"
 #include "fls/table/rowgroup.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <chrono>
@@ -462,6 +463,28 @@ TEST(MemoryTable, DictionaryBeyondInitialSegmentCapacityRoundTrips) {
 	                         fastlanes::OperatorToken::EXP_FSST12_DICT_STR_FFOR_U08}) {
 		check_string_roundtrip(values, {values.size()}, {token});
 	}
+}
+
+TEST(MemoryTable, UncompressedIntegersAcrossVectorBoundary) {
+	std::vector<int32_t> values(fastlanes::CFG::VEC_SZ + 1, -1);
+	values.front() = std::numeric_limits<int32_t>::min();
+	values.back()  = std::numeric_limits<int32_t>::max();
+	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span<const int32_t>(values)}}};
+	const auto                                   file =
+	    std::filesystem::temp_directory_path() /
+	    ("fls-int-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".fls");
+	fastlanes::Connection writer, reader;
+	writer.force_schema({fastlanes::OperatorToken::EXP_UNCOMPRESSED_I32})
+	    .read_memory(columns)
+	    .inline_footer()
+	    .to_fls(file);
+	auto table = reader.read_fls(file)->materialize();
+	std::filesystem::remove(file);
+	const auto& group = table->GetRowgroup(0);
+	const auto& data  = std::get<fastlanes::up<fastlanes::col_i32>>(group.internal_rowgroup.front())->data;
+	ASSERT_EQ(group.n_tup, values.size());
+	ASSERT_GE(data.size(), values.size());
+	EXPECT_TRUE(std::equal(values.begin(), values.end(), data.begin()));
 }
 
 TEST(MemoryTable, UncompressedStringsAcrossVectorBoundary) {
