@@ -9,6 +9,7 @@
 #include "fls/common/common.hpp"
 #include "fls/std/filesystem.hpp"
 #include "fls/std/string.hpp"
+#include <cstdio>
 
 namespace fastlanes {
 /*--------------------------------------------------------------------------------------------------------------------*/
@@ -44,8 +45,12 @@ public:
 	static void append(const path& file_path, const string& dump);
 
 private:
+	friend class Encoder;
+	friend class FlatBuffers;
+	void open_output(const char* mode);
+
 	path              m_path;
-	up<std::ofstream> m_of_stream;
+	std::FILE*        m_output = nullptr;
 	up<std::ifstream> m_if_stream;
 };
 } // namespace fastlanes

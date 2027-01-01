@@ -6,6 +6,7 @@
 #include "fls/connection.hpp"
 #include "fls/cor/lyt/buf.hpp"
 #include "fls/encoder/encoder.hpp"
+#include "fls/reader/table_reader.hpp"
 #include "fls/table/rowgroup.hpp"
 #include <array>
 #include <chrono>
@@ -168,6 +169,36 @@ TEST(ParallelEncoder, EmptyAndSingleGroupMatchSerialWithExcessWorkers) {
 	}
 }
 
+TEST(ParallelEncoder, ExplicitPlanningAndRepeatedWritesMatchImplicitPlanning) {
+	TemporaryDirectory    temp("parallel_replan");
+	CsvInput              input(temp.path, 3 * fastlanes::CFG::VEC_SZ);
+	fastlanes::Connection writer(csv_config(true));
+	const auto            first  = temp.path / "first.fls";
+	const auto            second = temp.path / "second.fls";
+	const auto            serial = temp.path / "serial.fls";
+	writer.read_csv(input.directory).spell().to_fls(first, 2).to_fls(second, 2);
+	write_csv(input, serial, 1U, true);
+	EXPECT_EQ(read_bytes(first), read_bytes(serial));
+	EXPECT_EQ(read_bytes(second), read_bytes(serial));
+}
+
+TEST(ParallelEncoder, ReusedSlotsPreserveOrderAfterPayloadGrowth) {
+	TemporaryDirectory temp("parallel_growth");
+	auto               config     = csv_config(true);
+	config.n_vector_per_rowgroup = 32;
+	CsvInput input(temp.path, 5 * config.n_vector_per_rowgroup * fastlanes::CFG::VEC_SZ);
+
+	fastlanes::Connection writer(config);
+	const auto            serial   = temp.path / "serial.fls";
+	const auto            parallel = temp.path / "parallel.fls";
+	writer.read_csv(input.directory).force_schema({fastlanes::OperatorToken::EXP_UNCOMPRESSED_I32});
+	writer.to_fls(serial, 1).to_fls(parallel, 2);
+	EXPECT_EQ(read_bytes(serial), read_bytes(parallel));
+	fastlanes::Connection reader;
+	const auto            decoded = reader.read_fls(parallel)->materialize();
+	EXPECT_TRUE((writer.get_table() == *decoded).is_equal);
+}
+
 TEST(ParallelEncoder, FullBorrowedPayloadBufferRejectsAppendWithoutChangingContents) {
 	std::array<uint8_t, 1> storage {};
 	fastlanes::Buf         payload(storage.size());
@@ -207,5 +238,32 @@ TEST(ParallelEncoder, ReportsBufferedOutputErrors) {
 	EXPECT_THROW(fastlanes::Encoder::encode(writer, "/dev/full", 2), std::runtime_error);
 }
 #endif
+
+TEST(ParallelEncoder, FailedWriteRemovesOnlyNewOutputsAndAllowsRetry) {
+	TemporaryDirectory temp("parallel_retry");
+	CsvInput           input(temp.path, 2 * fastlanes::CFG::VEC_SZ);
+	const auto         output     = temp.path / "data.fls";
+	const auto         json       = temp.path / "data.fls.json";
+	const auto         descriptor = temp.path / "table_descriptor.fbb";
+	std::ofstream(descriptor) << "keep";
+	fastlanes::Connection writer(csv_config(false)), reader;
+	writer.enable_verbose().read_csv(input.directory);
+	EXPECT_THROW(writer.to_fls(output, 2), std::runtime_error);
+	EXPECT_FALSE(std::filesystem::exists(output));
+	EXPECT_FALSE(std::filesystem::exists(json));
+	EXPECT_EQ(read_bytes(descriptor), (std::vector<uint8_t> {'k', 'e', 'e', 'p'}));
+	std::filesystem::remove(descriptor);
+	std::ofstream(json) << "keep";
+	EXPECT_THROW(writer.to_fls(output, 2), std::runtime_error);
+	EXPECT_FALSE(std::filesystem::exists(output));
+	EXPECT_FALSE(std::filesystem::exists(descriptor));
+	EXPECT_EQ(read_bytes(json), (std::vector<uint8_t> {'k', 'e', 'e', 'p'}));
+	std::filesystem::remove(json);
+	writer.to_fls(output, 2);
+	const auto bytes = read_bytes(output);
+	EXPECT_THROW(writer.to_fls(output, 2), std::runtime_error);
+	EXPECT_EQ(read_bytes(output), bytes);
+	EXPECT_TRUE((writer.get_table() == *reader.read_fls(output)->materialize()).is_equal);
+}
 
 } // namespace
