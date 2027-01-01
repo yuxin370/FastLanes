@@ -63,6 +63,8 @@ the default branch.
 
 ## Documentation
 
+See the [SDK coding conventions](convention.md#sdk-contributions) for CPU and GPU contributions.
+
 * [Typing System](docs/typing_system.md)
 * [File Format Specification (PDF)](docs/specification.pdf)
 

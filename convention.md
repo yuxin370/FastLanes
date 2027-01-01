@@ -1,5 +1,29 @@
 # Conventions
 
+## SDK contributions
+
+Use the repository `.clang-format` on edited C++ and CUDA lines. Keep public
+names and file-format fields stable when updating implementation style.
+
+* **CPU core** follows the conventions below. Use the existing FastLanes aliases
+  and `m_` for private members. Keep helpers used only by the implementation
+  under `src/`, outside the installed headers.
+* **GPU SDK** follows `gpu/include/fls/gpu/reader.hpp` and
+  `gpu/include/fls/gpu/decode.hpp`. Use `fastlanes::gpu`, standard library
+  types, trailing underscores for private members and plain structs for
+  request, view and statistics records. Classes own streams and buffers.
+* **SDK boundary** keeps storage and decode in FastLanes. Image geometry,
+  model profiles and PyTorch adapters belong in FastLens. Reuse the exported
+  `FLS::core` and `FLS::gpu` targets and their allocation pools.
+
+For a decode change, compare the same encoded row groups and selected columns
+on the same device. Check the decoded values before timing, wait for the
+consumer at the measurement boundary and report throughput and peak memory.
+For a writer change, hold the data, row group size and worker count fixed and
+verify the decoded table.
+
+## CPU core
+
 * header file:
     ```
         #ifndef FLS_HEADER_HPP
