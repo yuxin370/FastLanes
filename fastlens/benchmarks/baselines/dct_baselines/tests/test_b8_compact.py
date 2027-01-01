@@ -63,7 +63,8 @@ class B8CompactTests(TemporaryTest):
         source = json.loads(source_path.read_text())
         contract = fit(source_path, self.root/"d3.json", diagonals=3, upstream=UPSTREAM, pool_size=4, workers=2)
         self.assertEqual(contract["input_shape"], [3, 84, 84])
-        self.assertEqual(make_contract(source_path, 15, UPSTREAM)["input_shape"], [3, 224, 224])
+        d15 = make_contract(source_path, 15, UPSTREAM)
+        self.assertEqual(d15["input_shape"], [3, 224, 224])
         for method in ("ic_matched_shared", "ic_matched_batched", "fs_matched_b8"):
             build_store(source_images(source), self.root/method, method, source_artifact=artifact(source_path), group_size=4)
 
@@ -76,17 +77,20 @@ class B8CompactTests(TemporaryTest):
                 for v in range(8):
                     if u+v >= 3:
                         value[..., u, v] = 0
-        full = make_contract(source_path, 15, UPSTREAM)["profile"]
-        raw = Materializer(full)(q, image.tables, dict(crop_box=[32, 32, 448, 448], flip=False))[0]
+        raw = Materializer(d15["profile"])(q, image.tables, dict(crop_box=[32, 32, 448, 448], flip=False))[0]
         oracle = np.zeros((3, 84, 84), dtype=np.float32)
         for component in range(3):
             for u in range(3):
                 for v in range(3):
                     if u+v < 3:
                         oracle[component, u::3, v::3] = raw[component*64+u*8+v].numpy()
-        with B8CompactDataset(contract, "cpu_dct", batch_size=2, workers=2, normalize=False) as data:
-            values, _, _ = data.read([0])
-            np.testing.assert_array_equal(values[0].numpy(), oracle)
+        for profile in (contract, d15):
+            with B8CompactDataset(profile, "cpu_dct", batch_size=2, workers=4, normalize=False) as data:
+                first, _, _ = data.read(range(8))
+                repeated, _, _ = data.read(range(8))
+                torch.testing.assert_close(first, repeated, rtol=0, atol=0)
+                if profile is contract:
+                    np.testing.assert_array_equal(first[0].numpy(), oracle)
         reference = None
         final_states = []
         for name, backend in ((None, "cpu_dct"), ("ic_matched_shared", "ic"), ("ic_matched_batched", "ic"), ("fs_matched_b8", "fs")):

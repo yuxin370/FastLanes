@@ -86,6 +86,9 @@ class B8CompactDataset:
             self.producer.reader.verify_reads = False
         self.cpu = Replay(self.producer.reader, self.profile, config, records=self.producer.records,
                           executor=self.executor) if backend != 'fastlens' else None
+        if self.cpu is not None:
+            # Build the 56 -> 28 luma transform before parallel readers first evaluate cos().
+            self.cpu.materialize.matrices[2] = self.producer.dops.generate_conversion_matrix(8, 2)
         self.side = self.manifest['mosaic_side']
         frequencies = self.manifest['output_frequencies']
         self.u = torch.tensor([f//8 for f in frequencies], device=self.device)
