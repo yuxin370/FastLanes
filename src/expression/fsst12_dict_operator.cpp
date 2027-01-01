@@ -153,11 +153,6 @@ const INDEX_PT* dec_fsst12_dict_opr<INDEX_PT>::Index() {
 }
 
 template <typename INDEX_PT>
-const ofs_t* dec_fsst12_dict_opr<INDEX_PT>::Offsets() {
-	return reinterpret_cast<ofs_t*>(fsst12_offset_segment_view.data_span.data());
-}
-
-template <typename INDEX_PT>
 const uint8_t* dec_fsst12_dict_opr<INDEX_PT>::Bytes() {
 	return reinterpret_cast<uint8_t*>(fsst12_bytes_segment_view.data_span.data());
 };
@@ -171,21 +166,11 @@ void dec_fsst12_dict_opr<INDEX_PT>::Decode(vector<uint8_t>& byte_arr_vec, vector
 	FLS_ASSERT_NOT_NULL_POINTER(in_byte_arr)
 	FLS_ASSERT_NOT_NULL_POINTER(length_pointer)
 
+	const EntryPointView<ofs_t> offsets(fsst12_offset_segment_view.data_span);
 	for (n_t idx {0}; idx < CFG::VEC_SZ; ++idx) {
-		const auto index = Index()[idx];
-
-		ofs_t offset = 0;
-		len_t length = 0;
-
-		if (index == 0) {
-			offset = 0;
-			length = Offsets()[index];
-		} else {
-			offset                 = Offsets()[index - 1];
-			const auto offset_next = Offsets()[index];
-			length                 = offset_next - offset;
-		}
-
+		const auto index        = Index()[idx];
+		const auto offset       = index == 0 ? 0U : offsets[index - 1];
+		const auto length       = offsets[index] - offset;
 		const auto decoded_size = static_cast<ofs_t>(fsst12_decompress(
 		    &fsst12_decoder, length, in_byte_arr + offset, CFG::String::max_bytes_per_string, tmp_string.data()));
 

@@ -59,7 +59,8 @@ static inline size_t compressBulk(SymbolTable& symbolTable,
 
 	u8* start_pointer = out;
 
-	u8     buf[512], *cur = nullptr, *end = nullptr, *lim = out + size;
+	// The last symbol lookup loads a full word even at the end of a 511-byte chunk.
+	u8     buf[511 + sizeof(u64)] {}, *cur = nullptr, *end = nullptr, *lim = out + size;
 	size_t string_idx, suffixLim = symbolTable.suffixLim;
 	u8     byteLim = symbolTable.nSymbols + symbolTable.zeroTerminated - symbolTable.lenHisto[0];
 

@@ -164,21 +164,22 @@ template <typename PT>
 void dec_alp_opr<PT>::Decode(n_t vec_idx) {
 	PointTo(vec_idx);
 
-	const auto* ffor_arr   = reinterpret_cast<const typename alp::inner_t<PT>::st*>(ffor_segment_view.data);
-	const auto* base_p     = reinterpret_cast<const typename alp::inner_t<PT>::st*>(base_segment_view.data);
-	const auto* bw_p       = reinterpret_cast<const bw_t*>(bitwidth_segment_view.data);
-	const auto* exc_arr_p  = reinterpret_cast<const PT*>(exception_segment_view.data);
-	const auto* fac_p      = reinterpret_cast<const uint8_t*>(fac_segment_view.data);
-	const auto* exp_p      = reinterpret_cast<const uint8_t*>(exp_segment_view.data);
-	const auto* pos_arr    = reinterpret_cast<const uint16_t*>(pos_segment_view.data);
-	const auto* n_exp_arr  = reinterpret_cast<const uint16_t*>(n_exp_segment_view.data);
-	alp_state.n_exceptions = n_exp_arr[0];
+	using ST             = typename alp::inner_t<PT>::st;
+	const auto* ffor_arr = reinterpret_cast<const ST*>(ffor_segment_view.data);
+	ST          base;
+	std::memcpy(&base, base_segment_view.data, sizeof(base));
+	std::memcpy(&alp_state.n_exceptions, n_exp_segment_view.data, sizeof(alp_state.n_exceptions));
+	const auto bw  = static_cast<bw_t>(*bitwidth_segment_view.data);
+	const auto fac = static_cast<uint8_t>(*fac_segment_view.data);
+	const auto exp = static_cast<uint8_t>(*exp_segment_view.data);
 
-	FLS_ASSERT_POINTER(ffor_arr);
-
-	unffor::unffor(ffor_arr, unffor_arr, *bw_p, base_p);
-	alp::decoder<PT>::decode(unffor_arr, *fac_p, *exp_p, decoded_arr);
-	alp::decoder<PT>::patch_exceptions(decoded_arr, exc_arr_p, pos_arr, alp_state);
+	unffor::unffor(ffor_arr, unffor_arr, bw, &base);
+	alp::decoder<PT>::decode(unffor_arr, fac, exp, decoded_arr);
+	for (n_t i = 0; i < alp_state.n_exceptions; ++i) {
+		uint16_t pos;
+		std::memcpy(&pos, pos_segment_view.data + i * sizeof(pos), sizeof(pos));
+		std::memcpy(&decoded_arr[pos], exception_segment_view.data + i * sizeof(PT), sizeof(PT));
+	}
 }
 
 template struct dec_alp_opr<dbl_pt>;

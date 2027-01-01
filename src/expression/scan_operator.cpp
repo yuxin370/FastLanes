@@ -8,8 +8,8 @@
 #include "fls/expression/data_type.hpp"
 #include "fls/expression/interpreter.hpp"
 #include "fls/expression/physical_expression.hpp"
-#include "fls/primitive/copy/fls_copy.hpp"
 #include "fls/reader/column_view.hpp"
+#include <cstring>
 
 namespace fastlanes {
 /*--------------------------------------------------------------------------------------------------------------------*\
@@ -29,7 +29,7 @@ template <typename PT>
 void dec_scan_opr<PT>::Scan(n_t vec_idx) {
 	PointTo(vec_idx);
 
-	copy<PT>(reinterpret_cast<PT*>(data_segment.data), data);
+	std::memcpy(data, data_segment.data, sizeof(data));
 }
 
 template struct dec_scan_opr<u32_pt>;

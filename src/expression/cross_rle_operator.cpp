@@ -18,6 +18,7 @@
 #include <algorithm> // for std::min
 #include <cstddef>   // for size_t
 #include <cstdint>   // for uint8_t
+#include <cstring>
 #include <utility>
 
 namespace fastlanes {
@@ -179,7 +180,8 @@ n_t find_rle_segment(const len_t* rle_lengths, n_t size, n_t range_index) {
 }
 
 template <typename PT>
-void decode_rle_range(const len_t* rle_lengths, const PT* rle_values, n_t size, n_t range_index, PT* decoded_arr) {
+void decode_rle_range(
+    const len_t* rle_lengths, const std::byte* rle_values, n_t size, n_t range_index, PT* decoded_arr) {
 	n_t start_rle_index = find_rle_segment(rle_lengths, size, range_index);
 
 	n_t needed        = 1024;
@@ -196,9 +198,10 @@ void decode_rle_range(const len_t* rle_lengths, const PT* rle_values, n_t size, 
 		n_t available = rle_lengths[current_index] - offset;
 		n_t to_copy   = std::min(available, needed);
 
-		for (n_t i = 0; i < to_copy; ++i) {
-			decoded_arr[decoded_pos++] = rle_values[current_index];
-		}
+		PT value;
+		std::memcpy(&value, rle_values + current_index * sizeof(PT), sizeof(value));
+		std::fill_n(decoded_arr + decoded_pos, to_copy, value);
+		decoded_pos += to_copy;
 
 		needed -= to_copy;
 		offset = 0;
@@ -212,7 +215,7 @@ void dec_cross_rle_opr<PT>::Materialize(n_t vec_idx, TypedCol<PT>& typed_col) {
 	PT* materialized_data_p = typed_col.data.data() + (CFG::VEC_SZ * vec_idx);
 
 	const auto* length = reinterpret_cast<const len_t*>(lengths_segment.data);
-	const auto* values = reinterpret_cast<const PT*>(values_segment.data);
+	const auto* values = values_segment.data;
 
 	const auto size = lengths_segment.data_span.size() / sizeof(len_t);
 
