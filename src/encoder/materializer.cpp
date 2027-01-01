@@ -25,10 +25,9 @@
 #include "fls/expression/transpose_operator.hpp"
 #include "fls/expression/validitymask_operator.hpp"
 #include "fls/primitive/copy/fls_copy.hpp"
-#include "fls/reader/segment.hpp"
+#include "fls/std/span.hpp"
 #include "fls/table/rowgroup.hpp"
 #include <cstdint>
-#include <cstring>     // for std::memcpy
 #include <type_traits> // for std::make_signed_t
 
 namespace fastlanes {
@@ -43,11 +42,9 @@ struct material_visitor {
 
 	template <typename PT>
 	void operator()(const sp<dec_uncompressed_opr<PT>>& opr, up<TypedCol<PT>>& typed_col) const {
-		// Packed entry points can leave the following vector unaligned for PT.
-		auto&      data   = typed_col->data;
-		const auto offset = data.size();
-		data.resize(offset + CFG::VEC_SZ);
-		std::memcpy(data.data() + offset, opr->data_segment.data, TypedColumnView<PT>::GetSizeOfOneVector());
+		auto& data = typed_col->data;
+		data.resize(data.size() + CFG::VEC_SZ);
+		opr->Decode(span<PT>(data).template last<CFG::VEC_SZ>());
 	}
 	template <typename PT>
 	void operator()(const sp<dec_unffor_opr<PT>>& opr, up<TypedCol<PT>>& typed_col) const {
