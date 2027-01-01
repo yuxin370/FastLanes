@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FASTLENS_PROFILES_RGB_HPP
+#define FASTLENS_PROFILES_RGB_HPP
 
 #include "fastlens/profiles/direct_dct.hpp"
 
@@ -51,3 +52,5 @@ inline RegisteredDirectDctProfile rgb_profile(std::string_view id) {
 }
 
 } // namespace fastlens::profiles
+
+#endif // FASTLENS_PROFILES_RGB_HPP

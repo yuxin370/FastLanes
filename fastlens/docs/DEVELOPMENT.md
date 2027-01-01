@@ -4,6 +4,37 @@
 
 Run commands from the repository root.
 
+## Coding and interface conventions
+
+FastLens uses its own C++ conventions at the boundary with the FastLanes SDK.
+Follow the surrounding module and format edited lines with the repository
+`.clang-format`. Use `fastlens` namespaces, standard library types, header
+guards, `PascalCase` types, `snake_case` functions and trailing underscores
+for private members. Use structs for data records and classes for owners.
+Keep existing public spellings. Python uses four spaces and `snake_case`.
+
+| Change | Where it belongs |
+| --- | --- |
+| Model geometry and normalization | Define the profile in `fastlens/include/fastlens/profiles/`. Expose its ID through `fastlens/profiles/`. |
+| Reader or pipeline behavior | Keep one implementation behind `fastlens.torch`. Python normalizes user arguments. The native pipeline plans reads and owns CUDA work. |
+| Per-image transforms | Pass `JpegDctImageCropRequest` through planning and execution. Preserve sample order, duplicate IDs and transform metadata. |
+| Storage and GPU decode | Use the installed FastLanes SDK and its memory pools. Keep JPEG and model policy in FastLens. |
+| Diagnostics and tests | Keep counters in diagnostics and test probes in builds with `FASTLENS_BUILD_TESTS=ON`. |
+
+The [API boundaries](reference/API_BOUNDARIES.md) describe the stable and
+advanced surfaces. Extend the existing reader or profile when it already owns
+the behavior. A new wrapper should own a resource or enforce a distinct contract.
+
+### Checking a performance change
+
+Run the [reader tests](#converter-and-reader-tests) for the affected path.
+Compare sample IDs, tensor values and model predictions before comparing speed.
+Include the public default in the comparison. Alternate Release builds on the
+same idle GPU with the same SDK, dataset, order, batch size, precision and
+warmup. Report individual runs and median images per second together with peak
+memory. Keep host synchronization outside the timed batch loop. Check
+`batch.record_stream()` and early exit when changing tensor ownership.
+
 ## Dependencies
 
 Use an NVIDIA driver compatible with the CUDA toolkit in your build.
@@ -35,7 +66,7 @@ python -m pip install -r requirements.txt
 ## Install the FastLanes SDK
 
 Use the FastLanes integration checkout with GPU support. FastLens requires
-the `core` and `gpu` components of FLS 0.1.7. Build both projects with the
+the `core` and `gpu` components of FLS 0.1.8. Build both projects with the
 same CUDA toolkit and architecture. This example uses sibling repositories
 and targets an H100.
 
@@ -92,11 +123,11 @@ export CUDACXX="$CUDA_HOME/bin/nvcc" CUDAHOSTCXX=/usr/bin/g++
 variant="$WHEELS/$FLS_CUDA_VARIANT"
 mkdir -p "$variant"
 python -m pip wheel --no-deps --no-build-isolation -w "$WHEELS" ../FastLanes
-python -m pip install --no-index --find-links "$WHEELS" pyfastlanes==0.1.7.dev1
+python -m pip install --no-index --find-links "$WHEELS" pyfastlanes==0.1.8.dev1
 export CMAKE_ARGS="-DCUDAToolkit_ROOT=$CUDA_HOME"
 python -m pip wheel --no-deps --no-build-isolation -w "$variant" ../FastLanes/gpu
 python -m pip install --no-index --find-links "$WHEELS" --find-links "$variant" \
-  "pyfastlanes-gpu==0.1.7.dev1+$FLS_CUDA_VARIANT"
+  "pyfastlanes-gpu==0.1.8.dev1+$FLS_CUDA_VARIANT"
 python -m pip wheel --no-deps --no-build-isolation -w "$variant" .
 ```
 
@@ -167,6 +198,11 @@ python -B -m unittest fastlens.tests.test_cli fastlens.tests.test_annotations -v
 FASTLENS_REQUIRE_NATIVE_TESTS=1 python -B -m unittest fastlens.tests.test_cli_native.NativeCliTests -v
 ctest --test-dir build --output-on-failure -LE nightly -R 'FastLensConverter|FastLensConvertedStore|JpegDctExactVerifier|JpegDctBlockMajorAccess'
 ```
+
+To measure row group reads on a block-major or image-major partition, run
+`build/fastlens/tools/jpeg_dct/fastlens_jpeg_dct_tool --benchmark-rowgroup-read STORE/partitions/000000.container --repeats 5`.
+Each repeat times only the payload reads. The byte and read counts exclude
+metadata and row groups with no payload.
 
 The converter suites do not require PyTorch. `FastLensConvertedStoreTorchPython`
 is registered separately when `FASTLENS_BUILD_TORCH=ON` and the native tools are

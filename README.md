@@ -131,6 +131,8 @@ profiles, labels and CUDA stream ownership.
 
 ## Documentation
 
+Contributors can start with [coding and interface conventions](fastlens/docs/DEVELOPMENT.md#coding-and-interface-conventions).
+
 The [documentation index](fastlens/docs/README.md) provides reading paths for
 using FastLens, understanding layouts, integrating APIs, modifying the runtime
 and reproducing experiments. Continue from this Quickstart with
