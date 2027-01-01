@@ -184,7 +184,7 @@ TEST(ParallelEncoder, ExplicitPlanningAndRepeatedWritesMatchImplicitPlanning) {
 
 TEST(ParallelEncoder, ReusedSlotsPreserveOrderAfterPayloadGrowth) {
 	TemporaryDirectory temp("parallel_growth");
-	auto               config     = csv_config(true);
+	auto               config    = csv_config(true);
 	config.n_vector_per_rowgroup = 32;
 	CsvInput input(temp.path, 5 * config.n_vector_per_rowgroup * fastlanes::CFG::VEC_SZ);
 

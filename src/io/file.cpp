@@ -10,16 +10,16 @@
 #include "fls/std/filesystem.hpp"
 #include "fls/std/string.hpp"
 #include <cerrno>
+#include <cstdint> // for int64_t
 #include <cstdio>
 #include <cstring>
-#include <system_error>
-#include <cstdint>    // for int64_t
 #include <filesystem> // for std::filesystem::file_size, std::filesystem::exists
 #include <fstream>    // for std::ifstream, std::ofstream
 #include <ios>        // for std::ios, std::streamoff, std::streamsize
 #include <memory>     // for std::make_unique
 #include <sstream>
 #include <stdexcept> // for std::runtime_error
+#include <system_error>
 #include <utility>
 
 namespace fastlanes {
@@ -42,8 +42,8 @@ void File::open_output(const char* mode) {
 	const std::wstring wide_mode(mode, mode + std::strlen(mode));
 	const int          error = _wfopen_s(&m_output, m_path.c_str(), wide_mode.c_str());
 #else
-	m_output            = std::fopen(m_path.c_str(), mode);
-	const int error     = m_output ? 0 : errno;
+	m_output        = std::fopen(m_path.c_str(), mode);
+	const int error = m_output ? 0 : errno;
 #endif
 	if (error != 0) {
 		throw std::system_error(error, std::generic_category(), m_path.string());

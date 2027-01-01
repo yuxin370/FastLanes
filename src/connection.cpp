@@ -24,9 +24,9 @@
 #include "fls/table/table.hpp"         // for Table
 #include "fls/wizard/wizard.hpp"       // for Wizard
 #include "parallel_rowgroups.hpp"
+#include <algorithm> // for std::ranges::none_of
 #include <atomic>
-#include <algorithm>                   // for std::ranges::none_of
-#include <cstdint>                     // for uint64_t
+#include <cstdint> // for uint64_t
 #include <filesystem>
 #include <memory>    // for std::make_unique, unique_ptr
 #include <stdexcept> // for std::runtime_error
