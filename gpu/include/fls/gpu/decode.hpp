@@ -3,7 +3,8 @@
 // ────────────────────────────────────────────────────────
 // gpu/include/fls/gpu/decode.hpp
 // ────────────────────────────────────────────────────────
-#pragma once
+#ifndef FLS_GPU_DECODE_HPP
+#define FLS_GPU_DECODE_HPP
 
 #include "fls/gpu/cuda/memory/cuda_raii.cuh"
 #include "fls/gpu/cuda/memory/upload_metrics.cuh"
@@ -104,3 +105,5 @@ private:
 };
 
 } // namespace fastlanes::gpu
+
+#endif // FLS_GPU_DECODE_HPP

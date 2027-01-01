@@ -3,7 +3,8 @@
 // ────────────────────────────────────────────────────────
 // gpu/include/fls/gpu/memory.hpp
 // ────────────────────────────────────────────────────────
-#pragma once
+#ifndef FLS_GPU_MEMORY_HPP
+#define FLS_GPU_MEMORY_HPP
 
 #include <cstddef>
 #include <cuda_runtime_api.h>
@@ -46,3 +47,5 @@ void* alloc_pinned(size_t bytes);
 void  release_pinned(void* ptr);
 
 } // namespace fastlanes::gpu::memory
+
+#endif // FLS_GPU_MEMORY_HPP
