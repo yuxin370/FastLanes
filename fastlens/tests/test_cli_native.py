@@ -80,6 +80,21 @@ class NativeCliTests(NativeCliFixture):
         parsed = describe_store(self.output)
         self.assertEqual(parsed['manifest_header']['12'], 4)
 
+    def test_benchmark_rowgroup_read_on_both_layouts(self):
+        for layout in ("block-major", "image-major"):
+            with self.subTest(layout=layout):
+                self.output = self.root / layout
+                self.assertEqual(self.convert(extra=("--layout", layout)), 0)
+                shard = parse_manifest(self.output / "manifest.bin")["shards"][0]
+                result = subprocess.run([str(self.tools[cli.TOOL_NAMES[0]]), "--benchmark-rowgroup-read",
+                                         str(shard["fls_path"]), "--repeats", "2"],
+                                        text=True, capture_output=True, check=True)
+                rows = [dict(field.split("=") for field in line.split()) for line in result.stdout.splitlines()]
+                self.assertEqual(len(rows), 2)
+                for row in rows:
+                    self.assertEqual(int(row["preads"]), shard["rowgroup_count"])
+                    self.assertGreater(int(row["bytes"]), 0)
+                    self.assertLess(int(row["bytes"]), shard["coefficient_bytes"])
 
     def test_image_major_mixed_geometry_order_and_integrity(self):
         # Cross a vector boundary within one image. Keep the progressive and grayscale inputs.

@@ -1318,14 +1318,13 @@ fastlanes::EncodedRowgroup CompactDescriptorV3::decode_direct_rowgroup(const siz
 	const auto  decoded_page                     = decode_rowgroup_page(encoded_page, encoded_page_size);
 	const auto* page                             = decoded_page.data();
 	const auto  page_size                        = decoded_page.size();
-	const auto  ranges                           = column_ranges(rowgroup_index);
 
 	fastlanes::EncodedRowgroup output;
 	output.payload = {record.payload_offset, record.payload_size, record.real_row_count};
 	output.columns.reserve(impl_->columns);
 	output.segments.reserve(impl_->columns * 4U);
 	size_t cursor = 0U;
-	for (size_t column_index = 0U; column_index < impl_->columns; ++column_index) {
+	impl_->visit_ranges(rowgroup_index, [&](const uint32_t offset, const uint32_t size) {
 		const auto schema_index = consume_uleb128(page, page_size, cursor, "column schema id");
 		if (schema_index >= impl_->schemas) {
 			fail("rowgroup page references an unknown column schema");
@@ -1340,8 +1339,7 @@ fastlanes::EncodedRowgroup CompactDescriptorV3::decode_direct_rowgroup(const siz
 			fail("canonical direct rowgroup geometry requires root-only columns");
 		}
 
-		const auto range = ranges[column_index];
-		if (range.offset > record.payload_size || range.size > record.payload_size - range.offset) {
+		if (offset > record.payload_size || size > record.payload_size - offset) {
 			fail("coefficient directory exceeds direct rowgroup geometry");
 		}
 		(void)consume_uleb128(page, page_size, cursor, "null count");
@@ -1362,7 +1360,7 @@ fastlanes::EncodedRowgroup CompactDescriptorV3::decode_direct_rowgroup(const siz
 			}
 		}
 
-		uint64_t dense_offset = range.offset;
+		uint64_t dense_offset = offset;
 		if (const auto* segment_descriptors = schema->segment_descriptors(); segment_descriptors != nullptr) {
 			for (const auto* segment : *segment_descriptors) {
 				if (segment == nullptr) {
@@ -1386,12 +1384,12 @@ fastlanes::EncodedRowgroup CompactDescriptorV3::decode_direct_rowgroup(const siz
 				dense_offset = data_offset + data_size;
 			}
 		}
-		if (dense_offset != static_cast<uint64_t>(range.offset) + range.size) {
+		if (dense_offset != static_cast<uint64_t>(offset) + size) {
 			fail("direct rowgroup segments do not exactly cover their coefficient range");
 		}
 		column.segment_count = checked_u32(output.segments.size() - column.segment_begin, "direct segment count");
 		output.columns.push_back(column);
-	}
+	});
 	if (cursor != page_size) {
 		fail("direct rowgroup page has trailing bytes");
 	}

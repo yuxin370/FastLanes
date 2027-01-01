@@ -1,10 +1,6 @@
-#include "fastlens/jpeg_dct_storage.hpp"
 #include "fastlens/jpeg_dct_diagnostics.hpp"
+#include "fastlens/jpeg_dct_storage.hpp"
 #include "fastlens/profiles/rgbnomore.hpp"
-#include "jpeg/jpeg_dct_expression_validation.hpp"
-#include "jpeg/jpeg_dct_exact_verifier.hpp"
-#include "jpeg/jpeg_dct_metadata.hpp"
-#include "jpeg/jpeg_dct_shard_reader.hpp"
 #include "fls/connection.hpp"
 #include "fls/expression/rpn.hpp"
 #include "fls/file/file_footer.hpp"
@@ -13,10 +9,15 @@
 #include "fls/footer/table_descriptor_generated.h"
 #include "fls/io/file.hpp"
 #include "fls/table/memory_table.hpp"
+#include "format/compact_descriptor_v3.hpp"
+#include "jpeg/jpeg_dct_exact_verifier.hpp"
+#include "jpeg/jpeg_dct_expression_validation.hpp"
+#include "jpeg/jpeg_dct_metadata.hpp"
+#include "jpeg/jpeg_dct_shard_reader.hpp"
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -31,6 +32,7 @@
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -373,38 +375,56 @@ int benchmark_rowgroup_read(const std::filesystem::path& path, const size_t repe
 	if (repeats == 0U) {
 		throw std::invalid_argument("--repeats must be greater than zero");
 	}
-	fastlanes::File       file(path);
-
-	fastlanes::FileHeader header {};
-	fastlanes::FileFooter footer {};
-	fastlanes::FileHeader::Load(header, file);
-	fastlanes::FileFooter::Load(footer, file);
-	auto descriptor =
-	    header.settings.inline_footer
-	        ? fastlanes::TableDescriptorHandle::FromSourceSlice(
-	              file, footer.table_descriptor_offset, footer.table_descriptor_size, true)
-	        : fastlanes::TableDescriptorHandle::FromFile(path.parent_path() / "table_descriptor.fbb", true);
-	const auto* rowgroups = descriptor.Get()->m_rowgroup_descriptors();
-	if (rowgroups == nullptr || rowgroups->empty()) {
-		throw std::runtime_error("rowgroup read benchmark input has no rowgroups");
+	fastlanes::File                            file(path);
+	std::vector<std::pair<uint64_t, uint64_t>> ranges;
+	if (const auto compact = fastlens::format::open_compact_vector_source(path)) {
+		ranges.reserve(compact->rowgroup_count());
+		for (size_t i = 0; i < compact->rowgroup_count(); ++i) {
+			const auto payload = compact->payload(i);
+			ranges.emplace_back(payload.payload_offset, payload.payload_size);
+		}
+	} else {
+		fastlanes::FileHeader header {};
+		fastlanes::FileFooter footer {};
+		if (const auto status = fastlanes::FileHeader::Load(header, file); !status.success) {
+			throw std::runtime_error(std::string(fastlanes::Status::message_for(status.code)));
+		}
+		if (const auto status = fastlanes::FileFooter::Load(footer, file); !status.success) {
+			throw std::runtime_error(std::string(fastlanes::Status::message_for(status.code)));
+		}
+		auto descriptor =
+		    header.settings.inline_footer
+		        ? fastlanes::TableDescriptorHandle::FromSourceSlice(
+		              file, footer.table_descriptor_offset, footer.table_descriptor_size, true)
+		        : fastlanes::TableDescriptorHandle::FromFile(path.parent_path() / "table_descriptor.fbb", true);
+		const auto* rowgroups = descriptor.Get()->m_rowgroup_descriptors();
+		if (rowgroups == nullptr || rowgroups->empty()) {
+			throw std::runtime_error("rowgroup read benchmark input has no rowgroups");
+		}
+		ranges.reserve(rowgroups->size());
+		for (const auto* entry : *rowgroups) {
+			ranges.emplace_back(entry->m_offset(), entry->m_size());
+		}
 	}
-	size_t max_rowgroup_bytes = 0U;
-	for (flatbuffers::uoffset_t rowgroup = 0; rowgroup < rowgroups->size(); ++rowgroup) {
-		max_rowgroup_bytes = std::max(max_rowgroup_bytes, static_cast<size_t>(rowgroups->Get(rowgroup)->m_size()));
+
+	// Constant-only rowgroups have no payload and issue no read.
+	std::erase_if(ranges, [](const auto& range) { return range.second == 0; });
+	size_t max_rowgroup_bytes = 0;
+	size_t bytes              = 0;
+	for (const auto& range : ranges) {
+		max_rowgroup_bytes = std::max(max_rowgroup_bytes, static_cast<size_t>(range.second));
+		bytes += range.second;
 	}
 	std::vector<std::byte> backing(max_rowgroup_bytes);
 	for (size_t repeat = 0; repeat < repeats; ++repeat) {
-		size_t     bytes = 0U;
 		const auto start = std::chrono::steady_clock::now();
-		for (flatbuffers::uoffset_t rowgroup = 0; rowgroup < rowgroups->size(); ++rowgroup) {
-			const auto* entry = rowgroups->Get(rowgroup);
-			file.ReadRangeUnchecked(backing.data(), entry->m_offset(), entry->m_size());
-			bytes += static_cast<size_t>(entry->m_size());
+		for (const auto& [offset, size] : ranges) {
+			file.ReadRangeUnchecked(backing.data(), offset, size);
 		}
 		const auto end = std::chrono::steady_clock::now();
 		std::cout << "repeat=" << repeat
 		          << " wall_ms=" << std::chrono::duration<double, std::milli>(end - start).count() << " bytes=" << bytes
-		          << " preads=" << rowgroups->size() << '\n';
+		          << " preads=" << ranges.size() << '\n';
 	}
 	return 0;
 }

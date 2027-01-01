@@ -9,9 +9,9 @@ CompactShardReader::CompactShardReader(const std::filesystem::path& shard_path)
     , range_reader_(shard_path) {
 }
 
-fastlanes::VectorReadPlan CompactShardReader::Plan(const std::vector<uint32_t>& rowgroups,
-                                        const std::vector<uint8_t>&  coefficients,
-                                        const fastlanes::VectorReadPlanOptions& options) const {
+fastlanes::VectorReadPlan CompactShardReader::Plan(const std::vector<uint32_t>&            rowgroups,
+                                                   const std::vector<uint8_t>&             coefficients,
+                                                   const fastlanes::VectorReadPlanOptions& options) const {
 	return fastlanes::compile_vector_read_plan(descriptor_, rowgroups, coefficients, options);
 }
 

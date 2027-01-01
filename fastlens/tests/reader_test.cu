@@ -210,8 +210,13 @@ TEST(Reader, CompactV3BatchOutlivesPayloadReader) {
 	auto batch = fastlanes::gpu::format::FlsReader(path, compact_reader_options())
 	                 .read_vector_rowgroups_zero_copy_selected_columns({1U, 0U}, {0U});
 	ASSERT_EQ(fastlens::format::compact_descriptor_v3_mapping_stats().current_mapping_count, before + 1U);
+	ASSERT_EQ(batch.size(), 2U);
+	EXPECT_EQ(batch[0].rowgroup_index, 1U);
+	EXPECT_EQ(batch[1].rowgroup_index, 0U);
 	for (const auto& view : batch) {
 		ASSERT_NE(view.direct_owner, nullptr);
+		EXPECT_EQ(view.direct_owner->payload.payload_offset,
+		          view.vector_source_owner->payload(view.rowgroup_index).payload_offset);
 		EXPECT_EQ(view.direct_owner->columns.front().schema->encoding_rpn()->operator_tokens()->Get(0U),
 		          fastlanes::OperatorToken::EXP_CROSS_RLE_I16);
 		EXPECT_FALSE(view.backing_span.empty());
