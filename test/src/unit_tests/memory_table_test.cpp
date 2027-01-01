@@ -4,6 +4,7 @@
 // test/src/unit_tests/memory_table_test.cpp
 // ────────────────────────────────────────────────────────
 #include "fls/connection.hpp"
+#include "fls/reader/rowgroup_reader.hpp"
 #include "fls/reader/table_reader.hpp"
 #include "fls/table/memory_table.hpp"
 #include "fls/table/rowgroup.hpp"
@@ -309,6 +310,32 @@ TEST(MemoryTable, ReloadAfterWritingReplacesLayoutAndPreservesFloatingPointBits)
 	check_float_reload<double>({fastlanes::OperatorToken::EXP_GALP_DBL});
 	check_float_reload<float>({fastlanes::OperatorToken::EXP_ALP_FLT});
 	check_float_reload<double>({fastlanes::OperatorToken::EXP_ALP_DBL});
+}
+
+TEST(MemoryTable, RejectsMissingOrWrongSizeConstantPayload) {
+	const std::array<double, 1>                  values {1.5};
+	const std::array<fastlanes::MemoryColumn, 1> columns {{{"value", std::span(values)}}};
+	fastlanes::Connection                        reader;
+	const auto path = std::filesystem::temp_directory_path() /
+	                  ("fls-constant-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".fls");
+	reader.read_memory(columns).inline_footer().to_fls(path);
+	auto table = fastlanes::make_table_descriptor(*reader.read_fls(path)->materialize());
+	auto& group                       = *table->m_rowgroup_descriptors.front();
+	group.m_size                      = 0;
+	auto& col                         = *group.m_column_descriptors.front();
+	col.encoding_rpn->operator_tokens = {fastlanes::OperatorToken::EXP_CONSTANT_DBL};
+	const auto                  check = [&] {
+        const auto  descriptor = fastlanes::TableDescriptorHandle::FromNative(*table);
+        const auto& rowgroup   = *descriptor->m_rowgroup_descriptors()->Get(0);
+        EXPECT_THROW(fastlanes::RowgroupReader(path, rowgroup, reader), std::runtime_error);
+	};
+	col.max->binary_data.resize(sizeof(float));
+	check();
+	col.max->binary_data.clear();
+	check();
+	col.max.reset();
+	check();
+	std::filesystem::remove(path);
 }
 
 TEST(MemoryTable, MissingNullMapRemainsValidBeyondLegacy64VectorBoundary) {
