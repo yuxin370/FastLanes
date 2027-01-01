@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <flatbuffers/base.h>
 #include <limits>
-#include <span>
 #include <stdexcept>
 
 namespace fastlanes::gpu::format {
@@ -85,32 +84,7 @@ fastlanes::SegmentView zero_copy_segment(const ZeroCopyColumn& col, const uint32
 		                                               static_cast<size_t>(segment.entrypoint_size));
 		auto data_span =
 		    col.column_span.subspan(static_cast<size_t>(segment.data_offset), static_cast<size_t>(segment.data_size));
-		switch (segment.entry_point_type) {
-		case fastlanes::EntryPointType::UINT8:
-			return fastlanes::SegmentView {
-			    fastlanes::EntryPointView<uint8_t>(
-			        std::span<uint8_t>(reinterpret_cast<uint8_t*>(entrypoint_span.data()), entrypoint_span.size())),
-			    data_span};
-		case fastlanes::EntryPointType::UINT16:
-			if (entrypoint_span.size() % sizeof(uint16_t) != 0U) {
-				throw std::runtime_error("encoded UINT16 entry-point segment has invalid size");
-			}
-			return fastlanes::SegmentView {
-			    fastlanes::EntryPointView<uint16_t>(std::span<uint16_t>(
-			        reinterpret_cast<uint16_t*>(entrypoint_span.data()), entrypoint_span.size() / sizeof(uint16_t))),
-			    data_span};
-		case fastlanes::EntryPointType::UINT32:
-			if (entrypoint_span.size() % sizeof(uint32_t) != 0U) {
-				throw std::runtime_error("encoded UINT32 entry-point segment has invalid size");
-			}
-			return fastlanes::SegmentView {
-			    fastlanes::EntryPointView<uint32_t>(std::span<uint32_t>(
-			        reinterpret_cast<uint32_t*>(entrypoint_span.data()), entrypoint_span.size() / sizeof(uint32_t))),
-			    data_span};
-		case fastlanes::EntryPointType::UINT64:
-		default:
-			throw std::runtime_error("encoded zero-copy segment uses an unsupported entry-point type");
-		}
+		return fastlanes::make_segment_view(segment.entry_point_type, entrypoint_span, data_span);
 	}
 	if (col.column_descriptor == nullptr) {
 		throw std::runtime_error("zero-copy column descriptor missing");

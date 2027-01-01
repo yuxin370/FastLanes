@@ -4396,27 +4396,12 @@ FlsReader::read_rowgroups_zero_copy_compact(const std::vector<const SparseVector
 		auto selected_views = std::make_shared<SelectedSegmentViews>();
 		selected_views->reserve(segments.size());
 		for (size_t i = 0; i < segments.size(); ++i) {
-			const auto&                   segment = compact_segments[i];
-			auto*                         points  = data + segment.entrypoint_offset;
-			fastlanes::entry_point_view_t view;
-			switch (segments[i]->entry_point_t()) {
-			case fastlanes::EntryPointType::UINT8:
-				view =
-				    fastlanes::EntryPointView<uint8_t>({reinterpret_cast<uint8_t*>(points), segment.entrypoint_size});
-				break;
-			case fastlanes::EntryPointType::UINT16:
-				view = fastlanes::EntryPointView<uint16_t>(
-				    {reinterpret_cast<uint16_t*>(points), segment.entrypoint_size / 2});
-				break;
-			case fastlanes::EntryPointType::UINT32:
-				view = fastlanes::EntryPointView<uint32_t>(
-				    {reinterpret_cast<uint32_t*>(points), segment.entrypoint_size / 4});
-				break;
-			default:
-				throw std::runtime_error("unsupported compact segment entrypoint type");
-			}
+			const auto& segment = compact_segments[i];
 			selected_views->emplace_back(
-			    segments[i], fastlanes::SegmentView {std::move(view), {data + segment.data_offset, segment.data_size}});
+			    segments[i],
+			    fastlanes::make_segment_view(segments[i]->entry_point_t(),
+			                                 {data + segment.entrypoint_offset, segment.entrypoint_size},
+			                                 {data + segment.data_offset, segment.data_size}));
 		}
 		std::sort(selected_views->begin(), selected_views->end(), [](const auto& a, const auto& b) {
 			return std::less<>()(a.first, b.first);

@@ -170,12 +170,12 @@ inline void for_each_entrypoint(const fastlanes::SegmentView& seg,
 		    if constexpr (std::is_same_v<V, std::monostate>) {
 			    actual = 0;
 		    } else {
-			    actual = view.entrypoint_span.size();
+			    actual = view.size();
 			    if (actual != expected) {
 				    return;
 			    }
 			    for (size_t i = 0; i < expected; ++i) {
-				    callback(i, static_cast<size_t>(view.entrypoint_span[i]));
+				    callback(i, static_cast<size_t>(view[i]));
 			    }
 			    ok = true;
 		    }

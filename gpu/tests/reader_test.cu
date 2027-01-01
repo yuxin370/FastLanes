@@ -28,12 +28,14 @@
 #include "fls/reader/table_reader.hpp"
 #include "fls/table/memory_table.hpp"
 #include "fls/table/rowgroup.hpp"
+#include "format/compression_column_builder.cuh"
 #include "format/reader.cuh"
 #include "format/rowgroup_io.cuh"
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <cuda_runtime.h>
@@ -77,6 +79,35 @@ TEST(CompactSegment, RangeIsCheckedBeforeIndexing) {
 	direct_column.segment_count = 1;
 	EXPECT_NO_THROW(fastlanes::gpu::format::zero_copy_segment(column, 0));
 	EXPECT_THROW(fastlanes::gpu::format::zero_copy_segment(column, 1), std::out_of_range);
+}
+
+TEST(CompactSegment, ReadsPackedEntryPointsFromEncodedColumn) {
+	const std::array<uint16_t, 3>                                 ends {2, 2, 8};
+	alignas(uint16_t) std::array<std::byte, 1 + sizeof(ends) + 8> bytes {};
+	std::memcpy(bytes.data() + 1, ends.data(), sizeof(ends));
+
+	fastlanes::EncodedRowgroup rowgroup;
+	auto&                      segment = rowgroup.segments.emplace_back();
+	segment.entry_point_type           = fastlanes::EntryPointType::UINT16;
+	segment.entrypoint_offset          = 1;
+	segment.entrypoint_size            = sizeof(ends);
+	segment.data_offset                = 1 + sizeof(ends);
+	segment.data_size                  = 8;
+	fastlanes::EncodedColumn encoded;
+	encoded.segment_count = 1;
+	fastlanes::gpu::format::ZeroCopyColumn column;
+	column.encoded_rowgroup = &rowgroup;
+	column.encoded_column   = &encoded;
+	column.column_span      = bytes;
+
+	const auto                                          view = fastlanes::gpu::format::zero_copy_segment(column, 0);
+	fastlanes::gpu::format::detail::ZeroCopyHostStorage storage;
+	const auto                                          result =
+	    fastlanes::gpu::format::detail::build_entrypoint_offsets(view, ends.size(), sizeof(uint16_t), storage);
+	EXPECT_EQ(result.total, 4U);
+	EXPECT_EQ(result.offsets[0], 0U);
+	EXPECT_EQ(result.offsets[1], 1U);
+	EXPECT_EQ(result.offsets[2], 1U);
 }
 
 TEST(DevicePool, CachedAllocationsStayOnTheirDevice) {
