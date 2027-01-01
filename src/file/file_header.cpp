@@ -4,6 +4,7 @@
 // src/file/file_header.cpp
 // ────────────────────────────────────────────────────────
 #include "fls/file/file_header.hpp"
+#include "file_writer.hpp"
 #include "fls/common/alias.hpp"
 #include "fls/common/status.hpp"
 #include "fls/connection.hpp"
@@ -18,14 +19,19 @@
 namespace fastlanes {
 
 void FileHeader::Write(const Connection& connection, const path& file_path) {
-	io         file_io = make_unique<File>(file_path); // TODO[io]
+	File file(file_path);
+	file_writer::append_header(file, connection.is_footer_inlined());
+	file.CloseOutput();
+}
+
+void file_writer::append_header(File& file, fls_bool inline_footer) {
 	FileHeader file_header {};
 
 	file_header.magic_bytes            = Info::get_magic_bytes();
 	file_header.version                = Info::get_version_bytes();
-	file_header.settings.inline_footer = connection.is_footer_inlined();
+	file_header.settings.inline_footer = inline_footer;
 
-	IO::append(file_io, reinterpret_cast<const char*>(&file_header), sizeof(file_header));
+	file.Append(reinterpret_cast<const char*>(&file_header), sizeof(file_header));
 }
 
 Status FileHeader::Load(FileHeader& file_header, const path& file_path) {

@@ -254,7 +254,7 @@ public:
 	///
 	void Finalize();
 	///
-	void Cast();
+	bool Cast();
 	///
 	void PopulateBiMap();
 	///

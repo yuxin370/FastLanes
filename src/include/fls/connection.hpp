@@ -78,6 +78,8 @@ public:
 	Connection& spell();
 	///!
 	Connection& to_fls(const path& dir_path);
+	/// Prepare, plan and encode with up to worker_count workers for this write. Zero is invalid.
+	Connection& to_fls(const path& dir_path, n_t worker_count);
 	//
 	Status verify_fls(const path& file_path);
 
@@ -126,13 +128,16 @@ public:
 	string_view get_version() const;
 
 private:
-	void prepare_table() const;
-	void write_footer(const path& dir_path) const;
+	Connection& replace_table(up<Table> table);
+	void        plan(n_t worker_count);
 
 private:
+	enum class Preparation { Unprepared, Ready, Cast };
+
 	up<Config>           m_config;
 	up<Table>            m_table;
 	up<TableDescriptorT> m_table_descriptor;
+	Preparation          m_preparation {Preparation::Unprepared};
 };
 
 constexpr static auto const* FASTLANES_FILE_NAME {"data.fls"};
