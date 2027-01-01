@@ -455,9 +455,25 @@ struct NativeLogicalBatchPipeline::Impl final {
 	std::vector<LogicalBatchPhysicalPlan> physical_plans;
 	std::shared_ptr<jpeg::DirectDctBatch> active_shard;
 	size_t next_logical_batch = 0U;
-	NativePipelineState logical_state;
+	size_t                                                          prefetched_logical_batches  = 0U;
+	size_t                                                          max_pending_logical_batches = 0U;
 	NativePipelinePrefetchMetrics last_logical_prefetch_metrics;
 	detail::NativeLogicalBatchPipelineCore<DirectDctRuntimeAdapter> core;
+
+	// A logical batch is covered only once its last shard has been submitted.
+	void update_prefetched_batches() {
+		const auto end_shard = physical_plans.front().segments.front().shard_id + core.prefetched_batch_count();
+		while (prefetched_logical_batches < physical_plans.size() &&
+		       physical_plans[prefetched_logical_batches].segments.back().shard_id < end_shard) {
+			++prefetched_logical_batches;
+		}
+		max_pending_logical_batches =
+		    std::max(max_pending_logical_batches, prefetched_logical_batches - next_logical_batch);
+	}
+
+	[[nodiscard]] bool next_in_active_shard() const noexcept {
+		return active_shard && physical_plans[next_logical_batch].segments.size() == 1U;
+	}
 };
 
 NativeLogicalBatchPipeline::NativeLogicalBatchPipeline(const std::filesystem::path& manifest_path,
@@ -498,16 +514,12 @@ void NativeLogicalBatchPipeline::reset(std::vector<LogicalBatchRequest> requests
 		impl_->core.reset(std::move(requests));
 		return;
 	}
-	impl_->next_logical_batch              = 0U;
-	impl_->last_logical_prefetch_metrics   = {};
-	impl_->logical_state                   = {};
-	impl_->logical_state.lifecycle         = NativePipelineState::Lifecycle::kRunning;
-	impl_->logical_state.request_count     = requests.size();
-	impl_->logical_state.next_request      = requests.size();
-	impl_->logical_state.pending_count     = std::min<size_t>(2U, requests.size());
-	impl_->logical_state.max_pending_count = impl_->logical_state.pending_count;
-	impl_->logical_state.closed            = false;
 	impl_->core.reset(shard_requests(requests, impl_->physical_plans));
+	impl_->next_logical_batch            = 0U;
+	impl_->prefetched_logical_batches    = 0U;
+	impl_->max_pending_logical_batches   = 0U;
+	impl_->last_logical_prefetch_metrics = {};
+	impl_->update_prefetched_batches();
 }
 
 jpeg::DirectDctBatch NativeLogicalBatchPipeline::next() {
@@ -516,7 +528,7 @@ jpeg::DirectDctBatch NativeLogicalBatchPipeline::next() {
 		attach_materialized_output_slot(batch, impl_->core.take_delivered_output_slot_owner());
 		return batch;
 	}
-	if (impl_->logical_state.closed || impl_->next_logical_batch >= impl_->physical_plans.size()) {
+	if (impl_->next_logical_batch >= impl_->physical_plans.size()) {
 		throw std::out_of_range("NativeLogicalBatchPipeline is closed or exhausted");
 	}
 	impl_->last_logical_prefetch_metrics                        = {};
@@ -549,11 +561,7 @@ jpeg::DirectDctBatch NativeLogicalBatchPipeline::next() {
 	auto result = jpeg::DirectDctBatch::MakeLogicalGridBatch(
 	    std::move(segments), std::move(image_ids), std::move(transforms), std::move(stats_source));
 	++impl_->next_logical_batch;
-	++impl_->logical_state.completed_request_count;
-	impl_->logical_state.pending_count = std::min<size_t>(2U, impl_->physical_plans.size() - impl_->next_logical_batch);
-	if (impl_->next_logical_batch == impl_->physical_plans.size()) {
-		impl_->logical_state.lifecycle = NativePipelineState::Lifecycle::kDrained;
-	}
+	impl_->update_prefetched_batches();
 	return result;
 }
 
@@ -563,33 +571,29 @@ void NativeLogicalBatchPipeline::attach_materialized_output_slot(jpeg::DirectDct
 }
 
 bool NativeLogicalBatchPipeline::ready() const {
-	if (impl_->active_shard && impl_->physical_plans[impl_->next_logical_batch].segments.size() == 1U) {
-		return true;
-	}
-	return impl_->core.ready();
+	return impl_->next_in_active_shard() || impl_->core.ready();
 }
 
 bool NativeLogicalBatchPipeline::started() const noexcept {
-	return impl_->core.started();
+	return impl_->next_in_active_shard() || impl_->core.started();
 }
 
 size_t NativeLogicalBatchPipeline::prefetched_batch_count() const noexcept {
-	return !impl_->physical_plans.empty() ? impl_->logical_state.next_request : impl_->core.prefetched_batch_count();
+	return impl_->physical_plans.empty() ? impl_->core.prefetched_batch_count() : impl_->prefetched_logical_batches;
 }
 
 NativePipelineState NativeLogicalBatchPipeline::state() const noexcept {
-	if (impl_->physical_plans.empty()) {
-		return impl_->core.state();
+	auto state = impl_->core.state();
+	if (!impl_->physical_plans.empty() && !state.closed) {
+		state.request_count           = impl_->physical_plans.size();
+		state.completed_request_count = impl_->next_logical_batch;
+		state.next_request            = impl_->prefetched_logical_batches;
+		state.pending_count           = state.next_request - state.completed_request_count;
+		state.max_pending_count       = impl_->max_pending_logical_batches;
+		if (state.completed_request_count < state.request_count) {
+			state.lifecycle = NativePipelineState::Lifecycle::kRunning;
+		}
 	}
-	auto state = impl_->logical_state;
-	const auto physical = impl_->core.state();
-	state.output_slot_capacity      = physical.output_slot_capacity;
-	state.live_output_slots         = physical.live_output_slots;
-	state.peak_live_output_slots    = physical.peak_live_output_slots;
-	state.output_slot_waiters       = physical.output_slot_waiters;
-	state.live_output_bytes         = physical.live_output_bytes;
-	state.peak_output_bytes         = physical.peak_output_bytes;
-	state.maximum_output_slot_bytes = physical.maximum_output_slot_bytes;
 	return state;
 }
 
@@ -602,17 +606,9 @@ const std::vector<LogicalBatchPhysicalPlan>& NativeLogicalBatchPipeline::physica
 }
 
 size_t NativeLogicalBatchPipeline::close() noexcept {
-	const auto cancelled = impl_->core.close();
-	if (!impl_->physical_plans.empty()) {
-		impl_->active_shard.reset();
-		impl_->logical_state.request_count = 0U;
-		impl_->logical_state.next_request = 0U;
-		impl_->logical_state.pending_count = 0U;
-		impl_->logical_state.cancelled_request_count = cancelled;
-		impl_->logical_state.closed = true;
-		impl_->logical_state.lifecycle = NativePipelineState::Lifecycle::kClosed;
-	}
-	return cancelled;
+	impl_->active_shard.reset();
+	impl_->physical_plans.clear();
+	return impl_->core.close();
 }
 
 } // namespace fastlens::direct_dct

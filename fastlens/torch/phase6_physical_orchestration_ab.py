@@ -40,7 +40,7 @@ def _prepare_imports(source_root: Path, module_path: Path) -> tuple[Any, Any, An
 
 def _resource_snapshot(native_module: Any, torch: Any) -> dict[str, Any]:
     native_module.manual_reclaim()
-    result = dict(native_module._lifetime_reclaim_stats_for_test())
+    result = dict(native_module._lifetime_reclaim_stats())
     return {
         "device_pool": dict(result["device_pool"]),
         "pinned_pool": dict(result["pinned_pool"]),

@@ -405,7 +405,7 @@ def _make_profiled_epoch(
                 capture_prefetch_end = pipeline.prefetch_stats
                 resource_probe = getattr(
                     getattr(pipeline, "_module", None),
-                    "_lifetime_reclaim_stats_for_test",
+                    "_lifetime_reclaim_stats",
                     None,
                 )
                 native_resources = (

@@ -263,7 +263,6 @@ def main() -> int:
 
     sys.path.insert(0, str(args.source_root.resolve()))
     sys.path.insert(0, str(args.module_path.resolve()))
-    os.environ.pop("FASTLENS_PHASE3_NATIVE_DELEGATE", None)
     import torch
     import _fastlens_direct_dct as native
     import fastlens

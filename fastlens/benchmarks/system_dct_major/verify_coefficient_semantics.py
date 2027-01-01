@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
 
 import torch
@@ -30,7 +29,6 @@ def verify(contract_path: Path, output: Path, sample_count: int) -> None:
     device = torch.device(contract["execution"]["device"])
     root = Path(contract["models"]["rgbnomore_root"])
     config = contract["pipelines"]["dct_major_pushdown"]
-    os.environ["FASTLENS_PHASE6_NATIVE_PHYSICAL"] = "1"
     reader = DirectDctReader(config["manifest"], module_path=config["torch_binding_dir"])
     dataset = RawDctDataset(samples, root)
     raw = [dataset[index] for index in range(len(samples))]

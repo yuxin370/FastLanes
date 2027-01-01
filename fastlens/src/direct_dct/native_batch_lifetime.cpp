@@ -332,13 +332,6 @@ std::vector<ConsumerDependency> NativeBatchCompletion::consumer_dependencies() c
 	return consumers_;
 }
 
-NativeBatchLease::NativeBatchLease(std::shared_ptr<NativeBatchCompletion> completion)
-    : completion_(std::move(completion)) {
-	if (!completion_) {
-		throw std::invalid_argument("NativeBatchLease requires completion state");
-	}
-}
-
 NativeBatchLease::NativeBatchLease(
     std::shared_ptr<NativeBatchCompletion> completion,
     std::shared_ptr<jpeg::DirectDctBatch> backing_batch)
@@ -346,7 +339,7 @@ NativeBatchLease::NativeBatchLease(
 	, backing_owner_(backing_batch)
 	, backing_batch_(backing_batch.get()) {
 	if (!completion_ || !backing_owner_) {
-		throw std::invalid_argument("authoritative NativeBatchLease requires completion and backing batch");
+		throw std::invalid_argument("NativeBatchLease requires completion and backing batch");
 	}
 }
 
@@ -356,7 +349,7 @@ NativeBatchLease::NativeBatchLease(
     : completion_(std::move(completion))
 	, backing_owner_(std::move(backing_owner)) {
 	if (!completion_ || !backing_owner_) {
-		throw std::invalid_argument("authoritative NativeBatchLease requires completion and backing owner");
+		throw std::invalid_argument("NativeBatchLease requires completion and backing owner");
 	}
 }
 
@@ -424,32 +417,12 @@ bool NativeBatchLease::all_references_released_locked() const noexcept {
 }
 
 void NativeBatchLease::request_release_if_final() noexcept {
-	bool request = false;
 	{
 		std::lock_guard lock(mutex_);
-		if (!release_requested_ && all_references_released_locked()) {
-			release_requested_ = true;
-			request = true;
+		if (release_requested_ || !all_references_released_locked()) {
+			return;
 		}
-	}
-	if (request) {
-		request_release();
-	}
-}
-
-void NativeBatchLease::request_release() noexcept {
-	bool enqueue = false;
-	{
-		std::lock_guard lock(mutex_);
 		release_requested_ = true;
-		if (backing_owner_ && !reclaim_enqueued_) {
-			reclaim_enqueued_ = true;
-			enqueue = true;
-		}
-	}
-	if (!enqueue) {
-		completion_->request_release();
-		return;
 	}
 	auto self = shared_from_this();
 	NativeBatchReclaimQueue::instance().enqueue(self);
@@ -469,11 +442,6 @@ void NativeBatchLease::request_release() noexcept {
 	}
 }
 
-void NativeBatchLease::observe_legacy_reclaim_eligibility(const bool eligible) noexcept {
-	std::lock_guard lock(mutex_);
-	legacy_reclaim_eligible_ = eligible;
-}
-
 NativeBatchLeaseSnapshot NativeBatchLease::snapshot() const {
 	NativeBatchLeaseSnapshot out;
 	out.completion = completion_->snapshot();
@@ -483,21 +451,10 @@ NativeBatchLeaseSnapshot NativeBatchLease::snapshot() const {
 		out.released_storage_reference_count = released_storage_reference_count_;
 		out.all_storage_references_released =
 		    released_storage_reference_count_ == storage_reference_count_;
-		out.legacy_reclaim_eligible = legacy_reclaim_eligible_;
 		out.owner_reference_count = owner_reference_count_;
 		out.released_owner_reference_count = released_owner_reference_count_;
-		out.authoritative = static_cast<bool>(backing_owner_) || reclaim_enqueued_ || reclaim_executed_;
 		out.backing_storage_present = static_cast<bool>(backing_owner_);
 		out.reclaim_executed = reclaim_executed_;
-	}
-	if (out.legacy_reclaim_eligible && out.completion.reclaim_eligible) {
-		out.differential = NativeEligibilityDifferential::kEquivalentEligible;
-	} else if (out.legacy_reclaim_eligible) {
-		out.differential = NativeEligibilityDifferential::kNativeSafer;
-	} else if (out.completion.reclaim_eligible) {
-		out.differential = NativeEligibilityDifferential::kNativeEarlierUnsafe;
-	} else {
-		out.differential = NativeEligibilityDifferential::kBothBlocked;
 	}
 	return out;
 }
@@ -505,11 +462,6 @@ NativeBatchLeaseSnapshot NativeBatchLease::snapshot() const {
 jpeg::DirectDctBatch* NativeBatchLease::backing_batch() const noexcept {
 	std::lock_guard lock(mutex_);
 	return backing_owner_ ? backing_batch_ : nullptr;
-}
-
-bool NativeBatchLease::authoritative() const noexcept {
-	std::lock_guard lock(mutex_);
-	return static_cast<bool>(backing_owner_) || reclaim_enqueued_ || reclaim_executed_;
 }
 
 bool NativeBatchLease::try_reclaim() {

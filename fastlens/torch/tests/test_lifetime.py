@@ -109,6 +109,16 @@ class DirectDctLifetimeTests(unittest.TestCase):
         finally:
             handle.cleanup(7000)
 
+    def test_metrics_release_single_output_slot_before_next(self):
+        with mock.patch.dict(os.environ, {"FASTLENS_DIRECT_DCT_OUTPUT_SLOT_CAPACITY": "1"}):
+            pipeline = DirectDctReader(self.manifest).pipeline(VALIDATION).start([[0, 1, 2]] * 4)
+        self.addCleanup(pipeline.close)
+        for _ in range(4):
+            batch = next(pipeline)
+            del batch
+        torch.cuda.synchronize()
+        self.assertTrue(pipeline.metrics.complete)
+
     def test_metrics_finalize_after_consumer_completion(self):
         pipeline, batch = self.open_batch()
         value = batch.y.square().mean() + batch.cbcr.square().mean()
@@ -125,7 +135,7 @@ class DirectDctLifetimeTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FASTLENS_PHASE4_NATIVE_LIFETIME": "0"}):
             pipeline, batch = self.open_batch()
         self.assertEqual(pipeline._native._lifetime_backend_for_test, "legacy")
-        baseline = native._lifetime_reclaim_stats_for_test()["legacy"]["pending_reclaim_count"]
+        baseline = native._lifetime_reclaim_stats()["legacy"]["pending_reclaim_count"]
         y = batch.y
         expected = y.square().mean()
         torch.cuda.current_stream().synchronize()
@@ -136,7 +146,7 @@ class DirectDctLifetimeTests(unittest.TestCase):
         torch.cuda.current_stream().synchronize()
         native.manual_reclaim()
         self.assertEqual(
-            native._lifetime_reclaim_stats_for_test()["legacy"]["pending_reclaim_count"], baseline
+            native._lifetime_reclaim_stats()["legacy"]["pending_reclaim_count"], baseline
         )
 
 

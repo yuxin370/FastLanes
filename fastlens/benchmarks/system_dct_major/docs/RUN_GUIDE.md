@@ -24,7 +24,6 @@ CUDA device before timing:
 
 ```bash
 PYTHONPATH=.:build/fastlens/torch \
-FASTLENS_PHASE6_NATIVE_PHYSICAL=1 \
 python3 - <<'PY'
 from fastlens.profiles.rgbnomore import VALIDATION_CENTER_CROP_512
 from fastlens.torch import DirectDctReader

@@ -9,7 +9,6 @@ import hashlib
 import importlib
 import json
 import math
-import os
 import sys
 import threading
 import time
@@ -688,7 +687,6 @@ class FastLensAdapter(Adapter):
             raise ValueError(
                 f"FASTLENS block-major pipeline requires runtime_profile={BLOCK_MAJOR_RUNTIME_PROFILE!r}"
             )
-        os.environ["FASTLENS_PHASE6_NATIVE_PHYSICAL"] = "1"
         reader_started_ns = time.perf_counter_ns()
         self.reader = DirectDctReader(
             self.config["manifest"],

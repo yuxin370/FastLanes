@@ -2,7 +2,6 @@
 import argparse
 import csv
 import json
-import os
 from pathlib import Path
 import sys
 import time
@@ -30,7 +29,6 @@ def main():
     from fastlens.benchmarks.baselines.system_rgbnomore.shared.common import sha256_file
 
     torch.set_num_threads(8)
-    os.environ['FASTLENS_PHASE6_NATIVE_PHYSICAL'] = '1' if args.arm == 'block' else '0'
     contract = json.loads(args.contract.read_text())
     samples = sorted(json.loads(Path(contract['dataset']['sample_manifest']).read_text())['samples'],
                      key=lambda x: x['galp_image_id'])[:args.count]

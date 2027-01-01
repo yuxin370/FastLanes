@@ -41,10 +41,7 @@ struct NativeBatchCompletionSnapshot final {
 	bool      reclaim_eligible                  = false;
 };
 
-// Canonical native completion state. In authoritative mode it reuses the
-// producer event owned by DirectDctBatch and owns only the consumer events
-// needed to defer reclaim. Tests can drive the same state by
-// explicitly marking dependencies complete.
+// The producer event belongs to DirectDctBatch. Only consumer events are owned here.
 class NativeBatchCompletion final {
 public:
 	explicit NativeBatchCompletion(uint64_t batch_identity,
@@ -79,25 +76,15 @@ private:
 	std::unique_ptr<CudaState>      cuda_state_;
 };
 
-enum class NativeEligibilityDifferential : uint8_t {
-	kBothBlocked,
-	kEquivalentEligible,
-	kNativeSafer,
-	kNativeEarlierUnsafe,
-};
-
 struct NativeBatchLeaseSnapshot final {
 	NativeBatchCompletionSnapshot completion;
 	size_t                        storage_reference_count = 0U;
 	size_t                        released_storage_reference_count = 0U;
 	bool                          all_storage_references_released = true;
-	bool                          legacy_reclaim_eligible = false;
 	size_t                        owner_reference_count = 0U;
 	size_t                        released_owner_reference_count = 0U;
-	bool                          authoritative = false;
 	bool                          backing_storage_present = false;
 	bool                          reclaim_executed = false;
-	NativeEligibilityDifferential differential = NativeEligibilityDifferential::kBothBlocked;
 };
 
 struct NativeBatchReclaimQueueStats final {
@@ -110,11 +97,8 @@ struct NativeBatchReclaimQueueStats final {
 	size_t consumer_event_count = 0U;
 };
 
-// Native lifetime owner. The one-argument constructor observes completion for
-// tests; the two-argument constructors also retain the supplied backing storage.
 class NativeBatchLease final : public std::enable_shared_from_this<NativeBatchLease> {
 public:
-	explicit NativeBatchLease(std::shared_ptr<NativeBatchCompletion> completion);
 	NativeBatchLease(std::shared_ptr<NativeBatchCompletion> completion,
 	                 std::shared_ptr<jpeg::DirectDctBatch> backing_batch);
 	NativeBatchLease(std::shared_ptr<NativeBatchCompletion> completion,
@@ -131,12 +115,9 @@ public:
 	[[nodiscard]] bool release_storage_reference() noexcept;
 	void retain_owner_reference();
 	[[nodiscard]] bool release_owner_reference() noexcept;
-	void request_release() noexcept;
-	void observe_legacy_reclaim_eligibility(bool eligible) noexcept;
 
 	[[nodiscard]] NativeBatchLeaseSnapshot snapshot() const;
 	[[nodiscard]] jpeg::DirectDctBatch* backing_batch() const noexcept;
-	[[nodiscard]] bool authoritative() const noexcept;
 
 	static size_t reclaim_finished() noexcept;
 	static NativeBatchReclaimQueueStats reclaim_queue_stats() noexcept;
@@ -157,8 +138,6 @@ private:
 	size_t                                owner_reference_count_ = 0U;
 	size_t                                released_owner_reference_count_ = 0U;
 	bool                                  release_requested_ = false;
-	bool                                  legacy_reclaim_eligible_ = false;
-	bool                                  reclaim_enqueued_ = false;
 	bool                                  reclaim_executed_ = false;
 };
 

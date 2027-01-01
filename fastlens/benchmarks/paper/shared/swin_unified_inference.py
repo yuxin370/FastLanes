@@ -101,10 +101,10 @@ def main():
         loss_sum, correct1, correct5 = 0., 0, 0
         started = time.perf_counter()
         if args.path == 'imagelanes':
+            from fastlens.profiles.rgbnomore import SWINV2_BLOCK_MAJOR_VALIDATION
             from fastlens.torch import DirectDctReader
-            os.environ['FASTLENS_PHASE6_NATIVE_PHYSICAL'] = '1'
             reader = DirectDctReader(manifest)
-            source = reader.pipeline('rgbnomore-swinv2-block-major-validation-v1')
+            source = reader.pipeline(SWINV2_BLOCK_MAJOR_VALIDATION)
             # The physical reader needs full-shard coverage even for a short check.
             source.start([list(range(i, i+50)) for i in range(0, len(samples), 50)])
         else:

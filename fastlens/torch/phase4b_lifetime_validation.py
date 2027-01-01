@@ -21,7 +21,6 @@ IMAGE_BATCHES = ([0, 1, 2, 3], [4, 5, 6, 7])
 def _select_lifetime(native_lifetime: bool) -> None:
     # Both sides use the Phase-3 production scheduler.  Only the lifetime
     # construction-time choice changes.
-    os.environ.pop("FASTLENS_PHASE3_NATIVE_DELEGATE", None)
     os.environ["FASTLENS_PHASE4_NATIVE_LIFETIME"] = "1" if native_lifetime else "0"
 
 
@@ -47,11 +46,10 @@ def _run_once(
     schedule_repeats: int,
 ) -> dict[str, Any]:
     if native_lifetime is None:
-        os.environ.pop("FASTLENS_PHASE3_NATIVE_DELEGATE", None)
         os.environ.pop("FASTLENS_PHASE4_NATIVE_LIFETIME", None)
     else:
         _select_lifetime(native_lifetime)
-    before = dict(native_module._lifetime_reclaim_stats_for_test())
+    before = dict(native_module._lifetime_reclaim_stats())
     reader = DirectDctReader(manifest)
     pipeline = reader.pipeline(PROFILE)
     expected_backend = "native" if native_lifetime is not False else "legacy"
@@ -89,7 +87,7 @@ def _run_once(
     del pipeline, reader
     gc.collect()
     native_module.manual_reclaim()
-    after = dict(native_module._lifetime_reclaim_stats_for_test())
+    after = dict(native_module._lifetime_reclaim_stats())
     queue_name = "native" if native_lifetime is not False else "legacy"
     queue_before = dict(before[queue_name])
     queue_after = dict(after[queue_name])

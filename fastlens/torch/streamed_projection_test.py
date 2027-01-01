@@ -38,7 +38,7 @@ def shutdown_child(manifest, module_path):
         copied = value.clone()
     pipeline.close()
     del pipeline, value, batch
-    stats = native._lifetime_reclaim_stats_for_test()
+    stats = native._lifetime_reclaim_stats()
     if sum(stats[k]['pending_reclaim_count'] for k in ('native', 'legacy')) == 0:
         raise AssertionError('shutdown regression did not leave a deferred batch')
     consumer.synchronize()

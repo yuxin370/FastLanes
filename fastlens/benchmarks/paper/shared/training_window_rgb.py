@@ -298,7 +298,7 @@ def main():
     memory = None
     if args.memory:
         from fastlens.benchmarks.paper.shared.window_memory import WindowMemory
-        native_stats=(adapter.pipeline._module._lifetime_reclaim_stats_for_test
+        native_stats=(adapter.pipeline._module._lifetime_reclaim_stats
                       if args.pipeline=='imagelanes' and not args.model_only else None)
         memory = WindowMemory(args.output,native_stats=native_stats)
         memory.begin()

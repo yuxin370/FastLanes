@@ -53,7 +53,7 @@ def main() -> int:
 
 def run_smoke(manifest, mapping, mapping_sha256, *, synthetic=False, basic=False) -> int:
     microbatch_images = 2 if synthetic else int(os.environ.get("FASTLENS_DIRECT_DCT_PLS_TEST_MICROBATCH", "64"))
-    baseline = native_backend._lifetime_reclaim_stats_for_test()
+    baseline = native_backend._lifetime_reclaim_stats()
     if synthetic:
         # Leave the prepared pool in the native prefetch queue: exporting it
         # would add a Python-side producer lease and mask native early cleanup.
@@ -75,7 +75,7 @@ def run_smoke(manifest, mapping, mapping_sha256, *, synthetic=False, basic=False
         # Do not synchronize before closing: native destruction must protect
         # in-flight work without an exported tensor or consumer event.
         torch.cuda.synchronize()
-        after_close = native_backend._lifetime_reclaim_stats_for_test()
+        after_close = native_backend._lifetime_reclaim_stats()
         for pool_name in ("device_pool", "pinned_pool"):
             if after_close[pool_name]["in_use_bytes"] != baseline[pool_name]["in_use_bytes"]:
                 raise RuntimeError(f"unclaimed PLS pool retained allocations in {pool_name}")
@@ -172,7 +172,7 @@ def run_smoke(manifest, mapping, mapping_sha256, *, synthetic=False, basic=False
     torch.cuda.synchronize()
     native_backend.reclaim_direct_dct_pls_pools()
     gc.collect()
-    final = native_backend._lifetime_reclaim_stats_for_test()
+    final = native_backend._lifetime_reclaim_stats()
     if final["native"]["pending_reclaim_count"] != baseline["native"]["pending_reclaim_count"]:
         raise RuntimeError("PLS smoke left native owners pending after consumer completion")
     if final["native"]["reclaimed_batch_count"] <= baseline["native"]["reclaimed_batch_count"]:

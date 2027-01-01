@@ -1292,17 +1292,6 @@ py::dict aggregate_direct_dct_metrics(const py::iterable& snapshots) {
 }
 
 #ifdef FASTLENS_BUILD_TESTS
-const char* lifetime_differential_name(
-    const fastlens::direct_dct::NativeEligibilityDifferential differential) noexcept {
-	switch (differential) {
-	case fastlens::direct_dct::NativeEligibilityDifferential::kBothBlocked: return "both_blocked";
-	case fastlens::direct_dct::NativeEligibilityDifferential::kEquivalentEligible: return "equivalent_eligible";
-	case fastlens::direct_dct::NativeEligibilityDifferential::kNativeSafer: return "native_safer";
-	case fastlens::direct_dct::NativeEligibilityDifferential::kNativeEarlierUnsafe: return "native_earlier_unsafe";
-	}
-	return "unknown";
-}
-
 py::dict lifetime_snapshot_to_dict(
     const fastlens::direct_dct::NativeBatchLeaseSnapshot& snapshot) {
 	py::dict out;
@@ -1319,14 +1308,11 @@ py::dict lifetime_snapshot_to_dict(
 	out["storage_reference_count"] = snapshot.storage_reference_count;
 	out["released_storage_reference_count"] = snapshot.released_storage_reference_count;
 	out["all_storage_references_released"] = snapshot.all_storage_references_released;
-	out["legacy_reclaim_eligible"] = snapshot.legacy_reclaim_eligible;
 	out["native_reclaim_eligible"] = snapshot.completion.reclaim_eligible;
 	out["owner_reference_count"] = snapshot.owner_reference_count;
 	out["released_owner_reference_count"] = snapshot.released_owner_reference_count;
-	out["authoritative"] = snapshot.authoritative;
 	out["backing_storage_present"] = snapshot.backing_storage_present;
 	out["reclaim_executed"] = snapshot.reclaim_executed;
-	out["differential"] = lifetime_differential_name(snapshot.differential);
 	return out;
 }
 
@@ -1356,8 +1342,8 @@ public:
 	explicit TorchDirectDctNativeOwnerReference(
 	    std::shared_ptr<fastlens::direct_dct::NativeBatchLease> lease)
 	    : lease_(std::move(lease)) {
-		if (!lease_ || !lease_->authoritative()) {
-			throw std::invalid_argument("native owner reference requires an authoritative lease");
+		if (!lease_) {
+			throw std::invalid_argument("native owner reference requires a lease");
 		}
 		lease_->retain_owner_reference();
 	}
@@ -2447,8 +2433,11 @@ public:
 		return direct_dct_metrics_completion_to_dict(aggregator_.snapshot());
 	}
 
-	void progress() {
-		collect_ready();
+	void progress(const fastlens::direct_dct::NativeLogicalBatchPipeline& pipeline,
+	              const fastlens::direct_dct::NativePipelineState&        state) {
+		// A pending observation can be the last owner of an output slot.
+		// Once next() blocks on that slot, nobody else can retire the observation.
+		collect_ready(!pending_.empty() && state.live_output_slots == state.output_slot_capacity && !pipeline.ready());
 	}
 
 private:
@@ -2462,7 +2451,7 @@ private:
 		TorchDirectDctNativeOwnerReference native_reference;
 	};
 
-	void collect_ready() {
+	void collect_ready(const bool wait_for_producer = false) {
 		for (auto it = pending_.begin(); it != pending_.end();) {
 			auto* owner = it->get();
 			if (owner == nullptr) {
@@ -2470,8 +2459,11 @@ private:
 				continue;
 			}
 			if (!owner->try_finalize_execution_stats()) {
-				++it;
-				continue;
+				if (!wait_for_producer) {
+					++it;
+					continue;
+				}
+				static_cast<void>(owner->execution_stats());
 			}
 			const auto& stats = owner->execution_stats_ref();
 			aggregator_.observe_gpu_completion(
@@ -2545,12 +2537,9 @@ public:
 			throw py::stop_iteration();
 		}
 		try {
-			// Metrics keeps a native owner reference only until the producer
-			// timing event can be finalized. Release completed observations
-			// before bounded output admission waits for that lease.
-			metrics_.progress();
+			const auto wait_started = std::chrono::steady_clock::now();
+			metrics_.progress(pipeline_, state);
 			reclaim_finished_direct_dct_batches();
-			const auto wait_started   = std::chrono::steady_clock::now();
 			auto       batch          = TorchDirectDctBatch(pipeline_.next(), lifetime_backend_);
 			const auto ready_at       = std::chrono::steady_clock::now();
 			const auto native_metrics = pipeline_.prefetch_metrics();
@@ -3327,7 +3316,7 @@ PYBIND11_MODULE(_fastlens_direct_dct, m) {
 	      py::arg("snapshots"),
 	      "Aggregate stable Direct-DCT snapshots using the native metric descriptors.");
 	m.def("manual_reclaim", []() { return reclaim_finished_direct_dct_batches(); });
-	m.def("_lifetime_reclaim_stats_for_test", &direct_dct_lifetime_reclaim_stats);
+	m.def("_lifetime_reclaim_stats", &direct_dct_lifetime_reclaim_stats);
 #ifdef FASTLENS_BUILD_TESTS
 	m.def("_device_pool_reuse_probe_for_test", [](const size_t bytes, const size_t attempts) {
 		if (bytes == 0U || attempts == 0U || attempts > 16U) {

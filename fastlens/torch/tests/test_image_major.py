@@ -118,6 +118,25 @@ class ImageMajorTest(unittest.TestCase):
                 torch.testing.assert_close(batch.y[0], expected.y[index], rtol=0, atol=0)
                 torch.testing.assert_close(batch.cbcr[0], expected.cbcr[index], rtol=0, atol=0)
 
+    def test_prefetch_counts_only_batches_covered_by_submitted_shards(self):
+        from fastlens.diagnostics.direct_dct import pipeline_stats
+
+        reader = DirectDctReader(self.manifests[0], module_path=self.module)
+        with reader.pipeline(SWINV2_BLOCK_MAJOR_VALIDATION) as pipe:
+            pipe.start([[0], [1], [2], [3, 4]])
+            self.assertEqual(pipeline_stats(pipe)["prefetched_batch_count"], 3)
+            self.assertEqual(next(pipe).sample_ids, [0])
+            self.assertEqual(pipeline_stats(pipe)["prefetched_batch_count"], 4)
+            self.assertEqual([batch.sample_ids for batch in pipe], [[1], [2], [3, 4]])
+
+            pipe.start([[2], [3]])
+            self.assertEqual(next(pipe).sample_ids, [2])
+            stats = pipeline_stats(pipe)
+            self.assertTrue(stats["ready"])
+            self.assertTrue(stats["started"])
+            self.assertEqual(next(pipe).sample_ids, [3])
+        self.assertEqual(pipeline_stats(pipe)["prefetched_batch_count"], 0)
+
     def test_reordered_subset_with_duplicates_and_tail(self):
         import torch
 

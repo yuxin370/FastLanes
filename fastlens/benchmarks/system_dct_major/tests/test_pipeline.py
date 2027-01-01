@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import sys
 import inspect
-import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,7 +28,6 @@ from fastlens.benchmarks.system_dct_major.pipeline import (  # noqa: E402
     _training_step,
     _training_probe,
 )
-from fastlens.benchmarks.system_dct_major.common import BLOCK_MAJOR_RUNTIME_PROFILE
 
 
 class PipelineControlTest(unittest.TestCase):
@@ -197,26 +195,6 @@ class PipelineControlTest(unittest.TestCase):
         self.assertEqual(first.inputs[0].shape, (2, 3, 224, 224))
         self.assertEqual(first.inputs[0][0, 0, 0, 0].item(), 1.0)
         self.assertEqual(last.inputs[0][0, 0, 0, 0].item(), -1.0)
-
-    def test_native_physical_orchestration_is_enabled_before_reader_creation(self) -> None:
-        def make_reader(*args: object, **kwargs: object) -> None:
-            self.assertEqual(os.environ["FASTLENS_PHASE6_NATIVE_PHYSICAL"], "1")
-            raise RuntimeError("reader reached")
-
-        contract = {
-            "pipelines": {
-                "dct_major_coefficient_pushdown": {
-                    "preprocess": "native",
-                    "runtime_profile": BLOCK_MAJOR_RUNTIME_PROFILE,
-                    "manifest": "unused",
-                    "torch_binding_dir": "unused",
-                }
-            }
-        }
-        with mock.patch.dict(os.environ, {"FASTLENS_PHASE6_NATIVE_PHYSICAL": "0"}):
-            with mock.patch("fastlens.benchmarks.system_dct_major.pipeline.DirectDctReader", side_effect=make_reader):
-                with self.assertRaisesRegex(RuntimeError, "reader reached"):
-                    FastLensAdapter(contract, [], torch.device("cuda"), "dct_major_coefficient_pushdown")
 
     def test_native_logical_hot_path_has_no_python_physical_stitch_or_sync(self) -> None:
         source = inspect.getsource(FastLensAdapter.load)
