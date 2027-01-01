@@ -12,9 +12,13 @@
 #include "fls/std/span.hpp"
 #include "fls/std/variant.hpp"
 #include "fls/std/vector.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 
 namespace fastlanes {
 /*--------------------------------------------------------------------------------------------------------------------*/
+enum class EntryPointType : uint8_t;
 struct SegmentDescriptor;
 struct SegmentDescriptorT;
 
@@ -26,16 +30,21 @@ struct SegmentDescriptorT;
 template <typename PT>
 class EntryPointView {
 public:
-public:
-	explicit EntryPointView(span<PT>);
+	explicit EntryPointView(span<const std::byte> bytes);
 
-public:
-	n_t       size() const;
-	PT&       operator[](n_t index);
-	const PT& operator[](n_t index) const;
+	[[nodiscard]] n_t size() const {
+		return m_bytes.size() / sizeof(PT);
+	}
 
-public:
-	span<PT> entrypoint_span;
+	[[nodiscard]] PT operator[](n_t index) const {
+		// A packed entry-point table can start at any byte offset.
+		PT value;
+		std::memcpy(&value, m_bytes.data() + index * sizeof(PT), sizeof(PT));
+		return value;
+	}
+
+private:
+	span<const std::byte> m_bytes;
 };
 
 using entry_point_view_t =
@@ -66,6 +75,7 @@ public:
 /*--------------------------------------------------------------------------------------------------------------------*\
  * make_segment_view
 \*--------------------------------------------------------------------------------------------------------------------*/
+FLS_API SegmentView make_segment_view(EntryPointType type, span<const std::byte> points, span<std::byte> data);
 FLS_API SegmentView make_segment_view(span<std::byte> column_span, const SegmentDescriptor& segment_descriptor);
 
 /*--------------------------------------------------------------------------------------------------------------------*\

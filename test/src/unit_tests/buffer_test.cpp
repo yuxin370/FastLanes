@@ -4,13 +4,16 @@
 // test/src/unit_tests/buffer_test.cpp
 // ────────────────────────────────────────────────────────
 #include "fls/cor/lyt/buf.hpp"
+#include "fls/footer/segment_descriptor.hpp"
 #include "fls/reader/segment.hpp"
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <gtest/gtest.h>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -89,6 +92,27 @@ TEST(Buffer, GrowthPreservesRawWritesAndChecksBounds) {
 	EXPECT_THROW(borrowed.Append(input.data(), 1), std::length_error);
 	EXPECT_EQ(borrowed.mutable_data(), buf.data());
 	EXPECT_EQ(borrowed.Size(), buf.Capacity());
+}
+
+template <typename T>
+void check_unaligned_entry_points(EntryPointType type) {
+	const std::array<T, 3>                                offsets {3, 3, 8};
+	alignas(T) std::array<std::byte, 1 + sizeof(offsets)> packed {};
+	auto                                                  points = std::span(packed).subspan(1);
+	std::memcpy(points.data(), offsets.data(), points.size());
+	std::array<std::byte, 8> data {};
+	auto                     segment = make_segment_view(type, points, data);
+	segment.PointTo(1);
+	EXPECT_EQ(segment.Size(), 0U);
+	segment.PointTo(2);
+	EXPECT_EQ(segment.data, data.data() + 3);
+	EXPECT_EQ(segment.Size(), 5U);
+	EXPECT_THROW(make_segment_view(type, points.first(points.size() - 1), data), std::runtime_error);
+}
+
+TEST(Buffer, PackedEntryPointsPreserveEmptyAndNonemptyVectors) {
+	check_unaligned_entry_points<uint16_t>(EntryPointType::UINT16);
+	check_unaligned_entry_points<uint32_t>(EntryPointType::UINT32);
 }
 
 TEST(Buffer, SegmentGrowsWithinTheFileOffsetRange) {
