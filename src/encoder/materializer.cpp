@@ -111,15 +111,7 @@ struct material_visitor {
 		}
 	}
 	void operator()(const sp<dec_fls_str_uncompressed_opr>& opr, up<FLSStrColumn>& str_col) const {
-		for (n_t idx {0}; idx < CFG::VEC_SZ; ++idx) {
-			str_col->length_arr.push_back(opr->Length()[idx]);
-		}
-		const n_t old_size = str_col->byte_arr.size(); // Save the current size
-		const n_t new_size = opr->byte_arr_segment.Size();
-		str_col->byte_arr.resize(old_size + new_size);
-		if (new_size != 0) {
-			std::memcpy(str_col->byte_arr.data() + old_size, opr->Data(), new_size);
-		}
+		opr->Decode(str_col->byte_arr, str_col->length_arr);
 	}
 	void operator()(const sp<dec_fsst_opr>& opr, up<FLSStrColumn>& str_col) const {
 		opr->Decode(str_col->byte_arr, str_col->length_arr);

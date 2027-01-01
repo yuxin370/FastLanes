@@ -147,7 +147,7 @@ public:
 	[[nodiscard]] len_t*    Length() const;
 	void                    PointTo(const n_t a_vec_n);
 	static constexpr n_t    GetSizeOfOneVector() {
-		   return sizeof(ofs_t) * CFG::VEC_SZ;
+		return sizeof(len_t) * CFG::VEC_SZ;
 	}
 	[[nodiscard]] uint8_t**     FsstString() const;
 	[[nodiscard]] len_t*        FSSTLength() const;

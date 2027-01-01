@@ -464,6 +464,14 @@ TEST(MemoryTable, DictionaryBeyondInitialSegmentCapacityRoundTrips) {
 	}
 }
 
+TEST(MemoryTable, UncompressedStringsAcrossVectorBoundary) {
+	std::vector<std::string> values(fastlanes::CFG::VEC_SZ + 3);
+	// An odd byte count leaves the following length segment unaligned.
+	values.front()                 = "abc";
+	values[fastlanes::CFG::VEC_SZ] = "xy";
+	check_string_roundtrip(values, {values.size() - 1, 1}, {fastlanes::OperatorToken::EXP_UNCOMPRESSED_STR});
+}
+
 TEST(MemoryTable, AcceptsUint16Columns) {
 	const std::array<uint16_t, 3>                values {0, 1024, 65535};
 	const std::array<fastlanes::MemoryColumn, 1> columns {
