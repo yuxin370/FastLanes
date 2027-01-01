@@ -35,7 +35,7 @@ python -m pip install -r requirements.txt
 ## Install the FastLanes SDK
 
 Use the FastLanes integration checkout with GPU support. FastLens requires
-the `core` and `gpu` components of FLS 0.1.6. Build both projects with the
+the `core` and `gpu` components of FLS 0.1.7. Build both projects with the
 same CUDA toolkit and architecture. This example uses sibling repositories
 and targets an H100.
 
@@ -92,11 +92,11 @@ export CUDACXX="$CUDA_HOME/bin/nvcc" CUDAHOSTCXX=/usr/bin/g++
 variant="$WHEELS/$FLS_CUDA_VARIANT"
 mkdir -p "$variant"
 python -m pip wheel --no-deps --no-build-isolation -w "$WHEELS" ../FastLanes
-python -m pip install --no-index --find-links "$WHEELS" pyfastlanes==0.1.6.dev1
+python -m pip install --no-index --find-links "$WHEELS" pyfastlanes==0.1.7.dev1
 export CMAKE_ARGS="-DCUDAToolkit_ROOT=$CUDA_HOME"
 python -m pip wheel --no-deps --no-build-isolation -w "$variant" ../FastLanes/gpu
 python -m pip install --no-index --find-links "$WHEELS" --find-links "$variant" \
-  "pyfastlanes-gpu==0.1.6.dev1+$FLS_CUDA_VARIANT"
+  "pyfastlanes-gpu==0.1.7.dev1+$FLS_CUDA_VARIANT"
 python -m pip wheel --no-deps --no-build-isolation -w "$variant" .
 ```
 
