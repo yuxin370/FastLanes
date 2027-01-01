@@ -30,6 +30,10 @@ cmake --build build-sdk --parallel
 cmake --install build-sdk
 ```
 
+This preview pairs FLS 0.1.7 with the CPU and GPU wheels at 0.1.7.dev1
+and FastLens at 0.1.0.dev4. Rebuild native consumers against the matching
+SDK. The FLS file format is unchanged.
+
 `Connection::to_fls(path, worker_count)` uses the requested parallelism
 for row group preparation, encoding selection and writing. Calling
 `spell()` separately plans on one thread. The following write reuses

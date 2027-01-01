@@ -30,7 +30,7 @@ add_compile_definitions(NOMINMAX)
 
 
 # Project : ------------------------------------------------------------------------------------------------------------
-project(FastLanes VERSION 0.1.6)
+project(FastLanes VERSION 0.1.7)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
 
 
