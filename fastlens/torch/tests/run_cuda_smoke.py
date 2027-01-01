@@ -7,6 +7,7 @@ import unittest
 
 REQUIRED = {
     "test_image_major.py": {
+        "test_image_major.ImageMajorTest.test_chroma_8x_resize_rounding",
         "test_image_major.ImageMajorTest.test_reordered_subset_with_duplicates_and_tail",
         "test_image_major.ImageMajorTest.test_consumer_stream_keeps_output_alive_across_reads",
         "test_image_major.ImageMajorTest.test_rgb_requires_block_major",

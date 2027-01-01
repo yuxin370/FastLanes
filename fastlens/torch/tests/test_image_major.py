@@ -60,6 +60,28 @@ class ImageMajorTest(unittest.TestCase):
             ], check=True, stdout=subprocess.DEVNULL)
             cls.manifests.append(store / "manifest.bin")
 
+    def test_chroma_8x_resize_rounding(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            image = Image.new("YCbCr", (512, 512), (128, 128, 128))
+            # Change one 4:2:0 chroma sample at the top left of the 224 crop.
+            image.paste((128, 46, 128), (144, 144, 146, 146))
+            image.save(source / "sample.jpg", subsampling=2, qtables=[[1] * 64, [1] * 64])
+            profile = DctModelProfile(112, ((0, 0), (1, 1), (2, 0)))
+            crop = dict(x=144, y=144, width=224, height=224)
+            for layout in ("block-major", "image-major"):
+                store = root / layout
+                self.assertEqual(cli.main(["convert", str(source), "--output", str(store), "--layout", layout]), 0)
+                with DirectDctPipeline(store / "manifest.bin", profile=profile, module_path=self.module) as pipe:
+                    batch, = pipe.start([[0]], transforms_by_batch=[[dict(crop=crop, horizontal_flip=False)]])
+                    # RGB-no-more FP32 resize gives -0.500000715. The generic
+                    # horizontal-first transform gave -0.499998361 and rounded to 0.
+                    self.assertEqual(batch.projected[0, 1, 5, 0].item(), -1)
+
     def test_reordered_subset_with_duplicates_and_tail(self):
         import torch
 

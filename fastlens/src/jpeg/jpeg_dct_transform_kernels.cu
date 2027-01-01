@@ -16,6 +16,23 @@ __device__ __constant__ float kReferenceUp4Conversion[8U * 32U] = {
 #include "jpeg/jpeg_dct_reference_up4.inc"
 };
 
+__device__ __constant__ float kReferenceUp8Conversion[8U * 64U] = {
+#include "jpeg/jpeg_dct_reference_up8.inc"
+};
+
+__device__ __forceinline__ const float* reference_upsample_conversion(uint32_t factor) {
+	switch (factor) {
+	case 2:
+		return kReferenceDown2Conversion;
+	case 4:
+		return kReferenceUp4Conversion;
+	case 8:
+		return kReferenceUp8Conversion;
+	default:
+		return nullptr;
+	}
+}
+
 __device__ __forceinline__ uint8_t natural_to_physical_coeff_device(const uint8_t natural,
                                                                     const uint8_t zigzag_columns) {
 	if (zigzag_columns == 0) {
@@ -692,9 +709,20 @@ transformed_dct_grid_integer_upsample_kernel(const DeviceCoeffBinding* __restric
 			source[coefficient] = float(min(clamp_max, max(clamp_min, int32_t(value) * quant)));
 		}
 		__syncthreads();
-		const bool reference_upscale = ux == uy && (ux == 2 || ux == 4);
-		const auto horizontal_count  = projection->horizontal_count[component];
-		if (!reference_upscale) {
+		const auto* conversion       = ux == uy ? reference_upsample_conversion(ux) : nullptr;
+		const auto  horizontal_count = projection->horizontal_count[component];
+		if (conversion) {
+			// Compute all vertical phases together so the horizontal pass
+			// can reuse them without synchronizing for each output row.
+			for (uint32_t t = threadIdx.x; t < uy * 64U; t += blockDim.x) {
+				const auto y = t / 64U, f = t % 64U;
+				float      sum = 0.F;
+				for (uint32_t k = 0; k < 8; ++k)
+					sum = dct_grid_madd_rn(
+					    conversion[k * ux * 8 + y * 8 + f / 8], __fmul_rn(source[k * 8 + f % 8], float(ux)), sum);
+				intermediate[t] = sum;
+			}
+		} else {
 			// Reuse each horizontal phase across every vertical output phase.
 			for (uint32_t t = threadIdx.x; t < ux * horizontal_count; t += blockDim.x) {
 				const auto x   = t / horizontal_count;
@@ -708,55 +736,40 @@ transformed_dct_grid_integer_upsample_kernel(const DeviceCoeffBinding* __restric
 					    sum);
 				intermediate[x * 64 + f] = sum;
 			}
-			__syncthreads();
 		}
-		for (uint32_t y = 0; y < uy; ++y) {
-			const auto* conversion = ux == 2 ? kReferenceDown2Conversion : kReferenceUp4Conversion;
-			if (reference_upscale) {
-				// Preserve the CPU-reference vertical-first rounding order for 2x/4x.
-				if (threadIdx.x < 64) {
-					const auto f   = threadIdx.x;
-					float      sum = 0.F;
-					for (uint32_t k = 0; k < 8; ++k)
-						sum = dct_grid_madd_rn(
-						    conversion[k * ux * 8 + y * 8 + f / 8], __fmul_rn(source[k * 8 + f % 8], float(ux)), sum);
-					intermediate[f] = sum;
-				}
-				__syncthreads();
+		__syncthreads();
+		// Each thread writes one projected frequency at one output position.
+		for (uint32_t t = threadIdx.x; t < ux * uy * frequencies; t += blockDim.x) {
+			const auto x = t % ux, y = (t / ux) % uy, slot = t / (ux * uy);
+			const auto f   = projection->frequencies[component][slot];
+			float      sum = 0.F;
+			for (uint32_t k = 0; k < 8; ++k) {
+				if (conversion)
+					sum = dct_grid_madd_rn(
+					    intermediate[y * 64 + (f / 8) * 8 + k], conversion[k * ux * 8 + x * 8 + f % 8], sum);
+				else
+					sum = dct_grid_madd_rn(
+					    intermediate[x * 64 + k * 8 + f % 8],
+					    planless_axis_phase_weight(
+					        phase_matrices, descriptor.y_phase_matrix_base, uy, 1, sy, oy + y, f / 8, k),
+					    sum);
 			}
-			// Compute in spatial store order so each thread writes its own result.
-			for (uint32_t t = threadIdx.x; t < ux * frequencies; t += blockDim.x) {
-				const auto x = t % ux, slot = t / ux;
-				const auto f   = projection->frequencies[component][slot];
-				float      sum = 0.F;
-				for (uint32_t k = 0; k < 8; ++k) {
-					if (reference_upscale)
-						sum = dct_grid_madd_rn(
-						    intermediate[(f / 8) * 8 + k], conversion[k * ux * 8 + x * 8 + f % 8], sum);
-					else
-						sum = dct_grid_madd_rn(
-						    intermediate[x * 64 + k * 8 + f % 8],
-						    planless_axis_phase_weight(
-						        phase_matrices, descriptor.y_phase_matrix_base, uy, 1, sy, oy + y, f / 8, k),
-						    sum);
-				}
-				store_planless_dct_grid_value(image,
-				                              component,
-				                              ox + x,
-				                              oy + y,
-				                              y_output_width,
-				                              y_output_height,
-				                              cbcr_output_width,
-				                              cbcr_output_height,
-				                              f,
-				                              dct_grid_add_rn(0.F, sum),
-				                              true,
-				                              y_accum,
-				                              cbcr_accum,
-				                              projection);
-			}
-			__syncthreads();
+			store_planless_dct_grid_value(image,
+			                              component,
+			                              ox + x,
+			                              oy + y,
+			                              y_output_width,
+			                              y_output_height,
+			                              cbcr_output_width,
+			                              cbcr_output_height,
+			                              f,
+			                              dct_grid_add_rn(0.F, sum),
+			                              true,
+			                              y_accum,
+			                              cbcr_accum,
+			                              projection);
 		}
+		__syncthreads();
 	}
 }
 
@@ -1144,8 +1157,9 @@ transformed_dct_grid_planless_kernel(const DeviceCoeffBinding* __restrict column
 		const uint32_t output_frequency_count = projection ? projection->frequency_count[component] : 64U;
 		const uint32_t horizontal_count       = projection ? projection->horizontal_count[component] : 64U;
 		const auto     up_factor              = static_cast<uint32_t>(descriptor.x_up_factor);
-		const bool     reference_upscale =
-		    x_down == 1U && y_down == 1U && descriptor.y_up_factor == up_factor && (up_factor == 2U || up_factor == 4U);
+		const auto*    conversion             = x_down == 1U && y_down == 1U && descriptor.y_up_factor == up_factor
+		                                            ? reference_upsample_conversion(up_factor)
+		                                            : nullptr;
 		if (output_frequency_count == 0U) {
 			continue;
 		}
@@ -1212,11 +1226,10 @@ transformed_dct_grid_planless_kernel(const DeviceCoeffBinding* __restrict column
 					cached_source_x        = source_x_block;
 					cached_source_y        = source_y_block;
 				}
-				if (reference_upscale) {
+				if (conversion) {
 					// Match CPU upsample_dct: scale the source by sqrt(L*M), then
 					// apply the unscaled FP32 conversion vertically and horizontally.
 					// Distributing sqrt(L) into each axis changes half-integer results.
-					const auto* conversion = up_factor == 2U ? kReferenceDown2Conversion : kReferenceUp4Conversion;
 					const auto  stride     = up_factor * 8U;
 					const auto  phase_y    = (output_y % up_factor) * 8U;
 					const auto  phase_x    = (output_x % up_factor) * 8U;
