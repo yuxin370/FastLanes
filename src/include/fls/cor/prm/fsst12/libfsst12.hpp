@@ -103,7 +103,7 @@ struct Symbol12 {
 				symbol[i] = input[i];
 			set_code_len(FSST12_CODE_MASK, len);
 		} else {
-			*(u64*)symbol = *(u64*)input;
+			std::memcpy(symbol, input, sizeof(symbol));
 			set_code_len(FSST12_CODE_MASK, 8);
 		}
 	}

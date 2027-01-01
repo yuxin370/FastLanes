@@ -40,10 +40,15 @@ template <typename PT, typename ST>
 ST encode_value(const PT value, const factor_idx_t factor_idx, const exponent_idx_t exponent_idx) {
 	PT tmp_encoded_value = value * Constants<PT>::EXP_ARR[exponent_idx] * Constants<PT>::FRAC_ARR[factor_idx];
 	if (is_impossible_to_encode<PT>(tmp_encoded_value)) {
-		return static_cast<ST>(Constants<PT>::ENCODING_UPPER_LIMIT);
+		return std::numeric_limits<ST>::min();
 	}
 
 	tmp_encoded_value = tmp_encoded_value + Constants<PT>::MAGIC_NUMBER - Constants<PT>::MAGIC_NUMBER;
+	// Rounding can reach the positive power of two just beyond the signed range.
+	constexpr PT lower = static_cast<PT>(std::numeric_limits<ST>::min());
+	if (tmp_encoded_value < lower || tmp_encoded_value >= -lower) {
+		return std::numeric_limits<ST>::min();
+	}
 	return static_cast<ST>(tmp_encoded_value);
 }
 

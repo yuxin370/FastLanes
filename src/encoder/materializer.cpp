@@ -28,6 +28,7 @@
 #include "fls/std/span.hpp"
 #include "fls/table/rowgroup.hpp"
 #include <cstdint>
+#include <cstring>
 #include <type_traits> // for std::make_signed_t
 
 namespace fastlanes {
@@ -119,11 +120,13 @@ struct material_visitor {
 	// DICT
 	template <typename KEY_PT, typename INDEX_PT>
 	void operator()(const sp<dec_dict_opr<KEY_PT, INDEX_PT>>& dict_expr, up<TypedCol<KEY_PT>>& typed_col) const {
-		const auto* key_p   = dict_expr->Keys();
+		const auto* key_p   = dict_expr->key_segment_view.data_span.data();
 		const auto* index_p = dict_expr->Index();
 
 		for (n_t idx {0}; idx < CFG::VEC_SZ; ++idx) {
-			typed_col->data.push_back(key_p[index_p[idx]]);
+			KEY_PT key;
+			std::memcpy(&key, key_p + index_p[idx] * sizeof(KEY_PT), sizeof(key));
+			typed_col->data.push_back(key);
 		}
 	}
 	template <typename INDEX_PT>
