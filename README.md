@@ -16,19 +16,19 @@
 
 | 本地目录 | 公开分支 | 本次审查的提交 | 本分支的比较起点 |
 | --- | --- | --- | --- |
-| `FastLanes/` | [simulate/sdk](https://github.com/yuxin370/FastLanes/tree/simulate/sdk) | [bfc3288](https://github.com/yuxin370/FastLanes/tree/bfc328869e753ea28dfb66bd9076b7722632231f) | `9162863`，模拟合并前的上游 dev |
-| `FastLens/` | [simulate/fastlens](https://github.com/yuxin370/FastLanes/tree/simulate/fastlens) | [4e25190](https://github.com/yuxin370/FastLanes/tree/4e2519088ad2886ef7b57672ae49d9c941283852) | `5586851`，双布局与 SDK 接入前的 Release v1 |
+| `FastLanes/` | [simulate/sdk](https://github.com/yuxin370/FastLanes/tree/simulate/sdk) | [1c1b640](https://github.com/yuxin370/FastLanes/tree/1c1b640a4d9b761df868d366c22b9b7dc0039da0) | `9162863`，模拟合并前的上游 dev |
+| `FastLens/` | [simulate/fastlens](https://github.com/yuxin370/FastLanes/tree/simulate/fastlens) | [681b241](https://github.com/yuxin370/FastLanes/tree/681b241836c3f24ba94d1b813e44fd0f0c2277b6) | `5586851`，双布局与 SDK 接入前的 Release v1 |
 | `kit/` | [simulate/review](https://github.com/yuxin370/FastLanes/tree/simulate/review) | 本教程与示例 | 独立文档分支 |
 
 ```bash
-export ROOT="$HOME/fastlens-check-bfc3288"
+export ROOT="$HOME/fastlens-check-1c1b640"
 mkdir -p "$ROOT"
 cd "$ROOT"
 URL=https://github.com/yuxin370/FastLanes.git
-SDK=bfc328869e753ea28dfb66bd9076b7722632231f
-LENS=4e2519088ad2886ef7b57672ae49d9c941283852
+SDK=1c1b640a4d9b761df868d366c22b9b7dc0039da0
+LENS=681b241836c3f24ba94d1b813e44fd0f0c2277b6
 git clone --single-branch --depth 1 -b simulate/review "$URL" kit
-git clone --single-branch --depth 32 -b simulate/sdk "$URL" FastLanes
+git clone --single-branch --depth 64 -b simulate/sdk "$URL" FastLanes
 git clone --single-branch --depth 32 -b simulate/fastlens "$URL" FastLens
 git -C FastLanes switch --detach "$SDK"
 git -C FastLens switch --detach "$LENS"
@@ -36,27 +36,32 @@ git -C FastLanes rev-parse HEAD
 git -C FastLens rev-parse HEAD
 ```
 
-核对末两行分别等于 `$SDK` 和 `$LENS`。若以后分支前移导致浅克隆找不到固定提交，在对应目录执行 `git fetch --depth 32 origin <完整提交号>` 后再切换。两个源码目录不能互相覆盖，直接比较两个分支头会把项目结构差异混进功能变更。
+核对末两行分别等于 `$SDK` 和 `$LENS`。若以后分支前移导致浅克隆找不到固定提交，在对应目录执行 `git fetch --depth 64 origin <完整提交号>` 后再切换。两个源码目录不能互相覆盖，直接比较两个分支头会把项目结构差异混进功能变更。
 
 <a id="review"></a>
 ## 2　怎样 review
 
 ### 2.1 复审本次修复
 
-第五轮整改只更新公开预览，稳定版仍暂缓。先看[上轮教程](https://github.com/yuxin370/FastLanes/tree/1b3c9c38f321553ac284d09fc259d6dd7f56d5d9)、[本轮 SDK 增量](https://github.com/yuxin370/FastLanes/compare/2a6b82f05dcc692b23b657918a6304a4d4d807dc...bfc328869e753ea28dfb66bd9076b7722632231f)和[本轮 FastLens 增量](https://github.com/yuxin370/FastLanes/compare/858758d2e3f66c0c4657654a20970cc39b598af8...4e2519088ad2886ef7b57672ae49d9c941283852)。在第 1 节的工作目录可直接核对
+本轮更新 SDK 选列读取、并行编码和 FastLens 的批次管理。可对照[上一版教程](https://github.com/yuxin370/FastLanes/tree/58caeca54a17f18cb29fd782e5acfdd3ca1957dc)、[SDK 增量](https://github.com/yuxin370/FastLanes/compare/bfc328869e753ea28dfb66bd9076b7722632231f...1c1b640a4d9b761df868d366c22b9b7dc0039da0)和[FastLens 增量](https://github.com/yuxin370/FastLanes/compare/4e2519088ad2886ef7b57672ae49d9c941283852...681b241836c3f24ba94d1b813e44fd0f0c2277b6)。
 
 ```bash
 cd "$ROOT"
-git -C FastLanes log --reverse --oneline 2a6b82f..HEAD
-git -C FastLens log --reverse --oneline 858758d..HEAD
-git -C FastLanes diff --check 2a6b82f HEAD
-git -C FastLens diff --check 858758d HEAD
-git -C FastLanes diff 2a6b82f HEAD -- src/cor/lyt/buf.cpp test/src/unit_tests/buffer_test.cpp gpu/src/format/reader.cu .github/workflows/gpu-sdk.yml
-git -C FastLens diff 858758d HEAD -- fastlens/src/jpeg/jpeg_dct_device.cu fastlens/torch/direct_dct_pls_torch.cpp fastlens/torch/tests/test_image_major.py
+git -C FastLanes log --reverse --oneline bfc3288..HEAD
+git -C FastLens log --reverse --oneline 4e25190..HEAD
+git -C FastLanes diff --check bfc3288 HEAD
+git -C FastLens diff --check 4e25190 HEAD
+git -C FastLanes diff bfc3288 HEAD -- src/reader/vector_read_plan.cpp gpu/src/format/reader.cu
+git -C FastLens diff 4e25190 HEAD -- fastlens/src/direct_dct fastlens/torch/tests
 ```
 
 | 提交 | 复审要点 | 回归测试 |
 | --- | --- | --- |
+| SDK `59d8314` | 按字节读取非对齐数据，修正 ALP 越界转换和 FSST 尾部读取 | `MemoryTable.*`、`Buffer.*` |
+| SDK `9c9e0f5` | 并行准备行组、选择编码，按输入顺序写出 | `ParallelEncoder.*`、`AlpEncoderScratch.*` |
+| SDK `2f89f4c`、FastLens `aeb73e8` | 选列计划与零拷贝视图共用行组信息，批读按请求顺序返回 | `Reader.CompactV3*`、`ReadSourceTest.*` |
+| FastLens `c70998c` | 单槽阻塞前释放已完成的统计引用，按实际提交的分片计算预取批数 | `test_metrics_release_single_output_slot_before_next`、`test_prefetch_counts_only_batches_covered_by_submitted_shards` |
+| FastLens `d836650`、`f8bbf94` | B8 下采样矩阵在线程启动前初始化，8 倍上采样按参考实现取整 | `test_b8_compact.py`、`test_chroma_8x_resize_rounding` |
 | SDK `722fe4c` | `Rewind(offset)` 按自有容量检查偏移，越界抛出 `std::length_error` 并保留借用状态 | `Buffer.RewindChecksOwnedCapacityBeforeLeavingBorrowedStorage` |
 | SDK `9210691`、FastLens `0d4e3a1` | 稀疏预加载、行组视图和批量读取在部分线程启动失败时先回收已启动线程，再向调用方传播异常 | 第 9.1 节的故障注入 |
 | FastLens `4e25190` | 投影训练与推理都接受有限、非零的归一化除数 | `test_projected_normalization_accepts_negative_divisors` |
@@ -91,16 +96,16 @@ git -C FastLens diff --shortstat 5586851 HEAD -- third_party/fastlanes
 git -C FastLens ls-files third_party/fastlanes
 ```
 
-最后一条应无输出。单独看被删除的内嵌依赖，避免几十万行删除淹没图像逻辑。`diff --check` 只查空白等补丁问题。在线可看 [SDK 完整对比](https://github.com/yuxin370/FastLanes/compare/916286313e0c0a43ee6f990a098b1727b36e1a76...bfc328869e753ea28dfb66bd9076b7722632231f) 和 [FastLens 完整对比](https://github.com/yuxin370/FastLanes/compare/55868518b6b5e5ca0649dcd869fe5d1954702218...4e2519088ad2886ef7b57672ae49d9c941283852)。GitHub 截断大 diff 时，以本地命令为准。
+最后一条应无输出。单独看被删除的内嵌依赖，避免几十万行删除淹没图像逻辑。`diff --check` 只查空白等补丁问题。在线可看 [SDK 完整对比](https://github.com/yuxin370/FastLanes/compare/916286313e0c0a43ee6f990a098b1727b36e1a76...1c1b640a4d9b761df868d366c22b9b7dc0039da0) 和 [FastLens 完整对比](https://github.com/yuxin370/FastLanes/compare/55868518b6b5e5ca0649dcd869fe5d1954702218...681b241836c3f24ba94d1b813e44fd0f0c2277b6)。GitHub 截断大 diff 时，以本地命令为准。
 
 ### 2.3 按功能审查，从写入追到模型输入
 
 | 顺序 | 先看哪些提交和文件 | 审查时具体问什么 |
 | --- | --- | --- |
-| 1. CPU 接口与编码 | FastLanes `ee0d589`、`6d56533`、`f6bf92d` 分别模拟 PR #74、#75、#76，随后是 `4c5c494`。从 `src/include/fls/connection.hpp` 追到 `src/table/memory_table.cpp`、`src/encoder/encoder.cpp`、`src/reader/range_reader.cpp` | 内存列、显式行组、越界与尾组如何处理？并行写入是否保持顺序？文件和内存的范围读取是否一致？ |
-| 2. GPU 的通用接口 | FastLanes `647509b`、`6371d3f`、`74ed6a8`、`aec9dd4`。先读 [decode.hpp](https://github.com/yuxin370/FastLanes/blob/bfc328869e753ea28dfb66bd9076b7722632231f/gpu/include/fls/gpu/decode.hpp)，再读 `gpu/src/api/decode.cu`、`gpu/src/cuda/memory/device_pool.cpp` | 全列、稀疏列、向量选择和字典引用是否保留物理下标？工作区何时可复用？不同 GPU 的池是否隔离？ |
+| 1. CPU 接口与编码 | FastLanes `ee0d589`、`6d56533`、`f6bf92d` 分别模拟 PR #74、#75、#76，随后是 `4c5c494`。从 `src/include/fls/connection.hpp` 追到 `src/table/memory_table.cpp`、`src/encoder/encoder.cpp`、`src/io/read_source.cpp` | 内存列、显式行组、越界与尾组如何处理？并行写入是否保持顺序？文件和内存的范围读取是否一致？ |
+| 2. GPU 的通用接口 | FastLanes `647509b`、`6371d3f`、`74ed6a8`、`aec9dd4`。先读 [decode.hpp](https://github.com/yuxin370/FastLanes/blob/1c1b640a4d9b761df868d366c22b9b7dc0039da0/gpu/include/fls/gpu/decode.hpp)，再读 `gpu/src/api/decode.cu`、`gpu/src/cuda/memory/device_pool.cpp` | 全列、稀疏列、向量选择和字典引用是否保留物理下标？工作区何时可复用？不同 GPU 的池是否隔离？ |
 | 3. 两种布局和容器 | FastLens `77ef22f`、`5fae863`、`886161a`、`ef55061`。看 `fastlens/src/jpeg/jpeg_dct_container.cpp`、`jpeg_dct_shard_writer.cpp` 和 `fastlens/src/format/compact_descriptor_v3.cpp` | Block-major 是否仍默认？Image-major 的图像目录、几何、紧凑列大小和选中的编码表达式能否正确恢复？损坏的索引是否被拒绝？ |
-| 4. 图像请求交给 GPU | FastLens `fastlens/src/jpeg/jpeg_dct_planner.cpp` → [jpeg_dct_device.cu](https://github.com/yuxin370/FastLanes/blob/4e2519088ad2886ef7b57672ae49d9c941283852/fastlens/src/jpeg/jpeg_dct_device.cu#L4383) → `jpeg_dct_gather_kernels.cu`。重点看 `32b48c0` | Crop 与源频率如何转成列和向量？是否先解析依赖？全列如何进入 SDK 快速路径？稀疏读取、重复 ID、跨分区结果是否仍按请求顺序？ |
+| 4. 图像请求交给 GPU | FastLens `fastlens/src/jpeg/jpeg_dct_planner.cpp` → [jpeg_dct_device.cu](https://github.com/yuxin370/FastLanes/blob/681b241836c3f24ba94d1b813e44fd0f0c2277b6/fastlens/src/jpeg/jpeg_dct_device.cu#L4383) → `jpeg_dct_gather_kernels.cu`。重点看 `32b48c0` | Crop 与源频率如何转成列和向量？是否先解析依赖？全列如何进入 SDK 快速路径？稀疏读取、重复 ID、跨分区结果是否仍按请求顺序？ |
 | 5. Tensor、调度与训练 | FastLens `fastlens/torch/direct_dct.py`、`direct_dct_torch.cpp`、`fastlens/src/direct_dct/native_logical_batch_pipeline.cpp`、`fastlens/src/api/direct_dct_pls.cpp` | 生产者事件由谁等待？Tensor 被保留或交给另一条流时存储是否仍有效？PLS 排序与标签、增强是否匹配？ |
 | 6. 发布边界 | FastLens `f138143`、`8163013`、`6b612ab`。对照两边的 `CMakeLists.txt`、`cmake/FLSConfig.cmake.in`、`fastlens/cmake/FastLensConfig.cmake.in` 和三个 `pyproject.toml` | 只装 CPU 能否转换？独立进程能否找到安装后的库？原生接口与 Python 是否共享 GPU 解码器？已存在的论文目录有无进入 wheel？ |
 
@@ -166,7 +171,7 @@ export SM=90
 
 ### 4.1 构建一次基础 wheel
 
-两种 CUDA 组合复用同一份基础 wheel。**第五轮沿用第四轮的 ABI 1 和三个包的预览版本。** 请从固定提交重建，使用独立的安装前缀、构建目录和虚拟环境，避免复用同名旧 wheel。GPU 库调用 0.1.6 新增的规划接口，CPU 库、GPU 库和原生客户端需配套构建。以下步骤假设系统已提供 CMake 和 Ninja，构建工具与运行时依赖分开安装。
+两种 CUDA 组合复用同一份基础 wheel。**本轮沿用 ABI 1，三个包的预览版本已更新。** 请从固定提交重建，使用独立的安装前缀、构建目录和虚拟环境，避免复用同名旧 wheel。GPU 库调用 0.1.8 新增的 compile_vector_read_plan 重载，CPU 库、GPU 库和原生客户端需配套构建。以下步骤假设系统已提供 CMake 和 Ninja，构建工具与运行时依赖分开安装。
 
 ```bash
 cd "$ROOT"
@@ -183,7 +188,7 @@ deactivate
 cd "$ROOT"
 python3.11 -m venv .venv-cpu
 source .venv-cpu/bin/activate
-python -m pip install --no-index --find-links "$WHEELS" 'pyfastlanes==0.1.6.dev1'
+python -m pip install --no-index --find-links "$WHEELS" 'pyfastlanes==0.1.8.dev1'
 python -m pip check
 mkdir cpu-demo
 (cd cpu-demo && python ../kit/examples/cpu.py)
@@ -202,7 +207,7 @@ reader = fls.connect()
 reader.read_fls("second.fls").to_csv("second.csv")
 ```
 
-应看到 `wheel 0.1.6.dev1 core 0.1.6 rows 2051`。前者为 Python 分发版本，后者为原生接口版本。继续用同一个 wheel 作为 CMake 安装前缀。
+应看到 `wheel 0.1.8.dev1 core 0.1.8 rows 2051`。前者为 Python 分发版本，后者为原生接口版本。继续用同一个 wheel 作为 CMake 安装前缀。
 
 ```bash
 cd "$ROOT"
@@ -295,12 +300,12 @@ cmake --install build-core
 
 ### 5.2 外部工程如何链接
 
-本轮原生 SDK 版本为 0.1.6。Linux 安装的共享库使用 `libFastLanes.so.1` 和 `libFlsGpu.so.1`，只安装带 ABI 号的库。请使用下方导出的 CMake 目标。旧版 0.1.4 的原生消费者与新版库不能混用。磁盘上的 FLS 版本标记仍为 0.1.4。
+本轮原生 SDK 版本为 0.1.8。Linux 安装的共享库使用 `libFastLanes.so.1` 和 `libFlsGpu.so.1`，只安装带 ABI 号的库。请使用下方导出的 CMake 目标。旧版 0.1.4 的原生消费者与新版库不能混用。磁盘上的 FLS 版本标记仍为 0.1.4。
 
 [可直接编译的 CMakeLists.txt](examples/CMakeLists.txt) 使用 C++20。已有项目只需为用到的组件链接对应 target。
 
 ```cmake
-find_package(FLS 0.1.6 EXACT CONFIG REQUIRED COMPONENTS core gpu)
+find_package(FLS 0.1.8 EXACT CONFIG REQUIRED COMPONENTS core gpu)
 target_link_libraries(my_gpu_app PRIVATE FLS::gpu)
 find_package(FastLens CONFIG REQUIRED)
 target_link_libraries(my_image_app PRIVATE FastLens::core)
@@ -356,9 +361,9 @@ auto batch = context.decode_async(requests);
 
 | 安装选择 | 分发与版本（以 cu128 为例） | 用法 |
 | --- | --- | --- |
-| `pyfastlanes` | `pyfastlanes==0.1.6.dev1` | `import pyfastlanes`、`FLS::core` |
-| `pyfastlanes[gpu]` | 上一项加 `pyfastlanes-gpu==0.1.6.dev1+cu128` | 安装共享库、头文件、CMake `FLS::gpu` 和 CUDA runtime。没有同名 `import pyfastlanes_gpu` |
-| `pyfastlanes[fastlens]` | 再加 `pyfastlanes-fastlens==0.1.0.dev3+cu128`、匹配的 Torch 与 NumPy | `fastlens` 命令、`from fastlens.torch import ...` |
+| `pyfastlanes` | `pyfastlanes==0.1.8.dev1` | `import pyfastlanes`、`FLS::core` |
+| `pyfastlanes[gpu]` | 上一项加 `pyfastlanes-gpu==0.1.8.dev1+cu128` | 安装共享库、头文件、CMake `FLS::gpu` 和 CUDA runtime。没有同名 `import pyfastlanes_gpu` |
+| `pyfastlanes[fastlens]` | 再加 `pyfastlanes-fastlens==0.1.0.dev5+cu128`、匹配的 Torch 与 NumPy | `fastlens` 命令、`from fastlens.torch import ...` |
 
 方括号是 pip 的可选依赖语法。版本后缀由构建决定。**只给 pip 一个 CUDA 子目录**，环境变量 `FLS_CUDA_VARIANT` 本身不能让 pip 根据显卡选包。
 
@@ -373,7 +378,7 @@ cd "$ROOT"
 source build-env/bin/activate
 VAR="$WHEELS/$V"
 mkdir -p "$VAR"
-python -m pip install --no-index --find-links "$WHEELS" 'pyfastlanes==0.1.6.dev1'
+python -m pip install --no-index --find-links "$WHEELS" 'pyfastlanes==0.1.8.dev1'
 
 export CMAKE_ARGS="-DCUDAToolkit_ROOT=$CUDA_HOME"
 python -m pip wheel --no-deps --no-build-isolation -w "$VAR" ./FastLanes/gpu
@@ -384,12 +389,12 @@ python -m pip download --no-deps --only-binary=:all: --dest "$VAR" \
   "torch==2.11.0+$V" "torchvision==0.26.0+$V"
 python -m pip download --only-binary=:all: --dest "$VAR" \
   --find-links "$WHEELS" --find-links "$VAR" \
-  "pyfastlanes-gpu==0.1.6.dev1+$V" "torch==2.11.0+$V" \
+  "pyfastlanes-gpu==0.1.8.dev1+$V" "torch==2.11.0+$V" \
   "torchvision==0.26.0+$V" numpy pillow
 
 python -m pip install --no-index --only-binary=:all: \
   --find-links "$WHEELS" --find-links "$VAR" \
-  "pyfastlanes-gpu==0.1.6.dev1+$V" "torch==2.11.0+$V" numpy
+  "pyfastlanes-gpu==0.1.8.dev1+$V" "torch==2.11.0+$V" numpy
 python -c 'import torch; print(torch.__version__, torch.version.cuda)'
 python -m pip wheel --no-deps --no-build-isolation -w "$VAR" ./FastLens
 unset CMAKE_ARGS
@@ -400,7 +405,7 @@ deactivate
 
 ```bash
 python -m pip download --only-binary=:all: --dest "$VAR" --find-links "$WHEELS" \
-  --find-links "$VAR" "pyfastlanes-gpu==0.1.6.dev1+$V"
+  --find-links "$VAR" "pyfastlanes-gpu==0.1.8.dev1+$V"
 unset CMAKE_ARGS
 deactivate
 ```
@@ -414,7 +419,7 @@ cd "$ROOT"
 python3.11 -m venv ".venv-$V"
 source ".venv-$V/bin/activate"
 python -m pip install --no-index --only-binary=:all: \
-  --find-links "$WHEELS" --find-links "$WHEELS/$V" 'pyfastlanes[fastlens]==0.1.6.dev1'
+  --find-links "$WHEELS" --find-links "$WHEELS/$V" 'pyfastlanes[fastlens]==0.1.8.dev1'
 python -m pip check
 python - <<'PY'
 from importlib.metadata import version
@@ -428,7 +433,7 @@ for name in ("pyfastlanes", "pyfastlanes-gpu", "pyfastlanes-fastlens", "torch"):
 for name in ("pyfastlanes-gpu", "pyfastlanes-fastlens", "torch"):
     assert version(name).endswith("+" + os.environ["V"])
 print(fastlens.__file__, pyfastlanes.__file__)
-assert pyfastlanes.get_version() == "0.1.6"
+assert pyfastlanes.get_version() == "0.1.8"
 print("CUDA available", torch.cuda.is_available())
 PY
 fastlens --help
@@ -452,7 +457,7 @@ cmake --build build-wheel-example
 <a id="convert"></a>
 ## 7　转换 JPEG 并检查两种布局
 
-使用 6.2 的完整安装。四张[样图](https://github.com/yuxin370/FastLanes/tree/4e2519088ad2886ef7b57672ae49d9c941283852/fastlens/data/example-jpegs) 都是 512×512、RGB、4:2:0。示例将每分区上限设为 2，方便检验跨分区、乱序和重复读取。真实转换的默认上限为 1,024。
+使用 6.2 的完整安装。四张[样图](https://github.com/yuxin370/FastLanes/tree/681b241836c3f24ba94d1b813e44fd0f0c2277b6/fastlens/data/example-jpegs) 都是 512×512、RGB、4:2:0。示例将每分区上限设为 2，方便检验跨分区、乱序和重复读取。真实转换的默认上限为 1,024。
 
 ```bash
 cd "$ROOT"
@@ -470,7 +475,7 @@ fastlens inspect image
 
 - `--verify full` 对照源 JPEG 的全部量化 DCT 系数、几何、采样与量化表。`inspect` 默认检查结构与索引。若需要事后验证载荷，可在转换时加 `--record-payload-crc`，检查时加 `--check-payload`。
 - 转换保留量化系数，不做缩放或重编码。存储可能大于源 JPEG，尤其是这种小分区。一般转换支持的图像比本教程使用的模型 profile 更广。
-- 用自己的目录时，图像 ID 默认按相对路径排序从 0 开始。需要指定顺序时用 `--input-list`。分类标签可用 `--labels-from-folders` 或 `--labels-csv`。训练时应据真实物理顺序生成映射，详见[标签说明](https://github.com/yuxin370/FastLanes/blob/4e2519088ad2886ef7b57672ae49d9c941283852/fastlens/docs/guides/ANNOTATIONS.md)。
+- 用自己的目录时，图像 ID 默认按相对路径排序从 0 开始。需要指定顺序时用 `--input-list`。分类标签可用 `--labels-from-folders` 或 `--labels-csv`。训练时应据真实物理顺序生成映射，详见[标签说明](https://github.com/yuxin370/FastLanes/blob/681b241836c3f24ba94d1b813e44fd0f0c2277b6/fastlens/docs/guides/ANNOTATIONS.md)。
 
 <a id="python"></a>
 ## 8　Python 读取、裁剪、训练和推理
@@ -557,7 +562,7 @@ image PLS order [2, 3, 0, 1] logits [4, 4]
 Train and inference agree
 ```
 
-实际训练请使用真实类别、与转换顺序一致的映射及已确认的摘要。示例只取三个分量的平均 DC 系数，验证整个训练循环，不评估分类准确率。更多细节见 [Direct-DCT](https://github.com/yuxin370/FastLanes/blob/4e2519088ad2886ef7b57672ae49d9c941283852/fastlens/docs/guides/DIRECT_DCT.md) 和 [增强语义](https://github.com/yuxin370/FastLanes/blob/4e2519088ad2886ef7b57672ae49d9c941283852/fastlens/docs/guides/DCT_AUGMENTATIONS.md)。
+实际训练请使用真实类别、与转换顺序一致的映射及已确认的摘要。示例只取三个分量的平均 DC 系数，验证整个训练循环，不评估分类准确率。更多细节见 [Direct-DCT](https://github.com/yuxin370/FastLanes/blob/681b241836c3f24ba94d1b813e44fd0f0c2277b6/fastlens/docs/guides/DIRECT_DCT.md) 和 [增强语义](https://github.com/yuxin370/FastLanes/blob/681b241836c3f24ba94d1b813e44fd0f0c2277b6/fastlens/docs/guides/DCT_AUGMENTATIONS.md)。
 
 <a id="checks"></a>
 ## 9　怎样判断审查通过
@@ -576,7 +581,7 @@ ctest --test-dir build-lens --no-tests=error --output-on-failure \
   -R '^(CompactDescriptorV3\.|ContainerV1\.|JpegDct\.TransformedGridSupportsArbitraryCoefficientSelections$|JpegDctMixedExpressions\.|FastLensPublicApi|FastLensPackageConsumerSmoke$|FastLensDirectDctRuntime(NoD2H|RejectsD2H)$)'
 ```
 
-第一组定向测试通过 53/53，第二组单卡通过 127/127，第三组的 16 项均在完整 FastLens 套件中通过。
+第五轮的第一组定向测试通过 53/53，第二组单卡通过 127/127，第三组的 16 项均在完整 FastLens 套件中通过。
 
 **线程启动失败。** 在本地提取 SDK 的 `parallel_for_views` 和 FastLens 的 `parallel_for_jpeg_dct_items`，用 ASan 和 UBSan 检查正常执行、回调抛错及第 1、2、4 次启动失败。第四轮在第 2、4 次启动失败时触发 `std::terminate`。第五轮两处均能捕获原始异常。另在独立 Linux 测试进程内让 `pthread_create` 在指定次数返回 `EAGAIN`，用两套已安装 SDK 实测稀疏预加载、Compact 分散读取和选列读取。三条路径都返回 `std::system_error`，解除注入后再次读取成功。没有在生产代码加入故障注入开关。
 
@@ -594,7 +599,7 @@ build-lens/fastlens/tests/fastlens_block_major_access_tests \
 
 本机微基准的 4,704,000 次逻辑贡献对应 939,232 次实际访问。按每图 1,176 块展开，1,203,489 项工作集归属和偏移与参考实现完全一致。临时内存峰值为 904,612 字节，参考实现为 17,163,308 字节。
 
-[GPU SDK 工作流](https://github.com/yuxin370/FastLanes/blob/bfc328869e753ea28dfb66bd9076b7722632231f/.github/workflows/gpu-sdk.yml) 默认运行单卡套件。手动勾选 `include_dual_gpu` 后，每个 CUDA 版本另跑一次双卡专项。单卡检查 7 个必测 ID，双卡检查 `DevicePool.CachedAllocationsStayOnTheirDevice`，分别保存 JUnit。缺项、跳过、禁用或未执行都会失败。实测只给专项分配一张卡时，CTest 跳过该项，JUnit 检查返回非零。要复现双卡检查，选两张已获分配的卡，按需替换下面的编号。第一张要匹配原生编译架构。
+[GPU SDK 工作流](https://github.com/yuxin370/FastLanes/blob/1c1b640a4d9b761df868d366c22b9b7dc0039da0/.github/workflows/gpu-sdk.yml) 默认运行单卡套件。手动勾选 `include_dual_gpu` 后，每个 CUDA 版本另跑一次双卡专项。单卡检查 7 个必测 ID，双卡检查 `DevicePool.CachedAllocationsStayOnTheirDevice`，分别保存 JUnit。缺项、跳过、禁用或未执行都会失败。实测只给专项分配一张卡时，CTest 跳过该项，JUnit 检查返回非零。要复现双卡检查，选两张已获分配的卡，按需替换下面的编号。第一张要匹配原生编译架构。
 
 ```bash
 FIRST=$(nvidia-smi -i 0 --query-gpu=uuid --format=csv,noheader)
@@ -619,11 +624,22 @@ python -I "$ROOT/FastLens/fastlens/torch/tests/run_cuda_smoke.py"
 本次固定版本应得到下列结果。必测 ID 缺失、跳过、执行失败或落入 `unittest` 的 `expectedFailures` 都会使运行器失败。摘要统计所有预计失败，允许新增非必测用例。第一组在两种布局上检查 `record_stream`、释放上一批引用和读取下一批，还验证 Image-major 的投影推理和 PLS 训练中，将除数从 2 改成 −2 后，输出逐值反号。第二组用 Pillow、torchvision 作像素对照，覆盖翻转、双三次插值和非法输入。
 
 ```text
-test_image_major.py discovered=5 executed=5 skipped=0 failures=0 errors=0 expected_failures=0
+test_image_major.py discovered=8 executed=8 skipped=0 failures=0 errors=0 expected_failures=0
 test_rgb_imagenet.py discovered=3 executed=3 skipped=0 failures=0 errors=0 expected_failures=0
 ```
 
-**第五轮本机复核**使用 Linux x86-64、Clang 18、CPython 3.11 和 RTX PRO 6000 Blackwell。双卡专项另用一张 H100 80 GB。下表为本机测试结果。
+**上游 PR 本机复核。** [#74](https://github.com/cwida/FastLanes/pull/74) `180ffec1` 在 Release、Debug、ASan/UBSan 下各通过 24 项。[#75](https://github.com/cwida/FastLanes/pull/75) `343df3d9` 通过 14 项，另有 11 项通过 TSan。[#76](https://github.com/cwida/FastLanes/pull/76) `9241e0bd` 通过 11 项，Windows 路径仅做源码审查。在 `dev` 的 `91628631` 上本地合并三者后，36 项单元测试和 7 项读取测试通过。上游 CI 单独查看各 PR 的 Checks。
+
+**本轮预览复核。** 使用 Linux x86-64、RTX PRO 6000 和 CPython 3.11。CPU SDK 的 48 项单元测试、9 项读取测试、安装包的 38 项测试及单卡 SDK 的 128 项测试均通过。FastLens 通过 104 项 C++ 测试（含补齐分片及 GPU 环境后重跑的两项）和 70 项 Python 测试。各入口有重叠。本轮未运行双卡专项。
+
+| 安装环境 | 双布局与批次管理 | RGB | 外部消费者和示例 |
+| --- | ---: | ---: | --- |
+| cu128、Torch 2.11.0 | 8/8 | 3/3 | 通过 |
+| cu130、Torch 2.11.0 | 8/8 | 3/3 | 通过 |
+
+两套独立环境均通过 `pip check`、`ldd -r`、双布局 `--verify full`、C++ 写入与 GPU 解码，以及 Python 跨流读取和训练示例。批次测试覆盖单槽统计引用释放和跨分片预取计数。
+
+**第五轮本机复核（历史结果）**使用 Linux x86-64、Clang 18、CPython 3.11 和 RTX PRO 6000 Blackwell。双卡专项另用一张 H100 80 GB。下表为本机测试结果。
 
 | Toolkit 与 Torch | SDK 单卡 | SDK 双卡 | 双布局、投影及跨流 | RGB | 跳过 / 失败 | 每进程共享库 |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -632,7 +648,7 @@ test_rgb_imagenet.py discovered=3 executed=3 skipped=0 failures=0 errors=0 expec
 
 两套 SDK 均通过必测 ID 和零跳过检查。两套 wheel 均在独立虚拟环境通过 `pip check`、双布局 `--verify full`、C++ 解码、DCT 裁剪与频率选择、PLS 训练和推理。纯 CPU 转换器未链接 CUDA 或 Torch。CPU 单元测试通过 134/134，从基础 wheel 运行内存表和读取测试通过 34/34。FastLens 的 CLI 等 Python 测试通过 64/64，模拟接口测试通过 20/20。各入口有重叠。
 
-两份工作流都支持手动验收。仓库变量 `FLS_GPU_CI=true` 可开启受信分支推送检查。GitHub 的每周调度只在默认分支上生效。FastLens 还会记录四张样图的选列读取吞吐，只有仓库设置了对应 CUDA 版本的最低吞吐才据此判定。详见[运行条件](https://github.com/yuxin370/FastLanes/blob/4e2519088ad2886ef7b57672ae49d9c941283852/fastlens/docs/DEVELOPMENT.md)。
+两份工作流都支持手动验收。仓库变量 `FLS_GPU_CI=true` 可开启受信分支推送检查。GitHub 的每周调度只在默认分支上生效。FastLens 还会记录四张样图的选列读取吞吐，只有仓库设置了对应 CUDA 版本的最低吞吐才据此判定。详见[运行条件](https://github.com/yuxin370/FastLanes/blob/681b241836c3f24ba94d1b813e44fd0f0c2277b6/fastlens/docs/DEVELOPMENT.md)。
 
 启用 `FASTLENS_BUILD_TORCH=ON`，提供训练集、映射和测试分片后，FastLens 原生 CTest 在 RTX PRO 6000 上通过 174/174，零跳过。默认关闭的调度微基准已独立通过。`FastLensDirectDctLifetimeTorchPython` 的 4 项检查包含消费流生命周期测试。`FastLensDirectDctTorchRuntimeSmoke` 用 CUDA 事件确认消费流仍在工作，提前回收量为 0，消费完成后回收了 1 个对象。
 
@@ -698,6 +714,55 @@ done
 
 ### 9.4 性能复核和问题反馈
 
+#### 第六轮 SDK 与 FastLens 复测
+
+**当前未通过严格零回退验收。** 以下均为本地测量。CPU 为 Xeon Gold 5318Y，运行时有其他任务共享 CPU。各项变化按两版中位数计算，耗时换算吞吐时取倒数。
+
+**SDK 读取。** 固定 FastLens，分别加载元数据复用前的 0.1.7 和本轮 0.1.8。共 6,144 个行组，每组 64 列。预热后交替运行 14 对，选列取第 0 至 3 列，乱序使用同一种子。批读检查返回顺序。下表单位为行组/秒。
+
+| 请求 | 单组旧版 → 本轮 | 吞吐变化 | 每批 32 组旧版 → 本轮 | 吞吐变化 |
+| --- | ---: | ---: | ---: | ---: |
+| 顺序全列 | 71,261 → 71,201 | −0.08% | 71,596 → 71,557 | −0.06% |
+| 乱序全列 | 66,700 → 67,843 | +1.71% | 64,191 → 63,379 | −1.26% |
+| 顺序选列 | 48,132 → 70,144 | +45.73% | 47,774 → 71,511 | +49.69% |
+| 乱序选列 | 46,047 → 67,393 | +46.36% | 45,538 → 69,456 | +52.52% |
+
+**SDK 编码。** 64 个 int16 列、1,048,576 行、32 个行组。内存装载后只计 `to_fls()`，预热后交替测 10 对。1、2、4、8 线程的本轮中位耗时分别为 687、381、193、127 ms。旧预览 0.1.6 分别为 765、700、668、635 ms。两份构建的指令集选项有差异，不能将全部变化归因于并行规划。各线程输出均与单线程参考文件逐字节相同（18,513,179 字节）。同编译参数的独立 CPU 实验见 [PR #75](https://github.com/cwida/FastLanes/pull/75)。
+
+**数值验证。** R4.O2 在 MV2-DCT24、MV2-DCT32 上分别验证 crop224 和 full448，每组 50,000 张。输入、logits 的最大绝对误差均为 0，所有预测一致。Fig. 10 的 D3、D15 分别比较 8,194 个 CPU-DCT 样本，输入和标签逐元素一致。这里没有重测两款目标 GPU 的完整 Fig. 10 时间。
+
+**R1.O3 转换。** 采用同一份源图顺序、Clang Release、`-march=native`、tcmalloc 和 CPU 12–23、60–71。布局线程为 24，同时处理 8 个分片，每片解码和编码各 4 线程。按相反顺序交替测量，历史和同期参考均为 `77ef22f1`。表中转换耗时不含排序，最后一列再加上独立测量 3 次的排序和标签准备中位数。单位为秒。
+
+| 数据集 | 配对数 | 历史优化值 | 同期参考 | 本轮转换 | 相对同期吞吐 | 相对历史吞吐 | 本轮含排序 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 验证集 50,000 | 8 | 16.324 | 22.925 | 23.567 | −2.72% | −30.73% | 24.344 |
+| 训练集 1,281,167 | 2 | 350.822 | 468.313 | 479.845 | −2.40% | −26.89% | 494.224 |
+
+每次转换的清单都与参考相同。首轮逐字节比较两版输出中的 DCT 系数，验证集 49 个分片、训练集 1,252 个分片全部一致。两套输出大小分别为 4,257,925,876 和 106,356,949,812 字节。两版在同一组 24 个逻辑 CPU 上运行时，其他进程占用的核数中位数为 8.9–9.4。同期参考本身也慢于历史值，不能将历史差距全部归因于代码。
+
+**GPU 读取。** RTX PRO 6000，默认双槽，1,024 张，每批 64 张。首批从启动已预热的流水线到第一批完成同步，吞吐另跑完整请求。每版 4 个进程各测 3 次吞吐。Block-major 追加 4 对首批计时。文件读取和工作集上传单独统计，表中为累计字节数，两版相同。每组首批对照了 Y 或 RGB 张量。
+
+| 布局及输入 | 参考 → 本轮首批 (ms) | 参考 → 本轮吞吐 (张/秒) | 文件读取 | 上传 | 本轮瞬时内存峰值 (字节) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Block-major 全频 DCT | 140.54 → 104.25 | 788 → 890 | 1,176,740,272 | 1,519,057,664 | 138,338,841 |
+| Block-major RGB | 83.94 → 112.18 | 962 → 1,149 | 1,158,038,592 | 1,310,468,480 | 153,626,021 |
+| Image-major 前 4 列 | 47.48 → 23.16 | 1,707 → 4,142 | 17,757,596 | 74,667,176 | 10,485,760 |
+
+RGB 首批延迟增加 33.65%，未达到零回退目标。
+
+**MobileNetV2-DCT24 短测。** 同卡、同一检查点和数据，使用 FP32 和 64 张的小批次。每次推理处理 1,024 张，训练使用 PLS 每轮前 16 步。每个进程对每个场景预热一次再测 3 次，交换两版的运行顺序。最初每版 6 次推理的吞吐变化为 Block-major −1.61%、Image-major −5.19%。追加 4 对后，下表汇总所有测量，参考版本为 `77ef22f1`。
+
+| 阶段 | 布局 | 每版测量次数 | 参考 (张/秒) | 本轮 (张/秒) | 吞吐变化 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 推理 | Block-major | 18 | 3,658.05 | 3,692.06 | +0.93% |
+| 推理 | Image-major | 18 | 1,439.32 | 1,440.46 | +0.08% |
+| 训练 | Block-major | 6 | 173.23 | 217.68 | +25.66% |
+| 训练 | Image-major | 6 | 150.69 | 156.50 | +3.86% |
+
+**训练轨迹。** 单独启用确定性计算，比较前 16 步的样本顺序、增强后输入、标签、logits 和损失。两种布局的样本顺序和标签均与参考一致。每种布局、每种裁剪策略各比较 308,281,344 个输入元素。共享裁剪（种子 317）有 76 个不同，独立裁剪（种子 11997733）有 213 个不同。两次诊断的种子不同，不能据此比较两种裁剪策略。临时对照只将 8 倍上采样换回旧取整路径，两种布局和策略的输入、logits 与损失差异均归零。候选版保留经 R4.O2 验证的修复。MobileNet 的 R3.O4 两种裁剪策略均需复测收敛。
+
+H100、RTX 4090 上的 R4.O1 全部 16 组、受影响的 R3.O8 最佳配置和 Fig. 10 正式计时仍待复测。上面的单卡短测不能用于替代这些结果。
+
 #### 第五轮稀疏读取与清零
 
 用第 7 节的 Image-major 样例创建 `DirectDctReader`，调用 `reader.read([3, 2, 1, 0], VALIDATION, coefficients=cols)`，不加裁剪，读取 24 个行组。两套 CUDA 的结果一致。清零量按本次选列调用申请的缓冲长度 `compact_batch_buffer_requested_bytes` 和 SDK 的整块清零路径计算。上传量取工作集的 `workset_upload_dma_bytes`，包括压缩载荷之外的数据。
@@ -708,9 +773,9 @@ done
 | `[0, 1, 2]` | 69,891 | 69,891 | 438,055 | 478,287 |
 | `[5, 0, 2]` | 66,497 | 105,563 | 438,055 | 476,407 |
 
-**本轮保留整块清零。** 调用方可复用缓冲区，未读区域和对齐间隙须保持为零。用两个分片各自倒序的行组和重建样本的零载荷行组，核对了复用后的完整缓冲内容和末端边界。
+**第五轮保留整块清零。** 调用方可复用缓冲区，未读区域和对齐间隙须保持为零。用两个分片各自倒序的行组和重建样本的零载荷行组，核对了复用后的完整缓冲内容和末端边界。
 
-另在 Xeon Gold 5318Y 单核上对照整块清零和只清间隙。按两个分片的实际计划执行热缓存 `pread`，间隙已预先算好。每种方法预热 50 次，交替先后顺序运行 20 对，每次取 500 次操作的均值。选 `[0]` 时，两个分片的中位耗时分别从 9.31 变为 9.29 µs、从 8.78 变为 8.79 µs。选 `[5, 0, 2]` 时分别从 13.79 降至 13.19 µs、从 12.50 降至 11.89 µs。该对照只计清零和读取，未计间隙计算、解码和上传。下文 H100 吞吐和显存数据保留各轮原始版本，本轮没有重测模型性能。
+另在 Xeon Gold 5318Y 单核上对照整块清零和只清间隙。按两个分片的实际计划执行热缓存 `pread`，间隙已预先算好。每种方法预热 50 次，交替先后顺序运行 20 对，每次取 500 次操作的均值。选 `[0]` 时，两个分片的中位耗时分别从 9.31 变为 9.29 µs、从 8.78 变为 8.79 µs。选 `[5, 0, 2]` 时分别从 13.79 降至 13.19 µs、从 12.50 降至 11.89 µs。该对照只计清零和读取，未计间隙计算、解码和上传。下文 H100 吞吐和显存数据保留各轮原始版本，第五轮没有重测模型性能。
 
 #### 第四轮选列读取与 CPU 规划
 
