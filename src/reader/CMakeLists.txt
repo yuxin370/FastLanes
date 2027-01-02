@@ -4,6 +4,8 @@ add_library(fls_reader
         csv_reader.cpp
         external_reader.cpp
         json_reader.cpp
+        range_reader.cpp
+        vector_read_plan.cpp
         rowgroup_view.cpp
         rowgroup_reader.cpp
         segment.cpp

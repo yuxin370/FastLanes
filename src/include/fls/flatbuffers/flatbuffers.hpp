@@ -19,6 +19,7 @@ class Connection;
 \*--------------------------------------------------------------------------------------------------------------------*/
 class FlatBuffers {
 public:
+	static constexpr auto FOOTER_NAME = "table_descriptor.fbb";
 	static n_t Write(const Connection& connection, const path& file_path, TableDescriptorT& table_descriptor);
 };
 

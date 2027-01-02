@@ -147,7 +147,7 @@ public:
 	[[nodiscard]] len_t*    Length() const;
 	void                    PointTo(const n_t a_vec_n);
 	static constexpr n_t    GetSizeOfOneVector() {
-		   return sizeof(ofs_t) * CFG::VEC_SZ;
+		return sizeof(len_t) * CFG::VEC_SZ;
 	}
 	[[nodiscard]] uint8_t**     FsstString() const;
 	[[nodiscard]] len_t*        FSSTLength() const;
@@ -220,7 +220,9 @@ public:
 
 public:
 	explicit Rowgroup(const RowgroupDescriptorT& rowgroup_footer, const Connection& connection);
+	Rowgroup(const RowgroupDescriptorT& rowgroup_footer, const Connection& connection, n_t capacity_in_rows);
 
+	~Rowgroup();
 	Rowgroup(const Rowgroup&)             = delete;
 	Rowgroup& operator=(const Rowgroup&)  = delete;
 	Rowgroup(const Rowgroup&&)            = delete;
@@ -253,8 +255,8 @@ public:
 	void GetStatistics();
 	///
 	void Finalize();
-	///
-	void Cast();
+	/// Returns true if any column changed its physical type.
+	bool Cast();
 	///
 	void PopulateBiMap();
 	///

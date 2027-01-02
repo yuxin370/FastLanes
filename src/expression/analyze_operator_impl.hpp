@@ -36,7 +36,7 @@
 
 namespace fastlanes {
 
-static constexpr uint64_t LOCAL_EXC_LIMIT_C = 20; // between 5 and 10 percent
+static constexpr vec_idx_t LOCAL_EXC_LIMIT_C = 20;
 
 template <typename T>
 class Option {
@@ -113,27 +113,35 @@ n_t count_exceptions(const T                 lower_bound,
 }
 
 template <typename T>
-Option<T> find_best_option(AnalyzeHistogram<T>& histogram, vec_idx_t first_base_idx, vec_idx_t next_base_idx) {
-	/* Initialize */
-	Option<T> result;
+Option<T> find_best_option(const AnalyzeHistogram<T>& histogram) {
+	const auto& values = histogram.val_vec;
+	const auto& counts = histogram.rep_vec;
+	Option<T>   best {64, 0, 0};
 
-	auto&   val_vec     = histogram.val_vec;
-	auto&   rep_vec     = histogram.rep_vec;
-	const T lower_bound = val_vec[first_base_idx];
-	const T upper_bound = val_vec[next_base_idx];
-
-	vec_idx_t n_non_exceptions {0};
-	for (vec_idx_t val_idx {first_base_idx}; val_idx <= next_base_idx; val_idx++) {
-		n_non_exceptions += rep_vec[val_idx];
+	// A valid interval can drop fewer than LOCAL_EXC_LIMIT_C values in total.
+	// Enumerate the feasible ends in the original order so ties choose the same base.
+	size_t    first_end = values.size() - 1;
+	vec_idx_t above     = 0;
+	while (above + counts[first_end] < LOCAL_EXC_LIMIT_C) {
+		above += counts[first_end--];
 	}
-	bw_t bw = count_bits<T>(upper_bound, lower_bound);
-
-	result.base         = lower_bound;
-	result.bw           = bw;
-	result.n_exceptions = 1024 - n_non_exceptions;
-	result.upper        = upper_bound;
-
-	return result;
+	vec_idx_t below = 0;
+	for (size_t begin = 0; below < LOCAL_EXC_LIMIT_C; ++begin) {
+		auto excluded = static_cast<vec_idx_t>(below + above);
+		for (size_t end = first_end; end < values.size(); ++end) {
+			if (end != first_end) {
+				excluded -= counts[end];
+			}
+			if (excluded < LOCAL_EXC_LIMIT_C) {
+				Option<T> option {count_bits<T>(values[end], values[begin]), values[begin], excluded, values[end]};
+				if (option.size() < best.size()) {
+					best = option;
+				}
+			}
+		}
+		below += counts[begin];
+	}
+	return best;
 }
 
 template <typename PT, bool IS_PATCHED>
@@ -208,61 +216,9 @@ void enc_analyze_opr<PT, USE_PATCH>::Analyze() {
 			base = min;
 		}
 	} else {
-		if (is_rsum) {
-			/* copy data into stt_buf.*/
-			Option<PT> best {64, 0, 0};
-			copy<PT>(data, copy_of_data);
-
-			histogram.Reset();
-			histogram.Cal(copy_of_data);
-			const n_t n_option = histogram.rep_vec.size();
-
-			/* Compute. */
-			for (vec_idx_t i {0}; i < n_option; ++i) {
-				for (vec_idx_t j {i}; j < n_option; ++j) {
-					auto next = find_best_option<PT>(histogram, i, j);
-					if (next.size() < best.size() && next.n_exceptions < LOCAL_EXC_LIMIT_C) {
-						best = next;
-					}
-				}
-			}
-
-			bw           = best.bw;
-			base         = best.base;
-			n_exceptions = best.n_exceptions;
-
-			/* Add exception positions . */
-			uint16_t exc_c {0};
-
-			for (alp::exp_c_t i {0}; i < vec_n_tup(); ++i) {
-				if (const auto& val = data[i]; is_exception(best, val)) {
-					exception_pos_arr[exc_c] = i;
-					exceptions[exc_c]        = data[i];
-					exc_c++;
-				}
-			}
-
-			n_exceptions = exc_c;
-			return;
-		}
-		/* copy data into stt_buf.*/
-		Option<PT> best {64, 0, 0};
 		copy<PT>(data, copy_of_data);
-
-		histogram.Reset();
 		histogram.Cal(copy_of_data);
-		const n_t n_option = histogram.rep_vec.size();
-
-		/* Compute. */
-		for (vec_idx_t i {0}; i < n_option; ++i) {
-			for (vec_idx_t j {i}; j < n_option; ++j) {
-				auto next = find_best_option<PT>(histogram, i, j);
-				if (next.size() < best.size() && next.n_exceptions < LOCAL_EXC_LIMIT_C) {
-					best = next;
-				}
-			}
-		}
-
+		auto best    = find_best_option(histogram);
 		bw           = best.bw;
 		base         = best.base;
 		n_exceptions = best.n_exceptions;
@@ -271,16 +227,18 @@ void enc_analyze_opr<PT, USE_PATCH>::Analyze() {
 		uint16_t exc_c {0};
 
 		for (alp::exp_c_t i {0}; i < vec_n_tup(); ++i) {
-			if (const auto& val = data[i]; is_exception(best, val) && !null_map_arr[i]) {
+			if (const auto& val = data[i]; is_exception(best, val) && (is_rsum || !null_map_arr[i])) {
 				exception_pos_arr[exc_c] = i;
 				exceptions[exc_c]        = data[i];
 				exc_c++;
 			}
 		}
 
-		for (n_t i {0}; i < CFG::VEC_SZ; ++i) {
-			if (null_map_arr[i]) {
-				data[i] = base;
+		if (!is_rsum) {
+			for (n_t i {0}; i < CFG::VEC_SZ; ++i) {
+				if (null_map_arr[i]) {
+					data[i] = base;
+				}
 			}
 		}
 

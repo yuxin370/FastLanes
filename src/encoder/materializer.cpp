@@ -25,10 +25,10 @@
 #include "fls/expression/transpose_operator.hpp"
 #include "fls/expression/validitymask_operator.hpp"
 #include "fls/primitive/copy/fls_copy.hpp"
-#include "fls/reader/segment.hpp"
+#include "fls/std/span.hpp"
 #include "fls/table/rowgroup.hpp"
 #include <cstdint>
-#include <cstring>     // for std::memcpy
+#include <cstring>
 #include <type_traits> // for std::make_signed_t
 
 namespace fastlanes {
@@ -43,10 +43,9 @@ struct material_visitor {
 
 	template <typename PT>
 	void operator()(const sp<dec_uncompressed_opr<PT>>& opr, up<TypedCol<PT>>& typed_col) const {
-		for (n_t idx {0}; idx < CFG::VEC_SZ; ++idx) {
-			// fixme (reserve and memcopy);
-			typed_col->data.push_back(opr->Data()[idx]);
-		}
+		auto& data = typed_col->data;
+		data.resize(data.size() + CFG::VEC_SZ);
+		opr->Decode(span<PT>(data).template last<CFG::VEC_SZ>());
 	}
 	template <typename PT>
 	void operator()(const sp<dec_unffor_opr<PT>>& opr, up<TypedCol<PT>>& typed_col) const {
@@ -110,13 +109,7 @@ struct material_visitor {
 		}
 	}
 	void operator()(const sp<dec_fls_str_uncompressed_opr>& opr, up<FLSStrColumn>& str_col) const {
-		for (n_t idx {0}; idx < CFG::VEC_SZ; ++idx) {
-			str_col->length_arr.push_back(opr->Length()[idx]);
-		}
-		const n_t old_size = str_col->byte_arr.size(); // Save the current size
-		const n_t new_size = opr->byte_arr_segment.Size();
-		str_col->byte_arr.resize(old_size + new_size);
-		std::memcpy(str_col->byte_arr.data() + old_size, opr->Data(), new_size);
+		opr->Decode(str_col->byte_arr, str_col->length_arr);
 	}
 	void operator()(const sp<dec_fsst_opr>& opr, up<FLSStrColumn>& str_col) const {
 		opr->Decode(str_col->byte_arr, str_col->length_arr);
@@ -127,11 +120,13 @@ struct material_visitor {
 	// DICT
 	template <typename KEY_PT, typename INDEX_PT>
 	void operator()(const sp<dec_dict_opr<KEY_PT, INDEX_PT>>& dict_expr, up<TypedCol<KEY_PT>>& typed_col) const {
-		const auto* key_p   = dict_expr->Keys();
+		const auto* key_p   = dict_expr->key_segment_view.data_span.data();
 		const auto* index_p = dict_expr->Index();
 
 		for (n_t idx {0}; idx < CFG::VEC_SZ; ++idx) {
-			typed_col->data.push_back(key_p[index_p[idx]]);
+			KEY_PT key;
+			std::memcpy(&key, key_p + index_p[idx] * sizeof(KEY_PT), sizeof(key));
+			typed_col->data.push_back(key);
 		}
 	}
 	template <typename INDEX_PT>

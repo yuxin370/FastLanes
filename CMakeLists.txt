@@ -30,7 +30,7 @@ add_compile_definitions(NOMINMAX)
 
 
 # Project : ------------------------------------------------------------------------------------------------------------
-project(FastLanes)
+project(FastLanes VERSION 0.1.8)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
 
 
@@ -99,7 +99,12 @@ else ()
         endif ()
     endif ()
 
-    if (COMPILER_SUPPORTS_AVX512DQ AND HAS_HW_AVX512DQ AND NOT IS_GITHUB_ACTIONS)
+    if (SKBUILD)
+        # Wheel code must not depend on the build host's instruction set.
+        if (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+            set(FLAGS "-march=x86-64-v3")
+        endif ()
+    elseif (COMPILER_SUPPORTS_AVX512DQ AND HAS_HW_AVX512DQ AND NOT IS_GITHUB_ACTIONS)
         message(STATUS "Compiler and hardware both support AVX-512DQ. Adding flag '-mavx512dq'.")
         set(FLAGS "-mavx512dq")
     elseif (COMPILER_SUPPORTS_AVX512DQ AND HAS_HW_AVX512DQ AND IS_GITHUB_ACTIONS)
@@ -152,10 +157,14 @@ endif ()
 option(FLS_BUILD_TESTING "Build Test" OFF)
 option(FLS_BUILD_BENCHMARKING "Enable Benchmark Build" OFF)
 option(FLS_BUILD_EXAMPLES "Build Examples" OFF)
+option(FLS_BUILD_GPU "Build the shared FastLanes GPU decoder" OFF)
 option(FLS_BUILD_CUDA "Build FastLanes CUDA reader" OFF)
 option(FLS_BUILD_GTEST "Build GTEST" OFF)
 option(FLS_BUILD_PYTHON "Build FastLanes Python bindings" OFF)
-option(FLS_BUILD_SHARED_LIBS "Build FastLanes library as shared" OFF)
+option(FLS_BUILD_SHARED_LIBS "Build FastLanes library as shared" ${FLS_BUILD_GPU})
+if (FLS_BUILD_GPU AND NOT FLS_BUILD_SHARED_LIBS)
+    message(FATAL_ERROR "FLS_BUILD_GPU requires FLS_BUILD_SHARED_LIBS=ON for a shared core")
+endif ()
 option(FLS_ENABLE_INSTALL "Generate install targets for FastLanes" ON)
 option(FLS_ENABLE_CLANG_TIDY "Enable clang_tidy on all targets" OFF)
 option(FLS_ENABLE_IWYU "Enable include-what-you-use tool" OFF)
@@ -297,6 +306,22 @@ if (FLS_BUILD_CUDA)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/cuda)
 endif ()
 
+
+if (FLS_BUILD_GPU)
+    enable_language(CUDA)
+    add_subdirectory(gpu)
+endif ()
+
+if (FLS_ENABLE_INSTALL)
+    include(CMakePackageConfigHelpers)
+    configure_package_config_file(cmake/FLSConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/FLSConfig.cmake"
+        INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/FLS)
+    write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/FLSConfigVersion.cmake"
+        VERSION "${PROJECT_VERSION}" COMPATIBILITY ExactVersion)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/FLSConfig.cmake"
+                  "${CMAKE_CURRENT_BINARY_DIR}/FLSConfigVersion.cmake"
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}/FLS)
+endif ()
 
 # DATA : ---------------------------------------------------------------------------------------------------------------
 if (FLS_BUILD_TESTING OR

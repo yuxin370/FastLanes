@@ -158,7 +158,7 @@ fsst_decompress(fsst_decoder_t* decoder, /* IN: use this symbol table for compre
 	unsigned long long* __restrict__ symbol = (unsigned long long* __restrict__)decoder->symbol;
 	size_t code, pos_out = 0, pos_in = 0;
 #ifndef FSST_MUST_ALIGN /* defining on platforms that require aligned memory access may help their performance */
-#define FSST_UNALIGNED_STORE(dst, src) memcpy((unsigned long long*)(dst), &(src), sizeof(unsigned long long))
+#define FSST_UNALIGNED_STORE(dst, src) memcpy((dst), &(src), sizeof(unsigned long long))
 #if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
 	while (pos_out + 32 <= size && pos_in + 4 <= len_in) {
 		unsigned int next_block, escape_mask;

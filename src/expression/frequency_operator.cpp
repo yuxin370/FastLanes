@@ -21,6 +21,7 @@
 #include <algorithm> // for std::max
 #include <cstddef>   // for size_t
 #include <cstdint>
+#include <cstring>
 #include <utility>
 
 namespace fastlanes {
@@ -265,9 +266,9 @@ dec_frequency_str_opr::dec_frequency_str_opr(PhysicalExpr& /*physical_expr*/,
 	frequent_value_bytes_seg.PointTo(0);
 	frequent_value_size_seg.PointTo(0);
 
-	auto*      bytes = reinterpret_cast<uint8_t*>(frequent_value_bytes_seg.data);
-	const auto len   = *reinterpret_cast<const len_t*>(frequent_value_size_seg.data);
-
+	auto* bytes = reinterpret_cast<uint8_t*>(frequent_value_bytes_seg.data);
+	len_t len;
+	std::memcpy(&len, frequent_value_size_seg.data, sizeof(len));
 	frequent_val = fls_string_t(bytes, len);
 }
 
@@ -287,14 +288,13 @@ void dec_frequency_str_opr::Materialize(n_t vec_idx, FLSStrColumn& typed_col) {
 	length_vec.resize(length_vec.size() + CFG::VEC_SZ);
 	auto* length_pointer = &length_vec.back() + 1 - CFG::VEC_SZ;
 
-	auto* exception_positions     = reinterpret_cast<vec_idx_t*>(exception_positions_seg.data);
-	auto* exception_values_bytes  = reinterpret_cast<uint8_t*>(exception_values_bytes_seg.data);
-	auto* exception_values_offset = reinterpret_cast<ofs_t*>(exception_values_offset_seg.data);
-	auto* n_exceptions_p          = reinterpret_cast<vec_idx_t*>(n_exceptions_seg.data);
-	auto  n_exceptions            = n_exceptions_p[0];
-
+	vec_idx_t n_exceptions;
+	std::memcpy(&n_exceptions, n_exceptions_seg.data, sizeof(n_exceptions));
+	const EntryPointView<vec_idx_t> positions({exception_positions_seg.data, n_exceptions * sizeof(vec_idx_t)});
+	const EntryPointView<ofs_t>     offsets({exception_values_offset_seg.data, n_exceptions * sizeof(ofs_t)});
+	auto*     exception_values_bytes = reinterpret_cast<uint8_t*>(exception_values_bytes_seg.data);
 	vec_idx_t exception_idx {0};
-	vec_idx_t exception_position {0};
+	ofs_t     cur_ofs {0};
 	for (n_t idx {0}; idx < CFG::VEC_SZ; ++idx) {
 		if (byte_arr_vec.capacity() - byte_arr_vec.size() < CFG::String::max_bytes_per_string) {
 			byte_arr_vec.reserve(
@@ -302,19 +302,12 @@ void dec_frequency_str_opr::Materialize(n_t vec_idx, FLSStrColumn& typed_col) {
 			             byte_arr_vec.size() + static_cast<size_t>(CFG::String::max_bytes_per_string)));
 		}
 
-		exception_position = exception_positions[exception_idx];
-		if (exception_position == idx && exception_idx < n_exceptions) {
-			ofs_t cur_ofs;
-			ofs_t next_ofs = exception_values_offset[exception_idx];
-			if (exception_idx == 0) {
-				cur_ofs = 0;
-			} else {
-				cur_ofs = exception_values_offset[exception_idx - 1];
-			}
+		if (exception_idx < n_exceptions && positions[exception_idx] == idx) {
+			const auto next_ofs = offsets[exception_idx];
 			byte_arr_vec.insert(
 			    byte_arr_vec.end(), exception_values_bytes + cur_ofs, exception_values_bytes + next_ofs);
 			length_pointer[idx] = next_ofs - cur_ofs;
-
+			cur_ofs             = next_ofs;
 			exception_idx++;
 		} else {
 			byte_arr_vec.insert(byte_arr_vec.end(), frequent_val.p, frequent_val.p + frequent_val.length);

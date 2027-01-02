@@ -13,16 +13,24 @@
 namespace fastlanes {
 class FLS_API Buf {
 public:
-	// fixed size buffer;
+	/// Construct with the default initial capacity.
 	explicit Buf();
-	// variable size buffer;
-	explicit Buf(n_t capacity); //
-	~Buf();                     //
+	/// Construct with the specified initial capacity.
+	explicit Buf(n_t capacity);
+	~Buf();
+	Buf(const Buf&)            = delete;
+	Buf& operator=(const Buf&) = delete;
+	/// Moving transfers owned storage and keeps a borrowed view non-owning.
+	Buf(Buf&& other) noexcept;
+	Buf& operator=(Buf&& other) noexcept;
+
 public:
 	/// pointer to data
 	[[nodiscard]] uint8_t* data() const;
 	/// size of buf
 	[[nodiscard]] n_t Size() const;
+	// Set the valid byte count without changing the active allocation.
+	void SetSize(n_t size);
 	/// give a span of {m_active_p, size}
 	[[nodiscard]] span<std::byte> Span() const;
 	//
@@ -34,8 +42,9 @@ public:
 	template <typename PT>
 	void TypedAppend(const PT* data_p);
 	//
-	void                   Rewind();                                 //
-	static void            Reserve();                                //
+	void        Rewind();  //
+	static void Reserve(); //
+	/// Return to owned storage. An offset beyond its capacity leaves the view unchanged.
 	void                   Rewind(n_t a_off);                        //
 	[[nodiscard]] uint8_t* mutable_data() const;                     //
 	[[nodiscard]] uint8_t* data_at(n_t a_off) const;                 //
@@ -58,6 +67,8 @@ public:
 
 private:
 	void init();
+	void ensure_space(n_t size);
+	n_t  m_borrowed_capacity = 0;
 
 private:
 	/// capacity

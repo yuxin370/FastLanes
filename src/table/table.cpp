@@ -29,7 +29,7 @@ up<Table> Table::Project(const vector<idx_t>& idxs) {
 	return result_table_up;
 }
 
-Rowgroup& Table::GetRowgroup(const n_t idx) const {
+Rowgroup& Table::GetRowgroup(const n_t idx) {
 	return *m_rowgroups[idx];
 }
 

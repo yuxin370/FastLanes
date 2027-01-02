@@ -10,10 +10,10 @@
 #include "fls/encoder/encoder.hpp"  // for Encoder
 #include "fls/file/file_footer.hpp" // for FileFooter
 #include "fls/file/file_header.hpp" // for FileHeader
-#include "fls/flatbuffers/flatbuffers.hpp"
 #include "fls/footer/operator_token_generated.h"
 #include "fls/info.hpp"
-#include "fls/json/fls_json.hpp"       // for JSON
+#include "fls/io/file.hpp"
+#include "fls/io/read_source.hpp"
 #include "fls/reader/csv_reader.hpp"   // for CSVReader
 #include "fls/reader/json_reader.hpp"  // for JSONReader
 #include "fls/reader/table_reader.hpp" // for TableReader
@@ -23,11 +23,13 @@
 #include "fls/table/rowgroup.hpp"      // for Rowgroup
 #include "fls/table/table.hpp"         // for Table
 #include "fls/wizard/wizard.hpp"       // for Wizard
-#include <algorithm>                   // for std::ranges::none_of
-#include <cstdint>                     // for uint64_t
+#include "parallel_rowgroups.hpp"
+#include <atomic>
 #include <filesystem>
-#include <memory>    // for std::make_unique, unique_ptr
+#include <memory> // for std::make_unique, unique_ptr
+#include <optional>
 #include <stdexcept> // for std::runtime_error
+#include <utility>
 
 namespace fastlanes {
 
@@ -39,16 +41,19 @@ Connection::Connection(const Config& config) {
 	m_config = make_unique<Config>(config);
 }
 
-Connection& Connection::read_csv(const path& dir_path) {
-	m_table = CsvReader::Read(dir_path, *this);
-
+Connection& Connection::replace_table(up<Table> table) {
+	m_table       = std::move(table);
+	m_preparation = Preparation::Unprepared;
+	m_table_descriptor.reset();
 	return *this;
 }
 
-Connection& Connection::read_json(const path& dir_path) {
-	m_table = JsonReader::Read(dir_path, *this);
+Connection& Connection::read_csv(const path& dir_path) {
+	return replace_table(CsvReader::Read(dir_path, *this));
+}
 
-	return *this;
+Connection& Connection::read_json(const path& dir_path) {
+	return replace_table(JsonReader::Read(dir_path, *this));
 }
 
 up<TableReader> Connection::read_fls(const path& file_path) {
@@ -58,126 +63,103 @@ up<TableReader> Connection::read_fls(const path& file_path) {
 	return make_unique<TableReader>(file_path, *this);
 }
 
-void prepare_rowgroup(Rowgroup& rowgroup, const Config& config) {
+up<TableReader> Connection::read_fls(ReadSource source, std::optional<ReadSource> external_descriptor) {
+	return make_unique<TableReader>(source, *this, external_descriptor);
+}
+
+bool prepare_rowgroup(Rowgroup& rowgroup, const Config& config) {
 	// init
 	rowgroup.Init();
 
 	rowgroup.Finalize();
 	rowgroup.GetStatistics();
 
-	// Only cast if schema wasn’t forced
-	const bool shouldCast = !config.is_forced_schema && !config.is_forced_schema_pool;
-	if (shouldCast) {
-		rowgroup.Cast();
-	}
+	const bool cast = !config.is_forced_schema && !config.is_forced_schema_pool && rowgroup.Cast();
 
 	// Populate bimap after Cast, so it reflects the final (possibly cast) column types
 	rowgroup.PopulateBiMap();
-}
-
-void Connection::prepare_table() const {
-	for (auto& rowgroup : m_table->m_rowgroups) {
-		prepare_rowgroup(*rowgroup, *m_config);
-	}
-}
-
-void Connection::write_footer(const path& file_path) const {
-	// Write table descriptor
-
-	const n_t        table_descriptor_size = FlatBuffers::Write(*this, file_path, *m_table_descriptor);
-	const FileFooter file_footer {
-	    m_table_descriptor->m_table_binary_size, table_descriptor_size, Info::get_magic_bytes()};
-
-	FileFooter::Write(*this, file_path, file_footer);
+	return cast;
 }
 
 up<Connection> connect() {
 	return make_unique<Connection>();
 }
 
-Connection& Connection::spell() {
+void Connection::plan(n_t worker_count) {
 	if (m_table == nullptr) {
-		/**/
 		throw std::runtime_error("Data is not loaded.");
 	}
 
-	m_table_descriptor = Wizard::Spell(*this);
+	// Finalization and frequency counting modify the table. Replanning must not repeat them.
+	if (m_preparation == Preparation::Unprepared) {
+		std::atomic<bool> cast {false};
+		try {
+			detail::parallel_rowgroups(m_table->get_n_rowgroups(), worker_count, [&](n_t index) {
+				if (prepare_rowgroup(*m_table->m_rowgroups[index], *m_config)) {
+					cast.store(true, std::memory_order_relaxed);
+				}
+			});
+		} catch (...) {
+			// Partially finalized rowgroups cannot be prepared again.
+			reset();
+			throw;
+		}
+		m_preparation = cast ? Preparation::Cast : Preparation::Ready;
+	} else if (m_preparation == Preparation::Cast && (is_forced_schema() || is_forced_schema_pool())) {
+		throw std::invalid_argument("Reload the input before forcing an encoding after automatic type conversion");
+	}
+	// A completed write adds file-specific segment offsets and operands to the plan.
+	if (!m_table_descriptor || m_table_descriptor->m_table_binary_size != 0) {
+		m_table_descriptor = Wizard::Spell(*this, worker_count);
+	}
+}
 
+Connection& Connection::spell() {
+	plan(1);
 	return *this;
 }
 
 Connection& Connection::to_fls(const path& file_path) {
+	return to_fls(file_path, 1);
+}
+
+Connection& Connection::to_fls(const path& file_path, n_t worker_count) {
+	if (worker_count == 0) {
+		throw std::invalid_argument("worker_count must be positive");
+	}
 	if (exists(file_path)) {
 		throw std::runtime_error("Fastlanes file already exists at: " + file_path.string());
 	}
 
-	// check if data is loaded into memory
-	if (m_table == nullptr) {
-		throw std::runtime_error("data is not loaded.");
-	}
-
-	prepare_table();
-
-	//  make a rowgroup-get_descriptor if there is no rowgroup-get_descriptor .
-	if (m_table_descriptor == nullptr) {
-		spell();
-	}
-
-	FileHeader::Write(*this, file_path);
-
-	// encode
-	Encoder::encode(*this, file_path);
-
-	if (m_config->enable_verbose) {
-		fs::path json_file = file_path;
-		json_file += ".json";
-		JSON::write(*this, json_file, *m_table_descriptor);
-	}
-
-	// write the footer
-	write_footer(file_path);
+	plan(worker_count);
+	Encoder::write_file(*this, file_path, worker_count);
 
 	return *this;
 }
 
 Status Connection::verify_fls(const path& file_path) {
+	File file(file_path);
+	return verify_fls(ReadSource(file));
+}
+
+Status Connection::verify_fls(const ReadSource& source) {
 	FileHeader file_header {};
-	FileHeader::Load(file_header, file_path);
-
-	if (file_header.magic_bytes != Info::get_magic_bytes()) {
-		return Status::Error(Status::ErrorCode::ERR_5_INVALID_MAGIC_BYTES);
+	if (const auto status = FileHeader::Load(file_header, source); !status.success) {
+		return status;
 	}
-
-	if (constexpr auto versions = Info::get_all_versions();
-	    std::none_of(versions.begin(), versions.end(), [&](uint64_t v) { return file_header.version == v; })) {
-		return Status::Error(Status::ErrorCode::ERR_6_INVALID_VERSION_BYTES);
-	}
-
 	FileFooter file_footer {};
-	FileFooter::Load(file_footer, file_path);
-
-	if (file_footer.magic_bytes != Info::get_magic_bytes()) {
-		return Status::Error(Status::ErrorCode::ERR_5_INVALID_MAGIC_BYTES);
-	}
-
-	return Status::Ok();
+	return FileFooter::Load(file_footer, source);
 }
 
 Connection& Connection::reset() {
-	m_table_descriptor.reset();
-	m_table.reset();
-
-	return *this;
+	return replace_table(nullptr);
 }
 
 Connection& Connection::project(const vector<idx_t>& idxs) {
 	if (m_table == nullptr) {
 		throw std::runtime_error("Data is not loaded.");
 	}
-
-	m_table = m_table->Project(idxs);
-
-	return *this;
+	return replace_table(m_table->Project(idxs));
 }
 
 bool Connection::is_forced_schema_pool() const {
@@ -194,6 +176,9 @@ const vector<OperatorToken>& Connection::get_forced_schema_pool() const {
 }
 
 Connection& Connection::force_schema_pool(const vector<OperatorToken>& operator_token) {
+	m_table_descriptor.reset();
+	// A new pool replaces any per-column override, which otherwise takes precedence.
+	m_config->is_forced_schema      = false;
 	m_config->is_forced_schema_pool = true;
 
 	m_config->forced_schema_pool = operator_token;
@@ -202,6 +187,7 @@ Connection& Connection::force_schema_pool(const vector<OperatorToken>& operator_
 }
 
 Connection& Connection::force_schema(const vector<OperatorToken>& operator_token) {
+	m_table_descriptor.reset();
 	m_config->is_forced_schema = true;
 
 	m_config->forced_schema = operator_token;
@@ -220,6 +206,7 @@ Connection& Connection::set_n_vectors_per_rowgroup(n_t n_vector_per_rowgroup) {
 }
 
 Connection& Connection::set_sample_size(n_t n_vecs) {
+	m_table_descriptor.reset();
 	m_config->sample_size = n_vecs;
 	return *this;
 }
@@ -234,9 +221,11 @@ n_t Connection::get_sample_size() const {
 	return m_config->sample_size;
 }
 
-Table& Connection::get_table() const {
-	//
-	return *m_table;
+InputTableView Connection::get_table() const {
+	if (!m_table) {
+		throw std::runtime_error("Data is not loaded.");
+	}
+	return InputTableView(*m_table);
 }
 
 fls_bool Connection::is_footer_inlined() const {

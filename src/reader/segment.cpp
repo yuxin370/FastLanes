@@ -17,7 +17,6 @@
 #include <cstddef> // for std::byte
 #include <cstdint>
 #include <limits> // for std::numeric_limits
-#include <span>
 #include <stdexcept>
 #include <variant>
 
@@ -27,23 +26,11 @@ namespace fastlanes {
  * EntryPointView
 \*--------------------------------------------------------------------------------------------------------------------*/
 template <typename PT>
-EntryPointView<PT>::EntryPointView(span<PT> this_span)
-    : entrypoint_span(this_span) {
-}
-
-template <typename PT>
-n_t EntryPointView<PT>::size() const {
-	return entrypoint_span.size();
-}
-
-template <typename PT>
-PT& EntryPointView<PT>::operator[](const n_t index) {
-	return entrypoint_span[index];
-}
-
-template <typename PT>
-const PT& EntryPointView<PT>::operator[](const n_t index) const {
-	return entrypoint_span[index];
+EntryPointView<PT>::EntryPointView(span<const std::byte> bytes)
+    : m_bytes(bytes) {
+	if (bytes.size() % sizeof(PT) != 0) {
+		throw std::runtime_error("Entry-point table contains a partial offset");
+	}
 }
 
 template class EntryPointView<u32_pt>;
@@ -57,7 +44,7 @@ n_t get_offset(const entry_point_view_t& entry_point_view, n_t vex_idx) {
 		                         if (vex_idx == 0) {
 			                         return 0;
 		                         }
-		                         return entry_point_view.entrypoint_span[vex_idx - 1];
+		                         return entry_point_view[vex_idx - 1];
 	                         }},
 	             entry_point_view);
 }
@@ -66,7 +53,7 @@ n_t get_size(const entry_point_view_t& entry_point_view) {
 	return visit(overloaded {//
 	                         [](const std::monostate&) -> n_t { FLS_UNREACHABLE() },
 	                         []<typename PT>(const EntryPointView<PT>& entry_point_view) -> n_t {
-		                         return entry_point_view.entrypoint_span.size();
+		                         return entry_point_view.size();
 	                         }},
 	             entry_point_view);
 }
@@ -89,11 +76,8 @@ void SegmentView::PointTo(const n_t a_vec_idx) {
 n_t SegmentView::Size() const {
 	FLS_ASSERT_L(vec_idx, get_size(entry_point_view))
 
-	if (vec_idx == 0) {
-		return get_offset(entry_point_view, 1);
-	}
-
-	return get_offset(entry_point_view, vec_idx + 1) - get_offset(entry_point_view, vec_idx);
+	const auto start = static_cast<n_t>(data - data_span.data());
+	return get_offset(entry_point_view, vec_idx + 1) - start;
 }
 
 /*--------------------------------------------------------------------------------------------------------------------*\
@@ -106,20 +90,23 @@ Segment& Segment::operator=(Segment&&) noexcept = default;
 Segment::Segment()
     : persistent(true)
     , is_block_based(false) {
-	buf = make_unique<Buf>();
+	buf = make_unique<Buf>(64 * 1024);
 	//
 }
 
 void Segment::Flush(const void* data_p, const n_t size) {
-	FLS_ASSERT_NOT_NULL_POINTER(data_p)
 	FLS_ASSERT_NOT_NULL_POINTER(buf.get())
 
 	if (!persistent) {
 		return;
 	}
 
-	buf->Append(data_p, size);
-	flush_entrypoint(size);
+	const auto end = next_entrypoint(size);
+	if (size != 0) {
+		FLS_ASSERT_NOT_NULL_POINTER(data_p)
+		buf->Append(data_p, size);
+	}
+	entry_points.push_back(end);
 }
 
 void Segment::MakeTemporary() {
@@ -205,27 +192,24 @@ bool Segment::IsBlockBased() {
 	return is_block_based;
 }
 
-void Segment::flush_entrypoint(n_t size) {
-	FLS_ASSERT_LE(size, std::numeric_limits<entry_point_t>::max())
-	auto downcasted_size = static_cast<entry_point_t>(size);
-	//
-	if (entry_points.empty()) {
-		entry_points.push_back(downcasted_size);
-		return;
+entry_point_t Segment::next_entrypoint(n_t size) const {
+	const entry_point_t start = entry_points.empty() ? 0 : entry_points.back();
+	if (size > std::numeric_limits<entry_point_t>::max() - start) {
+		throw std::overflow_error("segment offset exceeds the FLS entry point range");
 	}
-
-	//
-	const auto prev_offset = entry_points.back();
-	const auto curr_offset = prev_offset + downcasted_size;
-	entry_points.push_back(curr_offset);
+	return start + static_cast<entry_point_t>(size);
 }
 
 template <typename PT>
 PT* Segment::GetFixedSizeArray(const n_t length) {
+	if (length > std::numeric_limits<entry_point_t>::max() / sizeof(PT)) {
+		throw std::overflow_error("segment array exceeds the FLS entry point range");
+	}
 	const auto size = length * sizeof(PT);
-	flush_entrypoint(size);
-
-	return buf->GetFixedSizeArray<PT>(size);
+	const auto end  = next_entrypoint(size);
+	auto*      data = buf->GetFixedSizeArray<PT>(size);
+	entry_points.push_back(end);
+	return data;
 }
 
 template i64_pt* Segment::GetFixedSizeArray<i64_pt>(n_t length);
@@ -239,42 +223,25 @@ template u08_pt* Segment::GetFixedSizeArray<u08_pt>(n_t length);
 /*--------------------------------------------------------------------------------------------------------------------*\
  * make_segment_view
 \*--------------------------------------------------------------------------------------------------------------------*/
-SegmentView make_segment_view(span<std::byte> column_span, const SegmentDescriptor& segment_descriptor) {
-	auto segment_span =
-	    column_span.subspan(segment_descriptor.entrypoint_offset(), segment_descriptor.entrypoint_size());
-
-	switch (segment_descriptor.entry_point_t()) {
-	case EntryPointType::UINT8: {
-		const auto entry_point_span =
-		    std::span<uint8_t>(reinterpret_cast<uint8_t*>(segment_span.data()), segment_span.size() / sizeof(uint8_t));
-
-		auto entry_point_view = EntryPointView<uint8_t>(entry_point_span);
-
-		const auto data_span = column_span.subspan(segment_descriptor.data_offset(), segment_descriptor.data_size());
-		return SegmentView {entry_point_view, data_span};
-	}
-	case EntryPointType::UINT16: {
-		const auto entry_point_span = std::span<uint16_t>(reinterpret_cast<uint16_t*>(segment_span.data()),
-		                                                  segment_span.size() / sizeof(uint16_t));
-
-		auto entry_point_view = EntryPointView<uint16_t>(entry_point_span);
-
-		const auto data_span = column_span.subspan(segment_descriptor.data_offset(), segment_descriptor.data_size());
-		return SegmentView {entry_point_view, data_span};
-	}
-	case EntryPointType::UINT32: {
-		const auto entry_point_span = std::span<uint32_t>(reinterpret_cast<uint32_t*>(segment_span.data()),
-		                                                  segment_span.size() / sizeof(uint32_t));
-
-		auto entry_point_view = EntryPointView<uint32_t>(entry_point_span);
-
-		const auto data_span = column_span.subspan(segment_descriptor.data_offset(), segment_descriptor.data_size());
-		return SegmentView {entry_point_view, data_span};
-	}
+SegmentView make_segment_view(EntryPointType type, span<const std::byte> points, span<std::byte> data) {
+	switch (type) {
+	case EntryPointType::UINT8:
+		return SegmentView {EntryPointView<uint8_t>(points), data};
+	case EntryPointType::UINT16:
+		return SegmentView {EntryPointView<uint16_t>(points), data};
+	case EntryPointType::UINT32:
+		return SegmentView {EntryPointView<uint32_t>(points), data};
 	case EntryPointType::UINT64:
 	default:
-		FLS_UNREACHABLE()
+		throw std::runtime_error("Unsupported entry-point type");
 	}
+}
+
+SegmentView make_segment_view(span<std::byte> column_span, const SegmentDescriptor& segment_descriptor) {
+	return make_segment_view(
+	    segment_descriptor.entry_point_t(),
+	    column_span.subspan(segment_descriptor.entrypoint_offset(), segment_descriptor.entrypoint_size()),
+	    column_span.subspan(segment_descriptor.data_offset(), segment_descriptor.data_size()));
 }
 
 } // namespace fastlanes

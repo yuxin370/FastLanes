@@ -1,0 +1,90 @@
+# ────────────────────────────────────────────────────────
+# |                      FastLanes                       |
+# ────────────────────────────────────────────────────────
+# .github/workflows/gpu-sdk.yml
+# ────────────────────────────────────────────────────────
+name: FastLanes GPU SDK
+on:
+  workflow_dispatch:
+    inputs:
+      include_dual_gpu:
+        description: Also run the device pool isolation test on two GPUs
+        type: boolean
+        default: false
+  push:
+    branches: [simulate/sdk]
+  schedule:
+    - cron: '17 3 * * 1'
+permissions:
+  contents: read
+jobs:
+  gpu:
+    if: github.event_name == 'workflow_dispatch' || vars.FLS_GPU_CI == 'true'
+    runs-on: [self-hosted, linux, x64, president]
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        toolkit: ['12.8', '13.0']
+        suite: ${{ fromJSON(inputs.include_dual_gpu && '["single", "dual"]' || '["single"]') }}
+    env:
+      CUDA_HOME: /usr/local/cuda-${{ matrix.toolkit }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build shared CPU and GPU libraries
+        run: |
+          export FASTLANES_DATA_DIR="$PWD/data"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DFLS_BUILD_GPU=ON -DFLS_BUILD_TESTING=ON -DINSTALL_GTEST=OFF \
+            -DCMAKE_CUDA_ARCHITECTURES=native -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++ \
+            -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc" -DCUDAToolkit_ROOT="$CUDA_HOME" \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdk"
+          cmake --build build --parallel 8 --target fls_gpu_transfer_tests fls_gpu_tests unit_test fls_reader_tests
+          cmake --install build
+      - name: Test buffer ownership, parallel encoding and selected-column plans
+        run: |
+          ctest --test-dir build --no-tests=error --output-on-failure --output-junit "$RUNNER_TEMP/cpu.xml" \
+            -R '^(Buffer|ParallelEncoder|ReadSourceTest)\.'
+      - name: Test device resources, physical selection and decode
+        shell: bash
+        env:
+          GPU_SUITE: ${{ matrix.suite }}
+        run: |
+          nvidia-smi
+          dual_test=DevicePool.CachedAllocationsStayOnTheirDevice
+          filter=-E
+          if [[ "$GPU_SUITE" == dual ]]; then filter=-R; fi
+          ctest --test-dir build/gpu --no-tests=error --output-on-failure --output-junit "$RUNNER_TEMP/gpu.xml" \
+            "$filter" "^${dual_test//./[.]}$"
+          python3 - "$RUNNER_TEMP/gpu.xml" "$GPU_SUITE" "$dual_test" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          required = {
+              "CudaTransferFailure.RecordFailureRetainsDeviceAndPinnedUntilStreamCompletes",
+              "DecodeContext.RejectsEmptySelectionsAndInconsistentPhysicalLengths",
+              "DecodeContext.PaddedTailAndSelectedChunksPreserveAdjacentOutputs",
+              "DecodeContext.BatchRetainsStreamAndBuffersUntilRelease",
+              "DecodeContext.DestructionJoinsAnUnclaimedBatchAndAllowsReuse",
+              "Reader.RejectsInvalidFileHeaderBeforeLoadingDescriptors",
+              "Reader.SparseVectorBundlePackedDeviceRangesDecodeSelectedVectorsOnGpu",
+          }
+          if sys.argv[2] == "dual":
+              required = {sys.argv[3]}
+          cases = ET.parse(sys.argv[1]).findall(".//testcase")
+          missing = required.difference(case.get("name") for case in cases)
+          skipped = [
+              case.get("name") for case in cases
+              if case.find("skipped") is not None or case.get("status") in ("disabled", "notrun")
+          ]
+          print(f"GPU tests discovered={len(cases)} executed={len(cases)-len(skipped)} skipped={len(skipped)}")
+          if missing or skipped:
+              raise SystemExit(f"Mandatory GPU suite incomplete, missing={sorted(missing)} skipped={skipped}")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-${{ github.sha }}-cuda-${{ matrix.toolkit }}-${{ matrix.suite }}
+          path: |
+            ${{ runner.temp }}/cpu.xml
+            ${{ runner.temp }}/gpu.xml

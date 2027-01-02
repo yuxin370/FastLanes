@@ -15,7 +15,59 @@ FastLanes features:
 
 ---
 
+## CPU and GPU SDK preview
+
+The shared CPU SDK builds without CUDA. Configure `-DFLS_BUILD_GPU=ON`
+to add the GPU library. For an installed SDK use
+`find_package(FLS CONFIG REQUIRED COMPONENTS core)` and link `FLS::core`.
+GPU consumers request `COMPONENTS core gpu` and link `FLS::gpu`. Build
+with the same CUDA toolkit as the installed GPU library.
+
+```bash
+cmake -S . -B build-sdk -DCMAKE_BUILD_TYPE=Release -DFLS_BUILD_GPU=ON \
+  -DCMAKE_CUDA_ARCHITECTURES=90 -DCMAKE_INSTALL_PREFIX="$PWD/sdk"
+cmake --build build-sdk --parallel
+cmake --install build-sdk
+```
+
+This preview pairs FLS 0.1.8 with the CPU and GPU wheels at 0.1.8.dev1
+and FastLens at 0.1.0.dev5. Rebuild native consumers against the matching
+SDK. The FLS file format is unchanged.
+
+`Connection::to_fls(path, worker_count)` uses the requested parallelism
+for row group preparation, encoding selection and writing. Calling
+`spell()` separately plans on one thread. The following write reuses
+that plan.
+
+The Python preview separates `pyfastlanes` (CPU only), `pyfastlanes-gpu`
+(C++ GPU SDK) and `pyfastlanes-fastlens` (image pipelines).
+Select one wheel directory with matching CUDA 12.8 or 13.0 dependencies
+before installing `pyfastlanes[gpu]` or `pyfastlanes[fastlens]`. Both
+SDK wheels add distinct files under the same `pyfastlanes` prefix.
+This Linux preview targets x86-64-v3. GPU builds include SM 80, 89, 90
+and 120 and compute 80 PTX.
+
+For native FLS files, `<fls/gpu/reader.hpp>` exposes `fastlanes::gpu::Reader`.
+Custom metadata stays with its owner. A format adapter supplies
+`fastlanes::EncodedVectorSource` from `<fls/reader/encoded_rowgroup.hpp>`.
+Use `<fls/gpu/decode.hpp>` for physical I8/I16 requests. Resolve dictionary
+dependencies before projecting or compacting a row group. Keep the source
+and input backing alive until completion. A `DecodedBatch` holds its
+context's buffers, stream and events. Join all consumers before
+`release_after_wait()`. Each concurrent batch needs its own `DecodeContext`.
+The shared GPU library owns the device and pinned-host pools.
+
+The [GPU SDK workflow](.github/workflows/gpu-sdk.yml) validates CUDA 12.8
+and 13.0 on a trusted runner with one GPU. For a release candidate, dispatch
+with `include_dual_gpu` on a two-GPU runner to also check device pool
+isolation. Each suite checks its required test IDs and archives separate
+JUnit results. Set `FLS_GPU_CI=true` to enable single-GPU checks on
+`simulate/sdk` pushes and weekly runs. GitHub runs schedules only from
+the default branch.
+
 ## Documentation
+
+See the [SDK coding conventions](convention.md#sdk-contributions) for CPU and GPU contributions.
 
 * [Typing System](docs/typing_system.md)
 * [File Format Specification (PDF)](docs/specification.pdf)
@@ -71,6 +123,12 @@ int main() {
     return EXIT_SUCCESS;
 }
 ```
+
+On Linux, `File::ReadRangesUnchecked()` uses `io_uring` for batched reads
+without requiring liburing. If setup returns `ENOSYS`, `EPERM` or `EACCES`,
+reads use `pread` and `preadv`. Other I/O errors propagate. The method
+returns true if any reads used `io_uring`. Other platforms use synchronous
+reads.
 
 ### Rust
 

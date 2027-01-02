@@ -1,3 +1,8 @@
+# ────────────────────────────────────────────────────────
+# |                      FastLanes                       |
+# ────────────────────────────────────────────────────────
+# src/CMakeLists.txt
+# ────────────────────────────────────────────────────────
 ###########################################################################
 # Usage in sub-directories (example)
 ###########################################################################
@@ -12,6 +17,7 @@
 # 1. Public-header interface target
 ###########################################################################
 add_library(fls_headers INTERFACE)
+target_compile_definitions(fls_headers INTERFACE ALP_N_VECTORS_PER_ROWGROUP=64)
 
 target_include_directories(fls_headers
         INTERFACE
@@ -79,6 +85,7 @@ if (FLS_BUILD_SHARED_LIBS)
             connection.cpp
             ${FASTLANES_OBJECT_FILES}
     )
+    set_target_properties(FastLanes PROPERTIES SOVERSION 1)
 else ()
     add_library(FastLanes STATIC
             connection.cpp
@@ -86,11 +93,17 @@ else ()
     )
 endif ()
 
+find_package(Threads REQUIRED)
+if (CMAKE_THREAD_LIBS_INIT STREQUAL "-pthread")
+    target_compile_options(fls_headers INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:-pthread>")
+endif ()
+
 target_compile_features(FastLanes PUBLIC cxx_std_20)
 
 target_link_libraries(FastLanes
         PUBLIC
         FastLanes::headers
+        ${CMAKE_THREAD_LIBS_INIT}
 )
 
 # Let consumers know whether they are linking against a static or shared build.
@@ -100,6 +113,7 @@ if (NOT FLS_BUILD_SHARED_LIBS)
 endif ()
 
 add_library(FastLanes::core ALIAS FastLanes)
+add_library(FLS::core ALIAS FastLanes)
 
 # Optional IWYU integration
 if (FLS_ENABLE_IWYU)
@@ -111,11 +125,16 @@ if (FLS_ENABLE_INSTALL)
     # 4. Installation
     ###########################################################################
 
+    # Wheels ship only the versioned shared library. Native installs also
+    # need the linker name for consumers using -l instead of CMake targets.
+    if (SKBUILD)
+        set(FLS_CORE_NAMELINK NAMELINK_SKIP)
+    endif ()
     install(
             TARGETS FastLanes fls_headers
             EXPORT FLSTargets
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}   # .a / import-libs
-            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}   # .so / .dylib
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ${FLS_CORE_NAMELINK}
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}   # Windows .dll / executables
             INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     )

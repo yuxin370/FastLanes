@@ -49,8 +49,7 @@ target_link_options(_fastlanes PRIVATE
 set_target_properties(_fastlanes PROPERTIES
         OUTPUT_NAME "_fastlanes"
         PREFIX ""
-        LIBRARY_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/pyfastlanes
-        RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/pyfastlanes
+        INSTALL_RPATH "$ORIGIN/lib"
 )
 
 install(TARGETS _fastlanes

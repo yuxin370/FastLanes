@@ -11,15 +11,19 @@
 #include "fls/common/status.hpp"
 #include "fls/footer/rowgroup_descriptor.hpp" // for Footer
 #include "fls/footer/table_descriptor.hpp"
+#include "fls/io/read_source.hpp"
 #include "fls/reader/column_view.hpp" //
 #include "fls/reader/rowgroup_reader.hpp"
 #include "fls/reader/rowgroup_view.hpp" //
 #include "fls/reader/segment.hpp"
 #include "fls/reader/table_reader.hpp"
 #include "fls/std/filesystem.hpp" // for path
-#include "fls/std/vector.hpp"     // for vector
+#include "fls/std/span.hpp"
+#include "fls/std/vector.hpp" // for vector
+#include "fls/table/memory_table.hpp"
 #include "fls/table/rowgroup.hpp" // for Rowgroup
 #include "fls/table/table.hpp"    // for Reader
+#include <optional>
 
 namespace fastlanes {
 /*--------------------------------------------------------------------------------------------------------------------*/
@@ -70,22 +74,30 @@ public:
 public:
 	/// READ CSV
 	Connection& read_csv(const path& dir_path);
+	// Copies each column. With no layout, the configured vector count determines the group size.
+	// Explicit sizes override that grouping and must be positive and sum to the row count.
+	Connection& read_memory(span<const MemoryColumn> columns, span<const n_t> rowgroup_sizes = {});
 	/// READ CSV
 	Connection& read_json(const path& dir_path);
 	///! read a fls file return a reader
 	up<TableReader> read_fls(const path& file_path);
-	///!
+	up<TableReader> read_fls(ReadSource source, std::optional<ReadSource> external_descriptor = {});
+	/// Prepare the loaded table and select encodings, as to_fls does implicitly.
+	/// After automatic type narrowing, reload the input to force a different schema or pool.
 	Connection& spell();
-	///!
+	/// Creates new outputs only, including any external table_descriptor.fbb and verbose JSON.
 	Connection& to_fls(const path& dir_path);
+	/// Prepare, plan and encode with up to worker_count workers. Zero is invalid.
+	Connection& to_fls(const path& dir_path, n_t worker_count);
 	//
 	Status verify_fls(const path& file_path);
+	Status verify_fls(const ReadSource& source);
 
 	/**
 	 *
 	 */
 	Connection& reset();
-	///!
+	/// CPU rowgroup projection is not implemented. Select columns before read_memory().
 	Connection& project(const vector<idx_t>& idxs);
 	///!
 	[[nodiscard]] bool is_forced_schema_pool() const;
@@ -93,7 +105,7 @@ public:
 	[[nodiscard]] bool is_forced_schema() const;
 	//
 	[[nodiscard]] const vector<OperatorToken>& get_forced_schema_pool() const;
-	//
+	/// Choose among standalone encodings compatible with each column in each rowgroup.
 	Connection& force_schema_pool(const vector<OperatorToken>& operator_token);
 	// API:
 	// If the specified sample size exceeds the row group size, it is capped at the row group size.
@@ -110,14 +122,15 @@ public:
 	Connection& enable_verbose();
 	//
 	[[nodiscard]] n_t get_sample_size() const;
-	//
+	/// Require one compatible encoding per column. Invalid assignments fail during planning.
 	Connection& force_schema(const vector<OperatorToken>& operator_token);
 	//
 	[[nodiscard]] const vector<OperatorToken>& get_forced_schema() const;
 	//
 	Connection& set_n_vectors_per_rowgroup(n_t n_vector_per_rowgroup);
-	///!
-	[[nodiscard]] Table& get_table() const;
+	/// Inspect the copied input. Select and order columns before read_memory().
+	/// Reload to change values. Reloading or resetting invalidates the view.
+	[[nodiscard]] InputTableView get_table() const;
 	//
 	[[nodiscard]] fls_bool is_footer_inlined() const;
 	//
@@ -126,13 +139,16 @@ public:
 	string_view get_version() const;
 
 private:
-	void prepare_table() const;
-	void write_footer(const path& dir_path) const;
+	Connection& replace_table(up<Table> table);
+	void        plan(n_t worker_count);
 
 private:
+	enum class Preparation { Unprepared, Ready, Cast };
+
 	up<Config>           m_config;
 	up<Table>            m_table;
 	up<TableDescriptorT> m_table_descriptor;
+	Preparation          m_preparation {Preparation::Unprepared};
 };
 
 constexpr static auto const* FASTLANES_FILE_NAME {"data.fls"};

@@ -6,8 +6,11 @@
 #ifndef FLS_EXPRESSION_DECODING_OPERATOR_HPP
 #define FLS_EXPRESSION_DECODING_OPERATOR_HPP
 
+#include "fls/cfg/cfg.hpp"
 #include "fls/reader/segment.hpp"
+#include "fls/std/span.hpp"
 #include "fls/table/chunk.hpp"
+#include "fls/table/rowgroup.hpp"
 
 namespace fastlanes {
 class ColumnView;
@@ -42,24 +45,23 @@ public:
 
 public:
 	void PointTo(n_t vec_n);
-	PT*  Data();
+	void Decode(span<PT, CFG::VEC_SZ> output) const;
 
-public:
+private:
 	SegmentView data_segment;
 };
 
 /*--------------------------------------------------------------------------------------------------------------------*\
- * dec_uncompressed_opr
+ * dec_fls_str_uncompressed_opr
 \*--------------------------------------------------------------------------------------------------------------------*/
 struct dec_fls_str_uncompressed_opr {
 	explicit dec_fls_str_uncompressed_opr(const ColumnView& column_view, const RPN& rpn);
 
 public:
-	void       PointTo(n_t vec_idx);
-	std::byte* Data() const;
-	len_t*     Length() const;
+	void PointTo(n_t vec_idx);
+	void Decode(byte_arr_t& bytes, length_arr_t& lengths) const;
 
-public:
+private:
 	SegmentView byte_arr_segment;
 	SegmentView length_segment;
 };
